@@ -290,7 +290,7 @@ dependencies = [
 
 [[package]]
 name = "axonkey"
-version = "1.9.25"
+version = "1.9.26"
 dependencies = [
  "base64 0.22.1",
  "cc",
