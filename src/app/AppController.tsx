@@ -2394,10 +2394,15 @@ function AppController({
       const mappingRecovering =
         probe.platform === 'macos' &&
         probe.input_backend_error === 'RC003 modifier hardware mappings could not be applied'
-      setMacPermissions({
-        inputMonitoring: probe.input_monitoring_granted === true,
-        accessibility: probe.accessibility_granted === true,
-        captureActive: probe.capture_active,
+      setMacPermissions(prev => {
+        const inputMonitoring = probe.input_monitoring_granted === true
+        const accessibility = probe.accessibility_granted === true
+        const captureActive = probe.capture_active
+        return prev.inputMonitoring === inputMonitoring &&
+          prev.accessibility === accessibility &&
+          prev.captureActive === captureActive
+          ? prev
+          : { inputMonitoring, accessibility, captureActive }
       })
       setSystemState(current => {
         const connectedDevice = {
@@ -2501,15 +2506,20 @@ function AppController({
               : probe.error
                 ? `${outputName} 已就绪；语音通道：${probe.error}`
                 : `${outputName} 已就绪，按住语音键时会自动开始转发。`
-      setSystemState(current =>
-        setDriverStatus(current, 'audio', probe.driverInstalled ? 'installed' : 'missing', {
-          message: probe.driverInstalled
-            ? stateMessage
-            : platform === 'macos'
-              ? '未检测到 MiRemoteV 2ch 虚拟麦克风驱动。'
-              : '未检测到 Quarbor Virtual Microphone 虚拟麦克风驱动。',
-        }),
-      )
+      const nextAudioStatus = probe.driverInstalled ? 'installed' : 'missing'
+      const nextAudioMessage = probe.driverInstalled
+        ? stateMessage
+        : platform === 'macos'
+          ? '未检测到 MiRemoteV 2ch 虚拟麦克风驱动。'
+          : '未检测到 Quarbor Virtual Microphone 虚拟麦克风驱动。'
+      setSystemState(current => {
+        if (current.drivers.audio.status === nextAudioStatus && current.drivers.audio.message === nextAudioMessage) {
+          return current
+        }
+        return setDriverStatus(current, 'audio', nextAudioStatus, {
+          message: nextAudioMessage,
+        })
+      })
     } catch (error) {
       logError('Audio probe failed', error)
       const detail = error instanceof Error ? error.message : String(error)
@@ -2561,21 +2571,39 @@ function AppController({
 
   useEffect(() => {
     if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return
-    const initialTimer = window.setTimeout(() => void probeSystemState(false), 1_200)
-    const interval = window.setInterval(() => void probeSystemState(false), 3_000)
+    const runIfVisible = () => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      void probeSystemState(false)
+    }
+    const initialTimer = window.setTimeout(runIfVisible, 1_200)
+    const interval = window.setInterval(runIfVisible, 3_000)
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) void probeSystemState(false)
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
     return () => {
       window.clearTimeout(initialTimer)
       window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
     }
   }, [])
 
   useEffect(() => {
     if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return
-    const initialTimer = window.setTimeout(() => void probeAudioState(), 1_500)
-    const interval = window.setInterval(() => void probeAudioState(), 30_000)
+    const runIfVisible = () => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      void probeAudioState()
+    }
+    const initialTimer = window.setTimeout(runIfVisible, 1_500)
+    const interval = window.setInterval(runIfVisible, 30_000)
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) void probeAudioState()
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
     return () => {
       window.clearTimeout(initialTimer)
       window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
     }
   }, [platform])
 

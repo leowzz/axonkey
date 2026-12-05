@@ -48,7 +48,7 @@ pub async fn run_wss_server<B: MobileInputBackend + 'static>(
                 }
             }
             _ = tick_interval.tick() => {
-                let fg = crate::foreground::foreground_applications();
+                let fg = crate::foreground::foreground_applications().await;
                 let provider = snapshot_provider
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())

@@ -7,9 +7,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 pub const REQUEST_FLAG: &str = "--cli-request";
+pub const REQUEST_EVENT: &str = "axonkey-cli-request";
 pub const CLI_PROTOCOL: &str = "axonkey.cli/v1";
 const ROOT_DIR: &str = "cli";
 const REQUESTS_DIR: &str = "requests";
@@ -84,15 +85,44 @@ pub fn initialize(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Atomically claims pending requests so a slow frontend cannot process one twice.
-#[tauri::command]
-pub fn cli_poll_requests(app: AppHandle) -> Result<Vec<CliRequest>, String> {
-    let (requests, processing, _) = ensure_dirs(&app)?;
+pub fn notify_request(app: &AppHandle) {
+    let _ = app.emit_to("main", REQUEST_EVENT, ());
+}
+
+fn write_response_blocking(app: &AppHandle, response: CliResponse) -> Result<(), String> {
+    if !valid_id(&response.id) || response.protocol != CLI_PROTOCOL {
+        return Err("Invalid CLI response".into());
+    }
+    let (_, processing, responses) = ensure_dirs(app)?;
+    let destination = json_path(&responses, &response.id);
+    let temporary = responses.join(format!(".{}.tmp", response.id));
+    let content = serde_json::to_vec(&response)
+        .map_err(|error| format!("Cannot encode CLI response: {error}"))?;
+    fs::write(&temporary, content)
+        .map_err(|error| format!("Cannot write CLI response: {error}"))?;
+    fs::rename(&temporary, &destination)
+        .map_err(|error| format!("Cannot publish CLI response: {error}"))?;
+    let _ = fs::remove_file(json_path(&processing, &response.id));
+    Ok(())
+}
+
+fn poll_requests_blocking(app: &AppHandle) -> Result<Vec<CliRequest>, String> {
+    let root = root_dir(app)?;
+    let requests = root.join(REQUESTS_DIR);
+    if !requests.exists() {
+        return Ok(Vec::new());
+    }
+    let processing = root.join(PROCESSING_DIR);
     let mut entries = fs::read_dir(&requests)
         .map_err(|error| format!("Cannot read CLI request directory: {error}"))?
         .filter_map(Result::ok)
         .filter(|entry| entry.path().extension().and_then(|value| value.to_str()) == Some("json"))
         .collect::<Vec<_>>();
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
+    fs::create_dir_all(&processing)
+        .map_err(|error| format!("Cannot create CLI data directory: {error}"))?;
     entries.sort_by_key(|entry| entry.file_name());
 
     let mut result = Vec::new();
@@ -123,8 +153,8 @@ pub fn cli_poll_requests(app: AppHandle) -> Result<Vec<CliRequest>, String> {
                     Ok(_) => "CLI request ID or protocol does not match".to_string(),
                     Err(error) => error,
                 };
-                cli_write_response(
-                    app.clone(),
+                write_response_blocking(
+                    app,
                     CliResponse {
                         protocol: CLI_PROTOCOL.into(),
                         id: id.into(),
@@ -142,22 +172,23 @@ pub fn cli_poll_requests(app: AppHandle) -> Result<Vec<CliRequest>, String> {
     Ok(result)
 }
 
+/// Atomically claims pending requests so a slow frontend cannot process one twice.
 #[tauri::command]
-pub fn cli_write_response(app: AppHandle, response: CliResponse) -> Result<(), String> {
-    if !valid_id(&response.id) || response.protocol != CLI_PROTOCOL {
-        return Err("Invalid CLI response".into());
-    }
-    let (_, processing, responses) = ensure_dirs(&app)?;
-    let destination = json_path(&responses, &response.id);
-    let temporary = responses.join(format!(".{}.tmp", response.id));
-    let content = serde_json::to_vec(&response)
-        .map_err(|error| format!("Cannot encode CLI response: {error}"))?;
-    fs::write(&temporary, content)
-        .map_err(|error| format!("Cannot write CLI response: {error}"))?;
-    fs::rename(&temporary, &destination)
-        .map_err(|error| format!("Cannot publish CLI response: {error}"))?;
-    let _ = fs::remove_file(json_path(&processing, &response.id));
-    Ok(())
+pub async fn cli_poll_requests(app: AppHandle) -> Result<Vec<CliRequest>, String> {
+    tauri::async_runtime::spawn_blocking(move || poll_requests_blocking(&app))
+        .await
+        .map_err(|error| format!("CLI request poll task failed: {error}"))?
+}
+
+#[tauri::command]
+pub async fn cli_write_response(app: AppHandle, response: CliResponse) -> Result<(), String> {
+    let recycle_app = app.clone();
+    let result =
+        tauri::async_runtime::spawn_blocking(move || write_response_blocking(&app, response))
+            .await
+            .map_err(|error| format!("CLI response write task failed: {error}"))?;
+    crate::schedule_cli_window_recycle(&recycle_app);
+    result
 }
 
 #[tauri::command]
@@ -188,13 +219,17 @@ fn strip_windows_verbatim_prefix(path: &str) -> &str {
 }
 
 #[tauri::command]
-pub fn cli_cancel_request(app: AppHandle, id: String) -> Result<(), String> {
+pub async fn cli_cancel_request(app: AppHandle, id: String) -> Result<(), String> {
     if !valid_id(&id) {
         return Err("Invalid CLI request ID".into());
     }
-    let (_, processing, _) = ensure_dirs(&app)?;
-    let _ = fs::remove_file(json_path(&processing, &id));
-    Ok(())
+    tauri::async_runtime::spawn_blocking(move || {
+        let (_, processing, _) = ensure_dirs(&app)?;
+        let _ = fs::remove_file(json_path(&processing, &id));
+        Ok(())
+    })
+    .await
+    .map_err(|error| format!("CLI cancel task failed: {error}"))?
 }
 
 #[cfg(test)]

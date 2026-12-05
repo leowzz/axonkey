@@ -189,6 +189,8 @@ pub(super) fn request(shared: &Shared, binding: &str) -> Result<Snapshot, String
 }
 
 const REFRESH: Duration = Duration::from_secs(300);
+const ERROR_BACKOFF_MEDIUM: Duration = Duration::from_secs(900);
+const ERROR_BACKOFF_MAX: Duration = Duration::from_secs(1800);
 const RETRY: Duration = Duration::from_secs(3);
 const MISSING_BATTERY_REFRESH: Duration = Duration::from_secs(30);
 #[cfg(windows)]
@@ -199,6 +201,7 @@ const OPERATION_TIMEOUT: Duration = Duration::from_secs(2);
 struct Schedule {
     next: Option<Instant>,
     retries: u8,
+    consecutive_error_cycles: u8,
 }
 impl Schedule {
     fn due(&self, now: Instant) -> bool {
@@ -206,7 +209,26 @@ impl Schedule {
     }
     fn complete(&mut self, info: &DeviceInformation, expect_battery: bool, now: Instant) -> bool {
         let missing_battery = expect_battery && info.battery_level.is_none();
-        let retry = (info.error.is_some() || missing_battery) && self.retries < 3;
+        let has_error = info.error.is_some();
+        if has_error {
+            let retry = self.consecutive_error_cycles == 0 && self.retries < 3;
+            let delay = if retry {
+                self.retries += 1;
+                RETRY
+            } else {
+                self.retries = 0;
+                self.consecutive_error_cycles = self.consecutive_error_cycles.saturating_add(1);
+                match self.consecutive_error_cycles {
+                    1 => REFRESH,
+                    2 => ERROR_BACKOFF_MEDIUM,
+                    _ => ERROR_BACKOFF_MAX,
+                }
+            };
+            self.next = Some(now + delay);
+            return retry;
+        }
+        self.consecutive_error_cycles = 0;
+        let retry = missing_battery && self.retries < 3;
         let delay = if retry {
             self.retries += 1;
             RETRY
@@ -1538,7 +1560,7 @@ mod tests {
     }
 
     #[test]
-    fn retries_three_times_then_waits_five_minutes_and_resets_after_success() {
+    fn retries_three_times_then_backs_off_and_resets_after_success() {
         let failed = DeviceInformation {
             error: Some("设备信息读取超时".into()),
             ..Default::default()
@@ -1553,10 +1575,19 @@ mod tests {
             now += delay;
             assert!(schedule.due(now));
         }
-        assert!(schedule.complete(&failed, false, now));
+        // Subsequent consecutive errors skip rapid retries and back off to 15m -> 30m.
+        for delay in [ERROR_BACKOFF_MEDIUM, ERROR_BACKOFF_MAX, ERROR_BACKOFF_MAX] {
+            assert!(!schedule.complete(&failed, false, now));
+            assert!(!schedule.due(now + delay - Duration::from_millis(1)));
+            now += delay;
+            assert!(schedule.due(now));
+        }
         assert!(!schedule.complete(&DeviceInformation::default(), false, now));
         assert_eq!(schedule.retries, 0);
+        assert_eq!(schedule.consecutive_error_cycles, 0);
         assert_eq!(schedule.next, Some(now + REFRESH));
+        // After recovery, a new failure gets the normal rapid retry burst again.
+        assert!(schedule.complete(&failed, false, now));
     }
 
     #[test]

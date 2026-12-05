@@ -2067,9 +2067,14 @@ fn run(shared: Arc<Shared>) {
     let mut failures: HashMap<String, (Instance, String)> = HashMap::new();
     let mut configs = Vec::new();
     let mut idle_labels: HashMap<String, (String, String)> = HashMap::new();
+    let mut mapping_errors_cache = HashMap::new();
     let mut config_revision = (u64::MAX, u64::MAX);
     #[cfg(all(windows, not(test)))]
+    let mut prev_enabled: Option<bool> = None;
+    #[cfg(all(windows, not(test)))]
     let mut driver_devices = Vec::new();
+    #[cfg(all(windows, not(test)))]
+    let mut driver_matches: BTreeMap<String, (Option<String>, bool)> = BTreeMap::new();
     let mut paths = HashMap::new();
     let mut sessions: HashMap<String, String> = HashMap::new();
     let start = Instant::now();
@@ -2260,12 +2265,19 @@ fn run(shared: Arc<Shared>) {
         }
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         let mut audio_targets = None;
+        #[cfg(all(windows, not(test)))]
+        let mut config_changed = false;
         {
             let (generation, app_id) = crate::foreground::context();
             let snapshot = shared.snapshot.lock().unwrap();
             if config_revision != (snapshot.store.revision, generation) {
                 config_revision = (snapshot.store.revision, generation);
+                #[cfg(all(windows, not(test)))]
+                {
+                    config_changed = true;
+                }
                 idle_labels.clear();
+                mapping_errors_cache.clear();
                 configs = snapshot
                     .store
                     .instances
@@ -2277,6 +2289,8 @@ fn run(shared: Arc<Shared>) {
                             effective.id.clone(),
                             oled_idle_lines(instance, &effective, app_id.as_deref()),
                         );
+                        mapping_errors_cache
+                            .insert(effective.id.clone(), instance_mapping_errors(&effective));
                         effective
                     })
                     .collect();
@@ -2303,9 +2317,14 @@ fn run(shared: Arc<Shared>) {
         failures.retain(|id, _| configs.iter().any(|i| &i.id == id));
         let enabled = shared.enabled.load(Ordering::Acquire);
         #[cfg(all(windows, not(test)))]
-        let mut driver_matches: BTreeMap<String, (Option<String>, bool)> = BTreeMap::new();
+        let enabled_changed = prev_enabled != Some(enabled);
         #[cfg(all(windows, not(test)))]
-        if shared.quarbor.is_some() {
+        {
+            prev_enabled = Some(enabled);
+        }
+        #[cfg(all(windows, not(test)))]
+        if (config_changed || scanning || enabled_changed) && shared.quarbor.is_some() {
+            driver_matches.clear();
             let snapshot = shared.snapshot.lock().unwrap();
             for instance in &configs {
                 if crate::devices::descriptor_registry::descriptor_for_kind(&instance.kind)
@@ -2325,25 +2344,27 @@ fn run(shared: Arc<Shared>) {
             }
         }
         #[cfg(all(windows, not(test)))]
-        if let Some(registry) = &shared.quarbor {
-            let mut registrations = BTreeMap::new();
-            for instance in &configs {
-                let Some((Some(target), true)) = driver_matches.get(&instance.id) else {
-                    continue;
-                };
-                if instance.binding.is_none() || !instance.enabled || !enabled {
-                    continue;
+        if config_changed || scanning || enabled_changed {
+            if let Some(registry) = &shared.quarbor {
+                let mut registrations = BTreeMap::new();
+                for instance in &configs {
+                    let Some((Some(target), true)) = driver_matches.get(&instance.id) else {
+                        continue;
+                    };
+                    if instance.binding.is_none() || !instance.enabled || !enabled {
+                        continue;
+                    }
+                    registrations.insert(
+                        instance.id.clone(),
+                        QuarborRegistration {
+                            target: target.clone(),
+                            kind: instance.kind.clone(),
+                            settings: input_settings(instance),
+                        },
+                    );
                 }
-                registrations.insert(
-                    instance.id.clone(),
-                    QuarborRegistration {
-                        target: target.clone(),
-                        kind: instance.kind.clone(),
-                        settings: input_settings(instance),
-                    },
-                );
+                registry.sync(&registrations);
             }
-            registry.sync(&registrations);
         }
         let information_matches: HashSet<_> = {
             let snapshot = shared.snapshot.lock().unwrap();
@@ -2394,7 +2415,10 @@ fn run(shared: Arc<Shared>) {
         let mut statuses = BTreeMap::new();
         for instance in &configs {
             let mut status = RuntimeStatus {
-                mapping_errors: instance_mapping_errors(instance),
+                mapping_errors: mapping_errors_cache
+                    .get(&instance.id)
+                    .cloned()
+                    .unwrap_or_default(),
                 ..Default::default()
             };
             let path = instance
