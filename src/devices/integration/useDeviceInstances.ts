@@ -16,11 +16,15 @@ export function useDeviceInstances(native: boolean) {
   const [busy, setBusy] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const current = useRef(snapshot)
+  const currentSignature = useRef<string | null>(null)
   const queue = useRef<Promise<unknown>>(Promise.resolve())
   const pendingInformation = useRef(new Set<Map<string, InformationUpdate>>())
   const accept = useCallback((value: DeviceSnapshot, updates: Iterable<InformationUpdate> = []) => {
     if (value.store.revision < current.current.store.revision) return current.current
     const next = applyInformation(value, updates)
+    const signature = JSON.stringify(next)
+    if (signature === currentSignature.current) return current.current
+    currentSignature.current = signature
     current.current = next
     setSnapshot(next)
     return next
@@ -69,7 +73,7 @@ export function useDeviceInstances(native: boolean) {
       return
     }
     let active = true
-    let timer: ReturnType<typeof setTimeout>
+    let timer: ReturnType<typeof setTimeout> | undefined
     let unlisten: (() => void) | undefined
     void listen<InformationUpdate>('axonkey-device-information', ({ payload }) => {
       if (!active) return
@@ -81,15 +85,41 @@ export function useDeviceInstances(native: boolean) {
         else stop()
       })
       .catch(() => {})
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        timer = undefined
+      }
+    }
+    const schedule = () => {
+      clearTimer()
+      if (!active) return
+      if (typeof document !== 'undefined' && document.hidden) return
+      timer = setTimeout(() => void poll(), 1000)
+    }
     const poll = async () => {
+      clearTimer()
       await refresh()
-      if (active) timer = setTimeout(() => void poll(), 1000)
+      schedule()
+    }
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        void poll()
+      } else {
+        clearTimer()
+      }
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', onVisibilityChange)
     }
     void poll()
     return () => {
       active = false
-      clearTimeout(timer)
+      clearTimer()
       unlisten?.()
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', onVisibilityChange)
+      }
     }
   }, [native, refresh, accept])
   const refreshInformation = useCallback(

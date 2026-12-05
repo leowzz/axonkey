@@ -1,16 +1,9 @@
-import { StrictMode } from 'react'
+import { StrictMode, type ComponentType } from 'react'
 import { createRoot } from 'react-dom/client'
-import App from './App'
-import { bootstrapAppStorage } from './appStorage'
 import { AppErrorBoundary } from './components/AppErrorBoundary'
-import { ProfileSwitchOverlay } from './components/ProfileSwitchOverlay'
-import { QuickOverlay } from './components/QuickOverlay'
 import './designSystem.css'
 import './styles.css'
 import { installRuntimeLogging, logInfo } from './runtimeLogging'
-import { initializeTencentRum } from './telemetry'
-
-initializeTencentRum(import.meta.env.TENCENT_RUM_ID)
 
 // The remote voice button sends F5; cancel refresh without blocking key handlers.
 const preventF5Refresh = (event: KeyboardEvent) => {
@@ -43,14 +36,28 @@ if (isProfileSwitchOverlay) document.documentElement.classList.add('profile-swit
 if (isQuickOverlay) document.documentElement.classList.add('quick-overlay-window')
 
 async function mount() {
-  if (!isProfileSwitchOverlay && !isQuickOverlay) {
+  let RootComponent: ComponentType
+  if (isProfileSwitchOverlay) {
+    const mod = await import('./components/ProfileSwitchOverlay')
+    RootComponent = mod.ProfileSwitchOverlay
+  } else if (isQuickOverlay) {
+    const mod = await import('./components/QuickOverlay')
+    RootComponent = mod.QuickOverlay
+  } else {
+    const [{ default: App }, { bootstrapAppStorage }, { initializeTencentRum }] = await Promise.all([
+      import('./App'),
+      import('./appStorage'),
+      import('./telemetry'),
+    ])
+    initializeTencentRum(import.meta.env.TENCENT_RUM_ID)
     await bootstrapAppStorage()
+    RootComponent = App
   }
   const root = createRoot(document.getElementById('root')!)
   root.render(
     <StrictMode>
       <AppErrorBoundary>
-        {isProfileSwitchOverlay ? <ProfileSwitchOverlay /> : isQuickOverlay ? <QuickOverlay /> : <App />}
+        <RootComponent />
       </AppErrorBoundary>
     </StrictMode>,
   )

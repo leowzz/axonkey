@@ -39,6 +39,7 @@ struct QuarborContext {
     obe_voice_errors: u64,
     a15_recording: crate::devices::cmiot_a15::recording::RecordingControl,
     last_pipe_attempt: Instant,
+    last_activity: Option<Instant>,
     last_sequence: Option<u64>,
     dropped: u64,
     error: Option<String>,
@@ -70,6 +71,7 @@ impl Default for QuarborContext {
             obe_voice_errors: 0,
             a15_recording: Default::default(),
             last_pipe_attempt: Instant::now() - Duration::from_secs(2),
+            last_activity: None,
             last_sequence: None,
             dropped: 0,
             error: None,
@@ -202,6 +204,7 @@ fn quarbor_wait_with_timeout(
         };
         match reader.poll() {
             Ok(Some(event)) => {
+                context.last_activity = Some(Instant::now());
                 if matches!(event, super::windows_quarbor::Event::Report { .. }) {
                     ble_monitor.note_connected();
                 }
@@ -214,10 +217,15 @@ fn quarbor_wait_with_timeout(
                 if !context.events.is_empty() || interrupted() || Instant::now() >= deadline {
                     break;
                 }
-                thread::sleep(
+                let poll_step = if context
+                    .last_activity
+                    .is_some_and(|at| at.elapsed() < Duration::from_millis(250))
+                {
                     Duration::from_millis(2)
-                        .min(deadline.saturating_duration_since(Instant::now())),
-                );
+                } else {
+                    Duration::from_millis(8)
+                };
+                thread::sleep(poll_step.min(deadline.saturating_duration_since(Instant::now())));
             }
             Err(error) => {
                 context.reader = None;

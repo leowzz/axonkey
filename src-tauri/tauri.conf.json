@@ -12,17 +12,7 @@
   "app": {
     "macOSPrivateApi": true,
     "withGlobalTauri": true,
-    "windows": [
-      {
-        "title": "Axonkey",
-        "width": 1180,
-        "height": 820,
-        "minWidth": 980,
-        "minHeight": 680,
-        "resizable": true,
-        "visible": false
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": null
     }

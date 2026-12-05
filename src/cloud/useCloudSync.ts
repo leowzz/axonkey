@@ -225,6 +225,7 @@ export function useCloudSync(options: {
   useEffect(() => {
     if (!preferences.session || !preferences.autoSync) return
     const tick = () => {
+      if (typeof document !== 'undefined' && document.hidden) return
       if (!latest.current.ready || working.current || Date.now() < retryAt.current) return
       try {
         const saved = current.current.accounts[current.current.session!.user.id]
@@ -236,13 +237,22 @@ export function useCloudSync(options: {
         retryAt.current = Date.now() + 60000
       }
     }
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) tick()
+    }
     const start = window.setTimeout(tick, 1500)
     const timer = window.setInterval(tick, 5000)
     window.addEventListener('online', tick)
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', onVisibilityChange)
+    }
     return () => {
       window.clearTimeout(start)
       window.clearInterval(timer)
       window.removeEventListener('online', tick)
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', onVisibilityChange)
+      }
     }
   }, [preferences.session?.user.id, preferences.autoSync])
 

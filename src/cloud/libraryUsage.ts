@@ -72,8 +72,23 @@ export function useLibraryUsage(client: RelayClient, platform: Platform, native:
       take: () => invoke<LibraryUsageBatch | null>('axonkey_take_library_usage'),
       ack: batchId => invoke<void>('axonkey_ack_library_usage', { batchId }),
     })
-    void reporter.flush()
-    const timer = window.setInterval(() => void reporter.flush(), 15_000)
-    return () => window.clearInterval(timer)
+    const flushIfVisible = () => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      void reporter.flush()
+    }
+    flushIfVisible()
+    const timer = window.setInterval(flushIfVisible, 15_000)
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) void reporter.flush()
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', onVisibilityChange)
+    }
+    return () => {
+      window.clearInterval(timer)
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', onVisibilityChange)
+      }
+    }
   }, [client, platform, native])
 }

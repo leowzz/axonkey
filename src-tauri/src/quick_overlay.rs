@@ -19,10 +19,12 @@ const WIDTH: f64 = 880.0;
 const HEIGHT: f64 = 660.0;
 const CLIPBOARD_WIDTH: f64 = 420.0;
 const CLIPBOARD_HEIGHT: f64 = 460.0;
+const IDLE_DESTROY_DELAY: Duration = Duration::from_secs(60);
 
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 static NEXT_REVISION: AtomicU64 = AtomicU64::new(1);
 static ACTIVE_REVISION: AtomicU64 = AtomicU64::new(0);
+static IDLE_EPOCH: AtomicU64 = AtomicU64::new(0);
 static STATE: LazyLock<Mutex<SessionState>> = LazyLock::new(|| Mutex::new(SessionState::default()));
 
 #[cfg(test)]
@@ -113,10 +115,8 @@ pub fn initialize(app: &tauri::AppHandle) {
     let _ = APP.set(app.clone());
     #[cfg(windows)]
     windows_escape::initialize_escape_listener();
-    // Pre-create the hidden overlay webview so the first trigger opens with zero cold-start delay.
-    if let Err(error) = ensure_overlay_window(app) {
-        log::warn!(target: "axonkey::quick_overlay", "Cannot warm up quick overlay window: {error}");
-    }
+    // Create the overlay WebView lazily on first trigger instead of keeping a hidden
+    // WebView2 process tree alive at startup.
 }
 
 fn ensure_overlay_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, String> {
@@ -231,6 +231,7 @@ pub(crate) fn open_session(mut input: QuickOverlaySession) -> u64 {
     };
     let revision = session.revision;
     let (width, height) = window_dimensions(&session);
+    IDLE_EPOCH.fetch_add(1, Ordering::AcqRel);
     log::info!(
         target: "axonkey::quick_overlay",
         "Quick overlay opened: revision={} source={:?} kind={:?} profile={:?} trigger={:?} preview={} clipboard={}",
@@ -316,7 +317,8 @@ pub(crate) fn close_revision(revision: u64) -> Option<QuickOverlaySession> {
     let removed = STATE.lock().unwrap().clear_if_revision(revision);
     if removed.is_some() {
         log::info!(target: "axonkey::quick_overlay", "Quick overlay closed: revision={revision}");
-        hide_window_if_idle();
+        let epoch = IDLE_EPOCH.fetch_add(1, Ordering::AcqRel) + 1;
+        hide_window_if_idle(epoch);
     }
     removed
 }
@@ -350,7 +352,7 @@ pub(crate) fn close_source(source_id: &str) {
     }
 }
 
-fn hide_window_if_idle() {
+fn hide_window_if_idle(epoch: u64) {
     let Some(app) = APP.get() else {
         return;
     };
@@ -387,6 +389,30 @@ fn hide_window_if_idle() {
             }
         }
         let _ = window.hide();
+    });
+    let recycle_app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(IDLE_DESTROY_DELAY).await;
+        if IDLE_EPOCH.load(Ordering::Acquire) != epoch
+            || ACTIVE_REVISION.load(Ordering::Acquire) != 0
+        {
+            return;
+        }
+        let handle = recycle_app.clone();
+        let _ = recycle_app.run_on_main_thread(move || {
+            if IDLE_EPOCH.load(Ordering::Acquire) != epoch
+                || STATE.lock().ok().is_some_and(|s| s.current.is_some())
+            {
+                return;
+            }
+            if let Some(window) = handle.get_webview_window(LABEL) {
+                log::info!(
+                    target: "axonkey::quick_overlay",
+                    "Destroying idle quick overlay window to reclaim WebView memory"
+                );
+                let _ = window.destroy();
+            }
+        });
     });
 }
 

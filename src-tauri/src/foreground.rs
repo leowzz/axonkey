@@ -77,7 +77,7 @@ pub(crate) fn frontmost_application_id() -> Option<String> {
 }
 
 #[tauri::command]
-pub fn foreground_applications() -> Snapshot {
+pub async fn foreground_applications() -> Snapshot {
     state().lock().unwrap().clone()
 }
 
