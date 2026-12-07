@@ -39,7 +39,6 @@
     "@tauri-apps/plugin-clipboard-manager": "~2.3.3",
     "@tauri-apps/plugin-dialog": "^2.8.4",
     "@tauri-apps/plugin-log": "^2.10.1",
-    "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
     "aegis-web-sdk": "^1.41.17",
     "lucide-react": "^0.468.0",

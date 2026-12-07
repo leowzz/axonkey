@@ -20,6 +20,7 @@ pub(crate) const DESCRIPTOR_ID: &str = "kivo.k18Lite";
 
 pub(crate) const DEFAULT_WIDTH: u16 = 128;
 pub(crate) const DEFAULT_HEIGHT: u16 = 32;
+#[cfg(test)]
 pub(crate) const FRAME_BYTES: usize = 512;
 
 pub(crate) const OUTPUT_REPORT_ID: u8 = 0x02;

@@ -85,7 +85,7 @@ fn collect_report() -> Result<ConnectionTroubleshootReport, String> {
     {
         Ok(ConnectionTroubleshootReport {
             platform: crate::current_platform().into(),
-            checked_at_ms: now_ms(),
+            checked_at_ms: crate::now_ms(),
             summary_kind: "ok".into(),
             headline: "当前平台暂无系统级蓝牙事件日志分析".into(),
             detail: "请先确认设备已进入配对模式并完成系统蓝牙配对。".into(),
@@ -95,13 +95,6 @@ fn collect_report() -> Result<ConnectionTroubleshootReport, String> {
             warnings: vec![],
         })
     }
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -535,7 +528,7 @@ fn finalize_diagnosis(
 
     ConnectionTroubleshootReport {
         platform: platform.into(),
-        checked_at_ms: now_ms(),
+        checked_at_ms: crate::now_ms(),
         summary_kind,
         headline,
         detail,
@@ -920,7 +913,7 @@ fn build_macos_report(
     };
     ConnectionTroubleshootReport {
         platform: "macos".into(),
-        checked_at_ms: now_ms(),
+        checked_at_ms: crate::now_ms(),
         summary_kind: "ok".into(),
         headline: "macOS 设备配对与连接排查".into(),
         detail: "请先在「系统设置 -> 蓝牙」中完成配对，并确保已为 Axonkey 开启输入监控与辅助功能权限；若按键无响应或卡在配对，可选择忽略此设备后重新进入配对模式连接。".into(),

@@ -137,6 +137,7 @@ impl DeckStore {
         self.snapshot.clone()
     }
 
+    #[cfg(test)]
     pub fn bindings(&self) -> HashMap<String, TileActionBindings> {
         self.bindings.clone()
     }
@@ -202,6 +203,7 @@ impl DeckStore {
 
     /// PC-side authoritative mapping update: updates `tile_id -> NativeBehavior` bindings,
     /// re-derives the dynamic silkscreen `action_summary`, persists atomically, and bumps revision.
+    #[cfg(test)]
     pub fn set_tile_binding(
         &mut self,
         tile_id: String,

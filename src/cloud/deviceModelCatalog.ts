@@ -409,13 +409,6 @@ function normalizeCatalogPreset(raw: unknown): CloudDevicePreset | null {
   }
 }
 
-export function getCatalogModelPresets(
-  modelsByCode: ReadonlyMap<string, CatalogDeviceModel>,
-  kind: string,
-): CloudDevicePreset[] {
-  return modelsByCode.get(kind)?.presets ?? []
-}
-
 function normalizeCatalogItem(raw: unknown): CatalogDeviceModel | null {
   if (!raw || typeof raw !== 'object') return null
   const candidate = raw as Record<string, unknown>

@@ -48,7 +48,7 @@ impl HistoryStore {
 mod runtime {
     use super::*;
     use std::sync::{LazyLock, Mutex, Once, OnceLock};
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use std::time::Duration;
 
     #[derive(Default)]
     struct MonitorState {
@@ -60,13 +60,6 @@ mod runtime {
     static STATE: LazyLock<Mutex<MonitorState>> =
         LazyLock::new(|| Mutex::new(MonitorState::default()));
     static MONITOR_THREAD: Once = Once::new();
-
-    fn now_ms() -> u64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_millis() as u64)
-            .unwrap_or(0)
-    }
 
     #[cfg(target_os = "macos")]
     fn current_change_count() -> Option<i64> {
@@ -189,7 +182,7 @@ mod runtime {
         if let Ok(mut guard) = STATE.lock() {
             guard.last_change = Some(actual_count);
             if let Some(text) = maybe_text {
-                guard.store.push(text, now_ms());
+                guard.store.push(text, crate::now_ms());
             }
         }
     }
@@ -250,17 +243,6 @@ mod runtime {
 #[cfg(test)]
 pub use runtime::set_entries_for_test;
 pub use runtime::{clear, entries, initialize, sync_now};
-
-#[tauri::command]
-pub async fn get_clipboard_history(
-    window: tauri::WebviewWindow,
-) -> Result<Vec<ClipboardEntry>, String> {
-    if window.label() != "main" && window.label() != "quick-overlay" {
-        return Err("Invalid window".into());
-    }
-    sync_now();
-    Ok(entries())
-}
 
 #[tauri::command]
 pub async fn clear_clipboard_history(window: tauri::WebviewWindow) -> Result<(), String> {

@@ -61,6 +61,7 @@ impl GattRemoteKind {
         }
     }
 
+    #[cfg(test)]
     fn from_tcl_kind(kind: &str) -> Self {
         if kind == "tclRc902n" {
             Self::TclRc902n
@@ -322,21 +323,7 @@ impl AudioService {
         Self::start_workers(GattRemoteKind::Rc003, None, false, false)
     }
 
-    #[allow(dead_code)]
-    pub fn start_for(target_bluetooth_address: Option<String>) -> Self {
-        Self::start_workers(GattRemoteKind::Rc003, target_bluetooth_address, true, true)
-    }
-
-    #[allow(dead_code)]
-    pub fn start_rc902(kind: &str, target_bluetooth_address: Option<String>) -> Self {
-        Self::start_workers(
-            GattRemoteKind::from_tcl_kind(kind),
-            target_bluetooth_address,
-            true,
-            true,
-        )
-    }
-
+    #[cfg(test)]
     pub fn start_a15() -> Self {
         Self::start_workers(GattRemoteKind::Rc003, None, false, true)
     }

@@ -7,7 +7,7 @@ import { snapshotDeviceProfiles } from './deviceProfiles.ts'
 import { applySharedProfileSwitch, removeSharedProfileSwitch } from './profileNavigation.ts'
 import type { ProfileState } from './profileNavigation.ts'
 import { bindMouseApplication, deleteMouseProfile } from './mouseProfiles.ts'
-import { InstanceCliError } from './devices/integration/instanceCli.ts'
+import { InstanceCliError, booleanParam, stringParam } from './devices/integration/instanceCli.ts'
 
 export type MouseCliState = ProfileState & { globalProfileId: string; autoSwitching: boolean }
 
@@ -291,19 +291,6 @@ export async function processMouseCliRequest(
 }
 
 const triggers: TriggerType[] = ['click', 'doubleClick', 'longPress']
-
-function stringParam(value: unknown, name: string): string {
-  if (value === undefined) return ''
-  if (typeof value !== 'string' || !value.trim())
-    throw new InstanceCliError('invalid_arguments', name + ' 必须是非空字符串')
-  return value.trim()
-}
-
-function booleanParam(value: unknown, name: string): boolean {
-  if (value !== undefined && typeof value !== 'boolean')
-    throw new InstanceCliError('invalid_arguments', name + ' 必须是布尔值')
-  return value === true
-}
 
 function triggerParam(value: unknown): TriggerType {
   if (value === undefined) return 'click'
