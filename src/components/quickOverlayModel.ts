@@ -4,10 +4,10 @@ import type { Behavior, TriggerBehaviors, TriggerType } from '../behaviorModel.t
 import { behaviorSummary, keyDisplayName, textAndEnterValue, triggerLabels } from '../behaviorSummary.ts'
 import { macosShortcutPresets } from '../macosShortcutPresets.ts'
 import { mouseInputIds, mouseInputParts } from '../devices/index.ts'
-import type { MouseControlId, MouseInputId } from '../devices/index.ts'
+import type { MouseControlId } from '../devices/index.ts'
 import { packageFor } from '../devices/integration/model.ts'
 import { tryParseRuntimeDescriptorSvg } from '../devices/shared/descriptorSvg.ts'
-import type { DeviceSupportPackage, RemoteKeyRegion, RemoteView } from '../devices/types.ts'
+import type { DeviceSupportPackage, RemoteKeyRegion } from '../devices/types.ts'
 
 export type ClipboardHudEntry = {
   text: string

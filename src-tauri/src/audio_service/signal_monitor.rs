@@ -1,10 +1,10 @@
 //! Bounded numeric telemetry; no audio payloads or device identifiers.
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::{
-    collections::VecDeque,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::collections::VecDeque;
+
+#[cfg(target_os = "macos")]
+pub(crate) use crate::now_ms;
 
 const HISTORY_MS: u64 = 600_000;
 const FRESH_MS: u64 = 2_000;
@@ -12,13 +12,6 @@ const MAX_POINTS: usize = 3_100;
 const WAVEFORM_BIN_MS: u64 = 20;
 const MAX_WAVEFORM_POINTS: usize = 30_100;
 const WAVEFORM_ATTACK_SAMPLES: usize = 3_200; // 200 ms at 16 kHz; visualization only.
-
-pub(crate) fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-}
 
 // Must match AKMonitorSnapshot. Counters survive native queue resets.
 #[repr(C)]

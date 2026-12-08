@@ -79,30 +79,6 @@ export type CliBehavior =
   | (CliBehaviorBase & { type: 'clipboardOverlay'; action: ClipboardOverlayAction })
   | (CliBehaviorBase & { type: 'disabled' })
 
-/** Agent input may omit enabled; normalized responses always include it. */
-export type CliBehaviorInput =
-  | (Omit<Extract<CliBehavior, { type: 'key' }>, 'enabled'> & { enabled?: boolean })
-  | (Omit<Extract<CliBehavior, { type: 'shortcut' }>, 'enabled'> & { enabled?: boolean })
-  | (Omit<Extract<CliBehavior, { type: 'wheel' }>, 'enabled'> & { enabled?: boolean })
-  | (Omit<Extract<CliBehavior, { type: 'mouse' }>, 'enabled'> & { enabled?: boolean })
-  | (Omit<Extract<CliBehavior, { type: 'cursorMove' }>, 'enabled'> & { enabled?: boolean })
-  | (Omit<Extract<CliBehavior, { type: 'paste' }>, 'enabled'> & { enabled?: boolean })
-  | (Omit<Extract<CliBehavior, { type: 'typeText' }>, 'enabled'> & { enabled?: boolean })
-  | (Omit<Extract<CliBehavior, { type: 'copyText' }>, 'enabled'> & { enabled?: boolean })
-  | (Omit<Extract<CliBehavior, { type: 'delay' }>, 'enabled'> & { enabled?: boolean })
-  | (Omit<Extract<CliBehavior, { type: 'openApp' }>, 'enabled'> & { enabled?: boolean })
-  | (Omit<Extract<CliBehavior, { type: 'openPath' }>, 'enabled'> & { enabled?: boolean })
-  | (Omit<Extract<CliBehavior, { type: 'openWebsite' }>, 'enabled'> & { enabled?: boolean })
-  | (Omit<Extract<CliBehavior, { type: 'runCommand' }>, 'enabled'> & { enabled?: boolean })
-  | (Omit<Extract<CliBehavior, { type: 'httpRequest' }>, 'enabled'> & { enabled?: boolean })
-  | (Omit<Extract<CliBehavior, { type: 'switchProfile' }>, 'enabled'> & { enabled?: boolean })
-  | (Omit<Extract<CliBehavior, { type: 'quickOverlay' }>, 'enabled'> & { enabled?: boolean })
-  | (Omit<Extract<CliBehavior, { type: 'clipboardOverlay' }>, 'enabled' | 'action'> & {
-      enabled?: boolean
-      action?: ClipboardOverlayAction
-    })
-  | (Omit<Extract<CliBehavior, { type: 'disabled' }>, 'enabled'> & { enabled?: boolean })
-
 export type CliBehaviorSequence = CliBehavior[]
 
 export type CliShortcutTarget = {
@@ -110,12 +86,6 @@ export type CliShortcutTarget = {
   button: InputId
   trigger: TriggerType
   profile?: string
-}
-
-export type CliShortcutDocument = {
-  schema: typeof cliSchema
-  target: CliShortcutTarget
-  sequence: CliBehaviorSequence
 }
 
 const tokenAliases: Record<string, string> = {

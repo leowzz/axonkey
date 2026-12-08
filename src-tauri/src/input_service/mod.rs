@@ -483,6 +483,7 @@ fn valid_library_source(value: &str) -> bool {
         })
 }
 
+#[cfg(any(target_os = "macos", test))]
 impl TriggerBehaviors {
     pub(super) fn iter(&self) -> impl Iterator<Item = &NativeBehavior> {
         self.click

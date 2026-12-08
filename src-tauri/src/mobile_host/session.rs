@@ -4,12 +4,13 @@ use super::deck::{
 use super::pairing::{PairedPeerSummary, PairingStore};
 use super::protocol::{
     evaluate_current_client_handshake, Aka1AudioFrame, Akp1PointerFrame, Akp1PointerKind,
-    ClientMessage, ClientVersionHandshake, DeckLayoutPatch, DeckSnapshot, ForegroundContext,
-    HostCapabilities, PointerButtonName, PointerButtonPhase, ServerMessage, StarterPresetId,
-    SystemTouchpadGesture, TextCommitMode, VersionCompatSeverity, VersionCompatTarget,
-    VersionCompatibilityNotice, VoicePresetKind, DEFAULT_LEASE_TTL_MS, DEFAULT_TICK_INTERVAL_MS,
-    MAX_AUDIO_PCM_BYTES,
+    ClientMessage, ClientVersionHandshake, DeckSnapshot, ForegroundContext, HostCapabilities,
+    PointerButtonName, PointerButtonPhase, ServerMessage, SystemTouchpadGesture, TextCommitMode,
+    VersionCompatSeverity, VersionCompatTarget, VersionCompatibilityNotice, DEFAULT_LEASE_TTL_MS,
+    DEFAULT_TICK_INTERVAL_MS, MAX_AUDIO_PCM_BYTES,
 };
+#[cfg(test)]
+use super::protocol::{DeckLayoutPatch, StarterPresetId, VoicePresetKind};
 use crate::input_service::mobile::{MobileInputBackend, MobileInputController};
 use crate::input_service::{MouseButton, NativeBehavior};
 use std::collections::{BTreeMap, HashSet, VecDeque};
@@ -398,10 +399,7 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
         (self.deck.revision(), self.deck.snapshot())
     }
 
-    pub fn bindings(&self) -> std::collections::HashMap<String, super::deck::TileActionBindings> {
-        self.deck.bindings()
-    }
-
+    #[cfg(test)]
     pub fn set_tile_binding_from_desktop(
         &mut self,
         tile_id: String,
@@ -429,6 +427,7 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
         Ok((rev, snap))
     }
 
+    #[cfg(test)]
     pub fn apply_preset_from_desktop(
         &mut self,
         preset: StarterPresetId,
@@ -555,6 +554,7 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
         Ok(summary)
     }
 
+    #[cfg(test)]
     pub fn update_deck_from_desktop(
         &mut self,
         base_revision: u64,

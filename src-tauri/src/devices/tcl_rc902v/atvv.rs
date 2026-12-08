@@ -206,6 +206,7 @@ pub(crate) struct AtvvV04;
 impl AtvvV04 {
     const FRAME_HEADER_LEN: usize = 6;
 
+    #[cfg(test)]
     pub(crate) fn mic_open(codec: AdpcmCodec) -> [u8; 3] {
         [0x0c, 0x00, codec as u8]
     }
@@ -793,43 +794,6 @@ impl AtvvSession {
         out
     }
 
-    fn on_click_key_down(&mut self, now: Instant) -> SessionAction {
-        if self
-            .suppress_key_down_until
-            .take()
-            .is_some_and(|until| now <= until)
-        {
-            self.suppress_start_until = Some(now + KEY_GATT_SYNC_WINDOW);
-            return SessionAction::default();
-        }
-        if self.active_stream_id.is_some() {
-            if self
-                .awaiting_opening_key_down_until
-                .take()
-                .is_some_and(|until| now <= until)
-            {
-                return SessionAction::default();
-            }
-            self.suppress_start_until = Some(now + KEY_GATT_SYNC_WINDOW);
-            return self.abort_active_stream().unwrap_or_default();
-        }
-        if self.mic_open_pending {
-            if self
-                .awaiting_opening_key_down_until
-                .take()
-                .is_some_and(|until| now <= until)
-            {
-                return SessionAction::default();
-            }
-            self.mic_open_pending = false;
-            self.suppress_start_until = Some(now + KEY_GATT_SYNC_WINDOW);
-            return SessionAction::default();
-        }
-        self.suppress_start_until = None;
-        self.opening_press_seen_until = Some(now + KEY_GATT_SYNC_WINDOW);
-        SessionAction::default()
-    }
-
     fn on_capabilities(&mut self, caps: Capabilities, out: &mut SessionAction) {
         self.negotiating_since = None;
         if caps.frame_size == 0 {
@@ -1147,12 +1111,6 @@ pub(crate) struct ImaAdpcmDecoder {
 }
 
 impl ImaAdpcmDecoder {
-    #[cfg(target_os = "macos")]
-    #[allow(dead_code)]
-    pub(crate) fn pending_bytes(&self) -> usize {
-        self.pending.len()
-    }
-
     pub(crate) fn sync_gaps(&self) -> usize {
         self.sync_gaps
     }
@@ -1302,7 +1260,7 @@ pub(crate) fn upsample_8k_to_16k(samples: &[i16], previous_sample: &mut Option<i
     out
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) trait AudioSink {
     fn start(&mut self, sample_rate: u32, channels: u16) -> Result<(), String>;
     fn write_pcm_i16(&mut self, samples: &[i16]) -> Result<(), String>;
@@ -1310,7 +1268,7 @@ pub(crate) trait AudioSink {
 }
 
 /// In-memory 16-bit signed little-endian mono RIFF/WAVE sink for trace replay and protocol verification.
-#[allow(dead_code)]
+#[cfg(test)]
 #[derive(Default)]
 pub(crate) struct WavSink {
     bytes: Vec<u8>,
@@ -1320,12 +1278,8 @@ pub(crate) struct WavSink {
     finalized: bool,
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 impl WavSink {
-    pub(crate) fn into_bytes(self) -> Vec<u8> {
-        self.bytes
-    }
-
     pub(crate) fn bytes(&self) -> &[u8] {
         &self.bytes
     }
@@ -1335,6 +1289,7 @@ impl WavSink {
     }
 }
 
+#[cfg(test)]
 impl AudioSink for WavSink {
     fn start(&mut self, sample_rate: u32, channels: u16) -> Result<(), String> {
         if sample_rate == 0 || channels == 0 {

@@ -11,12 +11,13 @@ pub mod windows_vhid;
 use crate::input_service::mobile::{
     MobileInputBackend, MobileInputController, SystemMobileBackend,
 };
-use deck::{DeckStore, DeckUpdateError};
+use deck::DeckStore;
+#[cfg(test)]
+use deck::DeckUpdateError;
 use pairing::{PairedPeerSummary, PairingStore};
-use protocol::{
-    DeckLayoutPatch, DeckSnapshot, PairingOfferQr, StarterPresetId, VersionCompatibilityNotice,
-    VoicePresetKind, UDP_DISCOVERY_PORT,
-};
+#[cfg(test)]
+use protocol::DeckLayoutPatch;
+use protocol::{DeckSnapshot, PairingOfferQr, VersionCompatibilityNotice, UDP_DISCOVERY_PORT};
 use serde::Serialize;
 use session::{ActiveSessionInfo, MobileCoordinator};
 use std::collections::BTreeMap;
@@ -516,13 +517,7 @@ impl<B: MobileInputBackend + 'static> MobileHostHandle<B> {
         MobileDeckResponse { revision, snapshot }
     }
 
-    pub fn get_bindings(&self) -> std::collections::HashMap<String, deck::TileActionBindings> {
-        self.coordinator
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .bindings()
-    }
-
+    #[cfg(test)]
     pub fn set_tile_binding(
         &self,
         tile_id: String,
@@ -533,19 +528,6 @@ impl<B: MobileInputBackend + 'static> MobileHostHandle<B> {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .set_tile_binding_from_desktop(tile_id, binding)?;
-        Ok(MobileDeckResponse { revision, snapshot })
-    }
-
-    pub fn apply_preset(
-        &self,
-        preset: StarterPresetId,
-        voice_preset: Option<VoicePresetKind>,
-    ) -> Result<MobileDeckResponse, String> {
-        let (revision, snapshot) = self
-            .coordinator
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .apply_preset_from_desktop(preset, voice_preset)?;
         Ok(MobileDeckResponse { revision, snapshot })
     }
 
@@ -588,6 +570,7 @@ impl<B: MobileInputBackend + 'static> MobileHostHandle<B> {
             );
     }
 
+    #[cfg(test)]
     pub fn update_deck(
         &self,
         base_revision: u64,
@@ -673,40 +656,6 @@ pub fn mobile_host_get_deck(
     host: tauri::State<'_, MobileHostHandle>,
 ) -> Result<MobileDeckResponse, String> {
     Ok(host.get_deck())
-}
-
-#[tauri::command]
-pub fn mobile_host_update_deck(
-    host: tauri::State<'_, MobileHostHandle>,
-    base_revision: u64,
-    patch: DeckLayoutPatch,
-) -> Result<MobileDeckResponse, String> {
-    host.update_deck(base_revision, patch)
-}
-
-#[tauri::command]
-pub fn mobile_host_get_bindings(
-    host: tauri::State<'_, MobileHostHandle>,
-) -> Result<std::collections::HashMap<String, deck::TileActionBindings>, String> {
-    Ok(host.get_bindings())
-}
-
-#[tauri::command]
-pub fn mobile_host_set_tile_binding(
-    host: tauri::State<'_, MobileHostHandle>,
-    tile_id: String,
-    binding: deck::TileActionBindings,
-) -> Result<MobileDeckResponse, String> {
-    host.set_tile_binding(tile_id, binding)
-}
-
-#[tauri::command]
-pub fn mobile_host_apply_preset(
-    host: tauri::State<'_, MobileHostHandle>,
-    preset: StarterPresetId,
-    voice_preset: Option<VoicePresetKind>,
-) -> Result<MobileDeckResponse, String> {
-    host.apply_preset(preset, voice_preset)
 }
 
 #[cfg(test)]

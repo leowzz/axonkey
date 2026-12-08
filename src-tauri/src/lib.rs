@@ -61,6 +61,13 @@ const RUNTIME_LOG_FILE_BASENAME: &str = "axonkey";
 const RUNTIME_LOG_MAX_BYTES: u128 = 5_000_000;
 const RUNTIME_LOG_KEEP_FILES: usize = 5;
 
+pub(crate) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
 static ALLOW_EXIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static CLI_WINDOW_IDLE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -519,11 +526,6 @@ fn install_tray(_app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-#[tauri::command]
-fn ping() -> &'static str {
-    "ok"
-}
-
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LogInfo {
@@ -541,11 +543,6 @@ fn runtime_log_info(app: &tauri::AppHandle) -> Result<LogInfo, String> {
         directory: directory.to_string_lossy().into_owned(),
         current_file: current_file.to_string_lossy().into_owned(),
     })
-}
-
-#[tauri::command]
-fn get_log_info(app: tauri::AppHandle) -> Result<LogInfo, String> {
-    runtime_log_info(&app)
 }
 
 #[tauri::command]
@@ -1278,7 +1275,7 @@ async fn uninstall_bound_device_drivers(
     }
 }
 
-#[tauri::command]
+#[cfg(target_os = "windows")]
 fn open_windows_settings(page: String) -> Result<(), String> {
     let target = match page.as_str() {
         "bluetooth" => "ms-settings:bluetooth",
@@ -1288,24 +1285,14 @@ fn open_windows_settings(page: String) -> Result<(), String> {
         _ => return Err("Unsupported settings page".into()),
     };
     log::info!(target: "axonkey::runtime", "Opening Windows settings page: {page}");
-
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("cmd")
-            .arg("/C")
-            .arg("start")
-            .arg("")
-            .arg(target)
-            .spawn()
-            .map_err(|error| format!("Cannot open Windows settings: {error}"))?;
-        Ok(())
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = target;
-        Err("Windows settings are only available on Windows".into())
-    }
+    std::process::Command::new("cmd")
+        .arg("/C")
+        .arg("start")
+        .arg("")
+        .arg(target)
+        .spawn()
+        .map_err(|error| format!("Cannot open Windows settings: {error}"))?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -1600,39 +1587,6 @@ fn is_axonkey_mobile_instance(app: &tauri::AppHandle, instance_id: Option<&str>)
             .iter()
             .any(|inst| inst.id == id && inst.kind == "axonkeyMobile")
     })
-}
-
-#[tauri::command]
-fn probe_audio_available(
-    instance_id: Option<String>,
-    audio_service: tauri::State<'_, AudioServiceManager>,
-    app: tauri::AppHandle,
-) -> Result<bool, String> {
-    if is_axonkey_mobile_instance(&app, instance_id.as_deref()) {
-        if let Some(mobile_host) = app.try_state::<mobile_host::MobileHostHandle>() {
-            return Ok(mobile_host.audio_status_and_level().0.driver_installed);
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        audio_service.refresh(instance_id.as_deref());
-        Ok(audio_service
-            .status(instance_id.as_deref())
-            .driver_installed)
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        Ok(audio_service
-            .status(instance_id.as_deref())
-            .driver_installed)
-    }
-
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        let _ = audio_service;
-        Ok(false)
-    }
 }
 
 #[tauri::command]
@@ -2622,7 +2576,6 @@ pub fn run() {
                 })
                 .build(),
         )
-        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![AUTOSTART_ARG]),
@@ -2771,19 +2724,12 @@ pub fn run() {
             mobile_host::mobile_host_rename_peer,
             mobile_host::mobile_host_revoke_peer,
             mobile_host::mobile_host_get_deck,
-            mobile_host::mobile_host_update_deck,
-            mobile_host::mobile_host_get_bindings,
-            mobile_host::mobile_host_set_tile_binding,
-            mobile_host::mobile_host_apply_preset,
             quick_overlay::preview_clipboard_overlay,
             quick_overlay::select_clipboard_overlay_item,
-            clipboard_history::get_clipboard_history,
             clipboard_history::clear_clipboard_history,
-            ping,
             app_storage::load_app_config,
             app_storage::update_app_config,
             get_platform,
-            get_log_info,
             open_log_directory,
             launch_driver_action,
             probe_legacy_audio_driver,
@@ -2791,7 +2737,6 @@ pub fn run() {
             install_device_driver,
             unbind_device_instance,
             uninstall_bound_device_drivers,
-            open_windows_settings,
             open_system_settings,
             set_permission_helper_mode,
             reveal_current_app,
@@ -2801,7 +2746,6 @@ pub fn run() {
             request_macos_permission,
             probe_system_state,
             dismiss_microphone_driver_warning,
-            probe_audio_available,
             probe_audio_state,
             probe_windows_audio_driver,
             restart_audio_service,
@@ -2833,7 +2777,6 @@ pub fn run() {
             cli_ipc::cli_executable_path,
             cli_ipc::cli_poll_requests,
             cli_ipc::cli_write_response,
-            cli_ipc::cli_cancel_request,
             connection_troubleshoot::diagnose_connection_issues,
             capture_set_workbench_active,
             capture_list_candidates,

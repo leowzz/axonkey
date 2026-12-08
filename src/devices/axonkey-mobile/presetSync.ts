@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { listen } from '@tauri-apps/api/event'
-import { createBehavior, normalizeBehavior, type Behavior, type TriggerBehaviors } from '../../behaviorModel.ts'
+import { createBehavior, normalizeBehavior, type Behavior } from '../../behaviorModel.ts'
 import { replaceInstanceProfileBehaviors, type InstanceProfileBehaviors } from '../integration/instanceProfiles.ts'
 import { setDynamicSupportPackageOverride } from '../integration/model.ts'
 import type { DeviceController } from '../integration/useDeviceInstances.ts'
@@ -75,32 +75,6 @@ export function convertPresetPayloadToProfileBehaviors(
   }
 
   return out
-}
-
-export function voicePresetToTriggerBehaviors(voicePreset: VoicePresetKind): TriggerBehaviors {
-  switch (voicePreset) {
-    case 'doubao-alt':
-      return { click: [createBehavior({ type: 'key', key: 'Alt' })], doubleClick: [], longPress: [] }
-    case 'system-win-h':
-      return { click: [createBehavior({ type: 'shortcut', keys: ['Win', 'H'] })], doubleClick: [], longPress: [] }
-    case 'ctrl-win':
-      return { click: [createBehavior({ type: 'shortcut', keys: ['Ctrl', 'Win'] })], doubleClick: [], longPress: [] }
-    case 'pure-mic':
-      return { click: [], doubleClick: [], longPress: [] }
-  }
-}
-
-export function voicePresetToRustBinding(voicePreset: VoicePresetKind): TileActionBindingsDto {
-  switch (voicePreset) {
-    case 'doubao-alt':
-      return { tap: [{ type: 'key', enabled: true, key: 'Alt' }], double: [], long: [], holdKeys: [] }
-    case 'system-win-h':
-      return { tap: [{ type: 'shortcut', enabled: true, keys: ['Win', 'H'] }], double: [], long: [], holdKeys: [] }
-    case 'ctrl-win':
-      return { tap: [{ type: 'shortcut', enabled: true, keys: ['Ctrl', 'Win'] }], double: [], long: [], holdKeys: [] }
-    case 'pure-mic':
-      return { tap: [], double: [], long: [], holdKeys: [] }
-  }
 }
 
 export function inferActiveStarterPreset(snapshot: DeckSnapshot | null | undefined): StarterPresetId | null {

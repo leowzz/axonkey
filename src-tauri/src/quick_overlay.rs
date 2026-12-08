@@ -338,20 +338,6 @@ extern "C" fn dismiss_on_escape() -> bool {
     close_revision(ACTIVE_REVISION.load(Ordering::Acquire)).is_some()
 }
 
-#[allow(dead_code)]
-pub(crate) fn close_source(source_id: &str) {
-    let revision = STATE
-        .lock()
-        .unwrap()
-        .current
-        .as_ref()
-        .filter(|s| s.source_id == source_id)
-        .map(|s| s.revision);
-    if let Some(revision) = revision {
-        let _ = close_revision(revision);
-    }
-}
-
 fn hide_window_if_idle(epoch: u64) {
     let Some(app) = APP.get() else {
         return;
@@ -422,6 +408,8 @@ fn present_window_on_cursor_monitor(
     height: f64,
     force_reorder: bool,
 ) {
+    #[cfg(not(target_os = "macos"))]
+    let _ = force_reorder;
     #[cfg(target_os = "macos")]
     {
         if let Ok(ns_win) = window.ns_window() {

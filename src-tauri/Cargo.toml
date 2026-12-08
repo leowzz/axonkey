@@ -31,7 +31,6 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-log = "2.10.1"
 tauri-plugin-autostart = "2.7.0"
 tauri-plugin-updater = "2.14.0"
-tauri-plugin-process = "2.4.0"
 log = "0.4"
 sha2 = "0.10"
 rusqlite = { version = "0.41", features = ["bundled"] }
@@ -67,7 +66,6 @@ windows = { version = "0.61.3", features = [
   "Win32_UI_WindowsAndMessaging",
   "Win32_Devices_DeviceAndDriverInstallation",
   "Win32_Devices_Properties",
-  "Win32_Devices_HumanInterfaceDevice",
   "Win32_Storage_FileSystem",
   "Win32_System_IO",
   "Win32_System_Threading",

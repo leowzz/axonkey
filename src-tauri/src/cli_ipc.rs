@@ -218,20 +218,6 @@ fn strip_windows_verbatim_prefix(path: &str) -> &str {
     path
 }
 
-#[tauri::command]
-pub async fn cli_cancel_request(app: AppHandle, id: String) -> Result<(), String> {
-    if !valid_id(&id) {
-        return Err("Invalid CLI request ID".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        let (_, processing, _) = ensure_dirs(&app)?;
-        let _ = fs::remove_file(json_path(&processing, &id));
-        Ok(())
-    })
-    .await
-    .map_err(|error| format!("CLI cancel task failed: {error}"))?
-}
-
 #[cfg(test)]
 mod tests {
     use super::{cli_executable_for, strip_windows_verbatim_prefix, valid_id};

@@ -19,14 +19,7 @@ import { BehaviorHistoryActions } from '../../components/BehaviorHistoryActions'
 import { BehaviorSummaryPopover } from '../../components/BehaviorSummaryPopover'
 import { iconFor } from '../../components/InputIcon'
 import type { MacPermissions, ManagedDriverAction, MappingEditorStyle, MappingInput, Platform } from '../../appTypes'
-import type {
-  ButtonId,
-  ClipboardOverlayAction,
-  SanitizedProfileBehaviors,
-  SwitchProfileBehavior,
-  TriggerBehaviors,
-  TriggerType,
-} from '../../behaviorModel'
+import type { ClipboardOverlayAction, SwitchProfileBehavior, TriggerBehaviors, TriggerType } from '../../behaviorModel'
 import { inspectBehaviorMapWarnings, sanitizeProfileBehaviors, triggerTypes } from '../../behaviorModel'
 import { idleVoiceBarLevels, nextVoiceAmplitudeBars, type gainLevelTone } from '../../audioGain'
 import { getStoredDeviceInput, storeDeviceInput } from '../../deviceInputSelection'

@@ -620,28 +620,6 @@ body:has(.capture-safety-dialog[open]),
 
 /* Raw Probe View */
 
-.capture-probe-body {
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 10px;
-  flex: 1 1 0;
-  min-width: 0;
-  min-height: 0;
-  padding: 6px 12px 12px;
-}
-
-.capture-probe-discovered,
-.capture-probe-stream {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  padding: 10px;
-  border-radius: 9px;
-  background: var(--surface-subtle);
-  overflow: hidden;
-}
-
 .capture-subpanel-head {
   display: flex;
   flex-shrink: 0;
@@ -653,40 +631,6 @@ body:has(.capture-safety-dialog[open]),
   font-size: 12.5px;
 }
 
-.capture-subpanel-meta {
-  color: var(--blue);
-  font-size: 11.5px;
-  font-weight: 500;
-}
-
-.capture-probe-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-  gap: 8px;
-  overflow-y: auto;
-  min-height: 0;
-  overscroll-behavior: contain;
-}
-
-.capture-probe-card {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #fff;
-}
-
-.capture-probe-card-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--ink);
-}
-
 .capture-hex-chip {
   padding: 1px 6px;
   border-radius: 999px;
@@ -694,16 +638,6 @@ body:has(.capture-safety-dialog[open]),
   color: var(--blue);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-}
-
-.capture-probe-hex {
-  color: var(--ink-secondary);
-  font:
-    11.5px/1.4 ui-monospace,
-    SFMono-Regular,
-    Consolas,
-    monospace;
-  overflow-wrap: anywhere;
 }
 
 .capture-probe-bind {
@@ -719,60 +653,6 @@ body:has(.capture-safety-dialog[open]),
   color: var(--blue);
   font-size: 11.5px;
   font-weight: 600;
-}
-
-.capture-frame-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  flex: 1 1 0;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  font:
-    11.5px/1.45 ui-monospace,
-    SFMono-Regular,
-    Consolas,
-    monospace;
-}
-
-.capture-frame-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
-  border-radius: 6px;
-  background: #fff;
-  color: var(--ink);
-}
-
-.capture-frame-row.is-noise {
-  opacity: 0.65;
-}
-
-.capture-frame-seq {
-  color: var(--muted);
-  min-width: 36px;
-}
-
-.capture-frame-rid {
-  color: var(--blue);
-  font-weight: 600;
-}
-
-.capture-frame-hex {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.capture-noise-tag {
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--warn-soft);
-  color: var(--warn);
-  font-family: inherit;
-  font-size: 10.5px;
 }
 
 /* 4-Step Segmented Flow */
@@ -1036,8 +916,7 @@ body:has(.capture-safety-dialog[open]),
   animation: capture-spin 0.9s linear infinite;
 }
 
-.capture-filter-bar,
-.capture-key-filter-bar {
+.capture-filter-bar {
   display: flex;
   flex-shrink: 0;
   align-items: center;
@@ -1631,38 +1510,6 @@ body:has(.capture-safety-dialog[open]),
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-.capture-draft-meta-card {
-  padding: 12px 14px;
-  border-radius: 9px;
-  background: var(--surface-subtle);
-}
-
-.capture-meta-grid {
-  display: grid;
-  grid-template-columns: 78px minmax(0, 1fr);
-  gap: 7px 10px;
-  align-items: baseline;
-  font-size: 12.5px;
-}
-
-.capture-meta-grid > span:nth-child(odd) {
-  color: var(--muted);
-}
-
-.capture-meta-grid code {
-  font:
-    12px/1.4 ui-monospace,
-    SFMono-Regular,
-    Consolas,
-    monospace;
-  color: var(--ink);
-  overflow-wrap: anywhere;
-}
-
-.capture-meta-grid .is-accent {
-  color: var(--green);
 }
 
 /* Step 3: Key-by-Key Guided Capture */
@@ -2766,8 +2613,6 @@ body:has(.capture-safety-dialog[open]),
 }
 
 .macos-vibrancy .capture-svg-canvas,
-.macos-vibrancy .capture-probe-discovered,
-.macos-vibrancy .capture-probe-stream,
 .macos-vibrancy .capture-step-tabs,
 .macos-vibrancy .capture-stage-mode-tabs,
 .macos-vibrancy .capture-candidate-card:not(.is-selected),
@@ -2776,7 +2621,6 @@ body:has(.capture-safety-dialog[open]),
 .macos-vibrancy .capture-preset-section,
 .macos-vibrancy .capture-live-test-card,
 .macos-vibrancy .capture-cli-next,
-.macos-vibrancy .capture-draft-meta-card,
 .macos-vibrancy .capture-drop-card {
   background: rgb(24 28 36 / 4%);
 }

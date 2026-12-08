@@ -1,11 +1,11 @@
 import type { CmiotA15RecordingMode, MappingInput, RemoteButton } from '../appTypes'
-import type { XiaomiRemoteButtonId } from './xiaomi-remote/buttons.ts'
-import type { CmiotA15RemoteButtonId } from './cmiot-a15-remote/buttons.ts'
-import type { XmBt29RemoteButtonId } from './xm-bt-29-remote/buttons.ts'
-import type { ObeRcuR5RemoteButtonId } from './obe-rcu-r5-remote/buttons.ts'
-import type { HisenseRcf3b65RemoteButtonId } from './hisense-rcf3b65-remote/buttons.ts'
-import type { PhicommDb1RRemoteButtonId } from './phicomm-db1-r-remote/buttons.ts'
-import type { OneplusRc001aRemoteButtonId } from './oneplus-rc-001a-remote/buttons.ts'
+import type { XiaomiRemoteButtonId } from './xiaomi-remote/view.ts'
+import type { CmiotA15RemoteButtonId } from './cmiot-a15-remote/view.ts'
+import type { XmBt29RemoteButtonId } from './xm-bt-29-remote/view.ts'
+import type { ObeRcuR5RemoteButtonId } from './obe-rcu-r5-remote/view.ts'
+import type { HisenseRcf3b65RemoteButtonId } from './hisense-rcf3b65-remote/view.ts'
+import type { PhicommDb1RRemoteButtonId } from './phicomm-db1-r-remote/view.ts'
+import type { OneplusRc001aRemoteButtonId } from './oneplus-rc-001a-remote/view.ts'
 import type { MouseInputId } from './system-mouse/inputs.ts'
 
 export type RemoteKeyRegion = {

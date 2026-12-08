@@ -2337,26 +2337,6 @@ pub(super) fn behavior_error(behavior: &NativeBehavior) -> Option<String> {
     }
 }
 
-#[allow(dead_code)]
-pub(super) fn validate_settings(settings: &NativeSettings) -> Result<(), String> {
-    for (button, triggers) in settings.behaviors.iter().chain(
-        settings
-            .quick_profiles
-            .values()
-            .flat_map(|profile| profile.behaviors.iter()),
-    ) {
-        for behavior in triggers.iter() {
-            if !behavior.enabled() {
-                continue;
-            }
-            if let Some(error) = behavior_error(behavior) {
-                return Err(format!("{button}: {error}"));
-            }
-        }
-    }
-    Ok(())
-}
-
 #[repr(C)]
 #[derive(Clone, Copy)]
 #[allow(dead_code)]
