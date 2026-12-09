@@ -9,6 +9,7 @@ import Renderer, { act } from 'react-test-renderer'
 import { xiaomiRemoteView } from '../src/devices/xiaomi-remote/view.ts'
 import { cmiotA15RemoteView } from '../src/devices/cmiot-a15-remote/view.ts'
 import { xmBt29RemoteView } from '../src/devices/xm-bt-29-remote/view.ts'
+import { gsR30dRemoteView } from '../src/devices/gs-r30d-remote/view.ts'
 import { obeRcuR5RemoteView } from '../src/devices/obe-rcu-r5-remote/view.ts'
 import { rc313RemoteView } from '../src/devices/rc-313-remote/view.ts'
 import { xboxRemoteView } from '../src/devices/xbox-controller/inputs.ts'
@@ -121,7 +122,7 @@ test('each accessible SVG key selects its own input without activating its neigh
 })
 
 test('every bundled device renders its descriptor inputs through the common SVG control', () => {
-  for (const remoteView of [xiaomiRemoteView, cmiotA15RemoteView, xmBt29RemoteView, rc313RemoteView, obeRcuR5RemoteView, xboxRemoteView, tclRc802aRemoteView, tclRc902nRemoteView, tclRc902vRemoteView, hisenseRcf3b65RemoteView, phicommDb1RRemoteView, oneplusRc001aRemoteView, kivoK18LiteView, g17TouchView]) {
+  for (const remoteView of [xiaomiRemoteView, cmiotA15RemoteView, xmBt29RemoteView, gsR30dRemoteView, rc313RemoteView, obeRcuR5RemoteView, xboxRemoteView, tclRc802aRemoteView, tclRc902nRemoteView, tclRc902vRemoteView, hisenseRcf3b65RemoteView, phicommDb1RRemoteView, oneplusRc001aRemoteView, kivoK18LiteView, g17TouchView]) {
     const { view, key, selected } = mount({ remoteView })
     assert.equal(view.root.findByType('image').props.href, remoteView.artworkUrl)
     assert.equal(view.root.findAllByProps({ role: 'button' }).length, remoteView.buttons.length)

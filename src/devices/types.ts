@@ -2,6 +2,7 @@ import type { CmiotA15RecordingMode, MappingInput, RemoteButton } from '../appTy
 import type { XiaomiRemoteButtonId } from './xiaomi-remote/view.ts'
 import type { CmiotA15RemoteButtonId } from './cmiot-a15-remote/view.ts'
 import type { XmBt29RemoteButtonId } from './xm-bt-29-remote/view.ts'
+import type { GsR30dRemoteButtonId } from './gs-r30d-remote/view.ts'
 import type { ObeRcuR5RemoteButtonId } from './obe-rcu-r5-remote/view.ts'
 import type { HisenseRcf3b65RemoteButtonId } from './hisense-rcf3b65-remote/view.ts'
 import type { PhicommDb1RRemoteButtonId } from './phicomm-db1-r-remote/view.ts'
@@ -38,6 +39,7 @@ export type RemoteButtonId =
   | XiaomiRemoteButtonId
   | CmiotA15RemoteButtonId
   | XmBt29RemoteButtonId
+  | GsR30dRemoteButtonId
   | ObeRcuR5RemoteButtonId
   | HisenseRcf3b65RemoteButtonId
   | PhicommDb1RRemoteButtonId
@@ -50,6 +52,7 @@ export type BuiltinDeviceKind =
   | 'cmiotA15'
   | 'xmBt29'
   | 'rc313'
+  | 'chinaMobile4bf6ee'
   | 'obeRcuR5'
   | 'tclRc802a'
   | 'tclRc902n'
