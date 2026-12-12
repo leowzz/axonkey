@@ -152,6 +152,17 @@ pub struct CaptureCollisionWarning {
     pub press_hex: String,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureMetadataOverrides {
+    pub device_id: Option<String>,
+    pub display_name: Option<String>,
+    pub vendor: Option<String>,
+    pub model: Option<String>,
+    #[serde(default)]
+    pub prevent_builtin_override: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompiledCaptureResult {
@@ -208,6 +219,10 @@ fn default_session_schema() -> String {
 
 pub fn list_candidates(include_gatt: bool) -> Result<Vec<CaptureCandidate>, String> {
     candidates::list_candidates(include_gatt)
+}
+
+pub fn list_bound_quarbor_candidates() -> Result<Vec<CaptureCandidate>, String> {
+    candidates::list_bound_quarbor_candidates()
 }
 
 pub fn attach_driver(
@@ -300,6 +315,16 @@ pub fn compile_svg(
     target_status: Option<&str>,
 ) -> Result<CompiledCaptureResult, String> {
     compiler::compile_svg(draft_svg, candidate, samples, target_status)
+}
+
+pub fn compile_svg_with_metadata(
+    draft_svg: &str,
+    candidate: Option<&CaptureCandidate>,
+    samples: &[CapturedKeySample],
+    target_status: Option<&str>,
+    metadata: Option<&CaptureMetadataOverrides>,
+) -> Result<CompiledCaptureResult, String> {
+    compiler::compile_svg_with_metadata(draft_svg, candidate, samples, target_status, metadata)
 }
 
 pub fn save_export(

@@ -1,6 +1,9 @@
 use super::{
     format_hex, parse_hex_bytes, CaptureCandidate, CaptureCollisionWarning, CaptureDraftInputItem,
-    CapturedKeySample, CompiledCaptureResult, ParsedCaptureDraft,
+    CaptureMetadataOverrides, CapturedKeySample, CompiledCaptureResult, ParsedCaptureDraft,
+};
+use crate::devices::descriptor_registry::{
+    bundled_descriptor_for_kind, derive_kind_from_device_id, BUNDLED_KINDS,
 };
 use crate::devices::device_descriptor::parse_svg;
 use quick_xml::events::{BytesStart, Event};
@@ -147,14 +150,109 @@ pub fn compile_svg(
     samples: &[CapturedKeySample],
     target_status: Option<&str>,
 ) -> Result<CompiledCaptureResult, String> {
+    compile_svg_with_metadata(draft_svg, candidate, samples, target_status, None)
+}
+
+fn sanitize_device_id(raw: &str) -> String {
+    let mut cleaned: String = raw
+        .trim()
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' || ch == '_' {
+                ch.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    while cleaned.contains("--") {
+        cleaned = cleaned.replace("--", "-");
+    }
+    cleaned = cleaned
+        .trim_matches(|c| c == '-' || c == '.' || c == '_')
+        .to_owned();
+    if cleaned.is_empty() {
+        cleaned = "custom.device".into();
+    }
+    if cleaned.len() > 64 {
+        cleaned.truncate(64);
+        cleaned = cleaned
+            .trim_end_matches(|c| c == '-' || c == '.' || c == '_')
+            .to_owned();
+    }
+    if cleaned.is_empty() {
+        "custom.device".into()
+    } else {
+        cleaned
+    }
+}
+
+fn collides_with_builtin_device_id(device_id: &str) -> bool {
+    if device_id.eq_ignore_ascii_case("mouse") {
+        return true;
+    }
+    if BUNDLED_KINDS.iter().any(|&kind| {
+        kind.eq_ignore_ascii_case(device_id)
+            || bundled_descriptor_for_kind(kind)
+                .is_some_and(|desc| desc.id.eq_ignore_ascii_case(device_id))
+    }) {
+        return true;
+    }
+    derive_kind_from_device_id(device_id).is_some_and(|derived| {
+        derived.eq_ignore_ascii_case("mouse")
+            || BUNDLED_KINDS
+                .iter()
+                .any(|&kind| kind.eq_ignore_ascii_case(&derived))
+    })
+}
+
+fn normalize_device_id(raw: &str, prevent_builtin_override: bool) -> String {
+    let cleaned = sanitize_device_id(raw);
+    if !prevent_builtin_override || !collides_with_builtin_device_id(&cleaned) {
+        return cleaned;
+    }
+    let prefixed = if cleaned.starts_with("custom.") {
+        format!("{cleaned}-user")
+    } else {
+        format!("custom.{cleaned}")
+    };
+    let candidate = sanitize_device_id(&prefixed);
+    if !collides_with_builtin_device_id(&candidate) {
+        candidate
+    } else {
+        sanitize_device_id(&format!("custom.{cleaned}-user"))
+    }
+}
+
+pub fn compile_svg_with_metadata(
+    draft_svg: &str,
+    candidate: Option<&CaptureCandidate>,
+    samples: &[CapturedKeySample],
+    target_status: Option<&str>,
+    metadata: Option<&CaptureMetadataOverrides>,
+) -> Result<CompiledCaptureResult, String> {
     let mut internal = inspect_svg(draft_svg)?;
 
-    let device_id = internal
-        .device_attrs
-        .get("id")
-        .or_else(|| find_attr(&internal.root_attrs, "data-ak-device"))
-        .cloned()
-        .unwrap_or_else(|| "custom-device".into());
+    let prevent_builtin_override = metadata.is_some_and(|m| m.prevent_builtin_override);
+    let raw_device_id = metadata
+        .and_then(|m| m.device_id.as_deref())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            internal
+                .device_attrs
+                .get("id")
+                .or_else(|| find_attr(&internal.root_attrs, "data-ak-device"))
+                .cloned()
+        })
+        .unwrap_or_else(|| "custom.device".into());
+    let device_id = if metadata.is_some_and(|m| m.device_id.is_some() || m.prevent_builtin_override)
+    {
+        normalize_device_id(&raw_device_id, prevent_builtin_override)
+    } else {
+        raw_device_id
+    };
     let revision: u32 = internal
         .device_attrs
         .get("revision")
@@ -162,22 +260,36 @@ pub fn compile_svg(
         .and_then(|v| v.parse::<u32>().ok())
         .unwrap_or(1)
         .max(1);
-    let vendor = internal
-        .device_attrs
-        .get("vendor")
-        .filter(|v| !v.trim().is_empty())
-        .cloned()
+    let vendor = metadata
+        .and_then(|m| m.vendor.as_deref())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            internal
+                .device_attrs
+                .get("vendor")
+                .filter(|v| !v.trim().is_empty())
+                .cloned()
+        })
         .or_else(|| {
             candidate
                 .and_then(|c| c.gatt_info.as_ref())
                 .and_then(|g| g.manufacturer.clone())
         })
         .unwrap_or_else(|| "Unknown".into());
-    let model = internal
-        .device_attrs
-        .get("model")
-        .filter(|v| !v.trim().is_empty())
-        .cloned()
+    let model = metadata
+        .and_then(|m| m.model.as_deref())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            internal
+                .device_attrs
+                .get("model")
+                .filter(|v| !v.trim().is_empty())
+                .cloned()
+        })
         .or_else(|| {
             candidate
                 .and_then(|c| c.gatt_info.as_ref())
@@ -185,11 +297,18 @@ pub fn compile_svg(
         })
         .or_else(|| candidate.map(|c| c.display_name.clone()))
         .unwrap_or_else(|| device_id.clone());
-    let display_name = internal
-        .device_attrs
-        .get("display-name")
-        .filter(|v| !v.trim().is_empty())
-        .cloned()
+    let display_name = metadata
+        .and_then(|m| m.display_name.as_deref())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            internal
+                .device_attrs
+                .get("display-name")
+                .filter(|v| !v.trim().is_empty())
+                .cloned()
+        })
         .unwrap_or_else(|| {
             if model.starts_with(&vendor) || vendor == "Unknown" {
                 model.clone()
@@ -1162,13 +1281,18 @@ fn render_metadata_xml(
         ));
         if let Some(short) = node.attrs.get("short").filter(|s| !s.trim().is_empty()) {
             xml.push_str(&format!(" short=\"{}\"", escape_xml(short)));
-        } else if valid_target.is_some() {
+        } else {
             let fallback_short: String = label.chars().take(4).collect();
+            let fallback_short = if fallback_short.trim().is_empty() {
+                id.chars().take(4).collect()
+            } else {
+                fallback_short
+            };
             xml.push_str(&format!(" short=\"{}\"", escape_xml(&fallback_short)));
         }
         if let Some(icon) = node.attrs.get("icon").filter(|s| !s.trim().is_empty()) {
             xml.push_str(&format!(" icon=\"{}\"", escape_xml(icon)));
-        } else if valid_target.is_some() {
+        } else {
             xml.push_str(" icon=\"center\"");
         }
         xml.push_str(&format!(" kind=\"{}\"", escape_xml(&kind)));
@@ -1710,6 +1834,95 @@ mod tests {
         assert_eq!(
             engine.accept(&desc_21, &[0x03, 0x41, 0x00]),
             vec![("tcl-rc902n.confirm".into(), true)]
+        );
+    }
+
+    #[test]
+    fn metadata_overrides_prevent_builtin_collision_and_keep_skipped_ir_keys_active() {
+        let candidate = CaptureCandidate {
+            target_id: "usb:pad".into(),
+            display_name: "Macro Keypad".into(),
+            transport: "usb-hid".into(),
+            instance_id: r"HID\VID_1189&PID_8890&MI_00\7&1234&0&0000".into(),
+            vid: Some(0x1189),
+            pid: Some(0x8890),
+            usage_page: Some(0x01),
+            usage: Some(0x06),
+            bound_to_quarbor: true,
+            recovery_active: false,
+            registered_kind: None,
+            safety_tier: CaptureSafetyTier::Caution,
+            safety_reason: None,
+            gatt_info: None,
+            ancestors: Vec::new(),
+        };
+
+        // Leave demo-remote.power & demo-remote.voice uncaptured (e.g. pure IR keys)
+        let samples = vec![
+            sample(
+                "demo-remote.back",
+                0x01,
+                "01 00 00 29 00 00 00 00 00",
+                "01 00 00 00 00 00 00 00 00",
+            ),
+            sample(
+                "demo-remote.home",
+                0x01,
+                "01 00 00 4A 00 00 00 00 00",
+                "01 00 00 00 00 00 00 00 00",
+            ),
+        ];
+
+        let overrides = CaptureMetadataOverrides {
+            device_id: Some("xiaomi.rc003".into()),
+            display_name: Some("客厅自定义小键盘".into()),
+            vendor: Some("MyBrand".into()),
+            model: Some("KP-3x3".into()),
+            prevent_builtin_override: true,
+        };
+
+        let compiled = compile_svg_with_metadata(
+            DRAFT_FIXTURE,
+            Some(&candidate),
+            &samples,
+            Some("active"),
+            Some(&overrides),
+        )
+        .unwrap();
+        assert!(compiled.validated);
+        assert_eq!(compiled.adapted_count, 2);
+        assert_eq!(compiled.pending_count, 2);
+        assert!(compiled
+            .svg_content
+            .contains("data-ak-device=\"custom.xiaomi.rc003\""));
+        assert!(compiled.svg_content.contains("id=\"custom.xiaomi.rc003\""));
+        assert!(compiled
+            .svg_content
+            .contains("display-name=\"客厅自定义小键盘\""));
+        assert!(compiled.svg_content.contains("vendor=\"MyBrand\""));
+        assert!(compiled.svg_content.contains("model=\"KP-3x3\""));
+        assert!(compiled.svg_content.contains("status=\"active\""));
+        assert!(compiled.svg_content.contains("short=\"电源\""));
+        assert!(compiled.svg_content.contains("binding=\"pending\""));
+
+        let derived = derive_kind_from_device_id("custom.xiaomi.rc003").unwrap();
+        assert!(!BUNDLED_KINDS.contains(&derived.as_str()));
+
+        // Verify DescriptorEngine decodes captured keys cleanly while ignoring pending keys.
+        let descriptor = parse_svg(&compiled.svg_content).unwrap();
+        assert_eq!(descriptor.id, "custom.xiaomi.rc003");
+        let mut engine = DescriptorEngine::default();
+        assert_eq!(
+            engine.accept(&descriptor, &[0x01, 0, 0, 0x29, 0, 0, 0, 0, 0]),
+            vec![("demo-remote.back".into(), true)]
+        );
+        assert_eq!(
+            engine.accept(&descriptor, &[0x01, 0, 0, 0, 0, 0, 0, 0, 0]),
+            vec![("demo-remote.back".into(), false)]
+        );
+        assert_eq!(
+            engine.accept(&descriptor, &[0x01, 0, 0, 0x4A, 0, 0, 0, 0, 0]),
+            vec![("demo-remote.home".into(), true)]
         );
     }
 }

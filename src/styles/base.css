@@ -1,0 +1,186 @@
+/* ==========================================================================
+   Base Reset, Typography, Accessibility & Recovery Surface
+   ========================================================================== */
+
+@layer reset {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  h1,
+  h2,
+  h3,
+  p {
+    margin: 0;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+}
+
+@layer base {
+  :root {
+    font-family: var(--font-sans);
+    color: var(--text-primary);
+    background: var(--surface-canvas);
+    font-size: var(--text-base);
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  html:has(.app-shell),
+  body:has(.app-shell) {
+    overflow: hidden;
+  }
+
+  body {
+    margin: 0;
+    min-width: 940px;
+    min-height: 100vh;
+    background: var(--surface-canvas);
+    color: var(--text-primary);
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  h1 {
+    color: var(--text-primary);
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.25;
+  }
+
+  input,
+  textarea,
+  [contenteditable='true'] {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  a,
+  img {
+    -webkit-user-drag: none;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  :where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  @media (forced-colors: active) {
+    :where(button, a, input, select, textarea, summary, [tabindex]):focus-visible,
+    .manual-key-select:focus-within,
+    .application-select-trigger:focus-visible {
+      outline: 2px solid Highlight;
+      outline-offset: 2px;
+    }
+  }
+
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+
+  dialog:modal::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+
+  /* Subtle modern desktop scrollbars */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--border-default);
+    border: 2px solid transparent;
+    border-radius: var(--radius-pill);
+    background-clip: content-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--border-strong);
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  .skip-link {
+    position: fixed;
+    top: 8px;
+    left: 8px;
+    z-index: 100;
+    padding: 7px 12px;
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-sm);
+    background: var(--surface-elevated);
+    color: var(--accent);
+    font-size: var(--text-base);
+    font-weight: 600;
+    text-decoration: none;
+    box-shadow: var(--shadow-popover);
+  }
+
+  .skip-link:not(:focus-visible):not(:active) {
+    clip-path: inset(50%);
+    height: 1px;
+    overflow: hidden;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
+    padding: 0;
+    border: 0;
+  }
+
+  .app-recovery {
+    max-width: 520px;
+    margin: 18vh auto;
+    padding: 28px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-lg);
+    background: var(--surface-panel);
+    box-shadow: var(--shadow-dialog);
+  }
+
+  .app-recovery h1 {
+    font-size: 18px;
+    line-height: 1.4;
+  }
+
+  .app-recovery p {
+    margin: 12px 0 18px;
+    color: var(--text-secondary);
+    line-height: 1.65;
+  }
+
+  .app-recovery button {
+    height: var(--control-height-lg);
+    padding: 0 16px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: var(--accent);
+    color: var(--text-on-accent);
+    font-weight: 600;
+  }
+
+  .app-recovery button:hover {
+    background: var(--accent-hover);
+  }
+}

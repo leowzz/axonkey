@@ -1,12 +1,12 @@
 # SVG 设备描述协议
 
-状态：`implemented-bundled`，对应 [Issue #58](https://github.com/leowzz/axonkey/issues/58)。
+状态：`implemented`（内置 16 款 + 云端同步 + 本机 `custom-devices/` 热加载），对应 [Issue #58](https://github.com/leowzz/axonkey/issues/58)。
 
-本文定义 `axonkey.device/1`。它把设备图形、设备身份、输入区域、实际输入报告和能力声明放在同一个 SVG 中，供发现层、映射页和通用驱动引擎读取。六种已支持设备已通过内置 SVG 提供身份、报告、输入和热区；前端和各输入入口共用这些定义。平台驱动、系统事件与语音编解码仍由应用提供。
+本文定义 `axonkey.device/1`。它把设备图形、设备身份、输入区域、实际输入报告和能力声明放在同一个 SVG 中，供发现层、映射页和通用驱动引擎读取。当前 **16 款**内置设备（`public/device-descriptors/`）以及云端同步、本机自定义采集设备均通过此协议提供身份、报告、输入和热区；前端和各输入入口共用这些定义。平台驱动、系统事件与语音编解码仍由应用提供。
 
-网络设备、连续触摸和独立音频输入的后续草案见[设备输入源设计](DEVICE_INPUT_SOURCES.md)及 [ADR 0003](adr/0003-transport-independent-device-input.md)。该扩展拟使用 `axonkey.device/2`，尚未实现，不改变本文的 v1 契约。
+网络设备、连续触摸和独立音频输入的远期统一抽象草案见 [设备输入源设计](DEVICE_INPUT_SOURCES.md) 及 [ADR 0003](adr/0003-transport-independent-device-input.md)（该扩展拟使用 `axonkey.device/2`，尚未实现；手机端已另通过独立协议 [axonkey.mobile/1](MOBILE_PROTOCOL_V1.md) 落地，不改变本文的 v1 契约）。
 
-从实拍照片准备尚未采集键值的设备，使用仓库 [axonkey-device-svg skill](../.agents/skills/axonkey-device-svg/SKILL.md)。这类图稿存放在 `docs/device-drafts/`，只复用本文的图形、稳定 ID 和热区格式；标记为 `draft`，省略实际 report/source，不是当前运行时可启用的完整 v1 描述符。示例见 [TCL RC802A](device-drafts/tcl-rc802a.md)。
+从实拍照片准备尚未采集键值的设备，使用仓库 [axonkey-device-svg skill](../.agents/skills/axonkey-device-svg/SKILL.md)。这类图稿存放在 `docs/device-drafts/`，只复用本文的图形、稳定 ID 和热区格式；标记为 `draft`，省略实际 report/source，不是当前运行时可启用的完整 v1 描述符。草稿结构可参考已归档的 [TCL RC802A 历史草稿](device-drafts/tcl-rc802a.md)（其正式运行时描述符已转正至 `public/device-descriptors/tcl-rc802a.svg`）。
 
 完整操作步骤见[新设备接入流程](DEVICE_INTEGRATION.md#新设备接入流程)；用通用[热区测试页](device-drafts/device-hotzones.html?svg=tcl-rc802a.svg)检查草稿或正式 SVG 的命中、选中与按住反馈。测试页只检查图形交互，不连接硬件，也不代替运行时校验。
 
@@ -73,7 +73,8 @@ SVG 描述的是**设备类型**，不是某一只实物，也不是用户的映
 | `service`、`interface`、`collection` | 具体 HID/GATT 服务、接口或 collection 标识 |
 | `usage-page`、`usage` | 用于区分复合 HID 接口，不能单独代替 VID/PID |
 | `windows-prefix` | Windows 实例节点类型前缀，例如 `BTHLEDEVICE` 或 `HID\` |
-| `software-contains`、`software-fallback` | 相同硬件 ID 的设备用 Device Information 软件版本细分；未识别时只采用明确声明的兼容默认型号 |
+| `software-contains`、`software-fallback` | 相同硬件 ID 的设备用 Device Information 软件版本（`0x2A28`）细分；未识别时只采用明确声明的兼容默认型号 |
+| `information-required`、`model-contains`、`manufacturer-contains` | 要求读取 GATT `0x180A` 特征（`0x2A24` / `0x2A29`）并满足联合条件（如 TCL RC802A / RC902N / RC902V），缺省或不匹配时拒绝绑定或启用 |
 | `revision` | 仅当设备报告的固件/硬件版本必须参与匹配时使用 |
 | `serial-policy` | `stable`、`temporary`、`reject-ambiguous`；默认 `reject-ambiguous` |
 
@@ -267,6 +268,23 @@ OBE 语音音频是 report `0x1E`、总长 61 字节（含 report ID、payload 6
 
 Report 1 的 bit 顺序为 `A、B、X、Y、LB、RB、View、Menu、LS、RS`。摇杆和扳机都是小端 16 位值；扳机有效范围为 0…1023，方向/扳机进入阈值 55%、释放阈值 35%。帽值按 `up=[8,1,2]`、`right=[2,3,4]`、`down=[4,5,6]`、`left=[6,7,8]` 解码，0 是中立。这里的偏移、位宽和滞回参数必须由 SVG 明确声明，不能只记录 `xbox.a` 这样的语义名称。
 
+### 其他已内置设备（10 款后续接入型号）
+
+除上述最早 6 款基线设备外，`public/device-descriptors/` 还内置以下 10 款遵循同一 `axonkey.device/1` 规范的设备（具体报文布局、采集记录 `<ak:hid-capture>` 与语音能力以各自正式 SVG 与模块文档为准）：
+
+| 型号（`kind`） | 正式 SVG | 传输与标识概要 |
+| --- | --- | --- |
+| TCL RC802A（`tclRc802a`） | `public/device-descriptors/tcl-rc802a.svg` | 蓝牙 HID `010416:0301` + `0x2A24`/`0x2A29` 联合匹配，22 键 + EB/EC ICO 语音 |
+| TCL RC902N（`tclRc902n`） | `public/device-descriptors/tcl-rc902n.svg` | 蓝牙 HID `010417:0304` + `0x2A28` 含 `RC902N`，22 键 + ATVV HTT 语音 |
+| TCL RC902V（`tclRc902v`） | `public/device-descriptors/tcl-rc902v.svg` | 蓝牙 HID `010417:0304` + `0x2A28` 含 `RC902V`（或 `045E:0040`），27 键 + ATVV HTT 语音 |
+| Sony RMF-TX800C（`rmfTx800c`） | `public/device-descriptors/rmf-tx800c.svg` | 蓝牙 HID `054C:0DF7`，15 键采集 + ATVV 控制事件麦克风 |
+| Hisense RCF3B65（`hisenseRcf3b65`） | `public/device-descriptors/hisense-rcf3b65.svg` | 蓝牙 HID `01109B:3837`，18 个正面按键（`0x01`/`0x6F`） |
+| 斐讯 DB1-R（`phicommDb1R`） | `public/device-descriptors/phicomm-db1-r.svg` | 蓝牙 HID `01005D:0001`，12 个正面按键（`0x01`/`0x02`） |
+| OnePlus RC-001A（`oneplusRc001a`） | `public/device-descriptors/oneplus-rc-001a.svg` | 蓝牙 HID `012B31:4858`，13 个正侧按键（`0x01`/`0x03`） |
+| Kivo K18 Lite（`kivoK18Lite`） | `public/device-descriptors/kivo-k18-lite.svg` | USB Raw HID `2E8A:A018`（`0xFF60:0x01`），18 键 + OLED 屏幕 |
+| G17 Touch（`g17Touch`） | `public/device-descriptors/g17-touch.svg` | USB Raw HID `1209:A017`（`0xFF60:0x01`），17 机械键 + 4 段电容滑条 |
+| Axonkey Mobile（`axonkeyMobile`） | `public/device-descriptors/axonkey-mobile.svg` | 手机遥控器基线定义，传输由 `axonkey.mobile/1`（`mobile_host`）承载 |
+
 ## 5. 兼容、迁移和失败结果
 
 配置记录保存 `deviceId`、`stableKey`、`schemaMajor` 和 `definitionRevision`。加载新定义时按以下顺序处理：
@@ -281,11 +299,11 @@ SVG 更新不得改变已保存 Key 的含义。删除 Key、重用 Key 或修�
 
 ## 6. 接入顺序和验证
 
-当前内置描述符位于 `public/device-descriptors/`，Rust 通过 `include_str!` 固定打包并在首次使用时解析一次。所有报告入口使用共享报告引擎；旧设备专用按键表和解码回退已删除。旧 Key 由 `legacy-key` 映射保持兼容，描述符解析失败时不启动相似设备解码器。
+当前内置描述符位于 `public/device-descriptors/`（共 16 款），Rust 通过 `include_str!` 固定打包并在首次使用时解析一次；同时 `src-tauri/src/devices/descriptor_registry.rs` 已实现**云端描述符同步**（持久化至 `app_data_dir()/cloud-device-descriptors.json`）与**本机自定义描述符热加载**（`app_data_dir()/custom-devices/*.svg`，配合「适配新设备」采集工作台与 `axonkey-cli capture`），生效优先级为 **本机自定义 > 云端同步 > 内置兜底**。所有报告入口使用共享报告引擎；旧设备专用按键表和解码回退已删除。旧 Key 由 `legacy-key` 映射保持兼容，描述符解析失败时不启动相似设备解码器。
 
-前端运行 `npm run generate:devices`，由 `scripts/generate-device-descriptors.mjs` 生成 `src/devices/generatedDescriptors.ts`。`dev`、`dev:tauri` 和 `build` 自动执行生成，测试检查索引是否与 SVG 一致。不要手改生成文件。六种设备都通过同一个 `RemoteControl` 渲染，RC313 使用自己的描述符，Xbox 的多键、轴和帽输入复用同一状态反馈。型号识别、语音控件、录音模式和扳机读数也读取生成的身份、能力与输入声明，不再维护型号判断表。
+前端运行 `npm run generate:devices`，由 `scripts/generate-device-descriptors.mjs` 生成 `src/devices/generatedDescriptors.ts`（`dev`、`dev:tauri` 和 `build` 自动执行，不要手改）；云端与本机动态 SVG 在前端通过 `parseRuntimeDescriptorSvg` 实时解析。所有设备通过同一个 `RemoteControl` 渲染，Xbox 的多键、轴和帽输入复用同一状态反馈。型号识别、语音控件、录音模式和扳机读数均读取描述符声明，不再维护型号判断表。
 
-当前已有配置继续保存原有兼容 Key，不重写用户映射；引擎内部使用 stable ID，在既有配置和事件边界转换为兼容 Key。配置入口接受 stable ID 或任一别名，执行前统一为首个兼容别名；同一输入同时配置多个名称时拒绝保存，避免动作被静默覆盖。上文第 5 节的定义版本持久化、云端下载和动态更新属于后续分发流程，不是本轮内置迁移的前提。
+当前已有配置继续保存原有兼容 Key，不重写用户映射；引擎内部使用 stable ID，在既有配置和事件边界转换为兼容 Key。配置入口接受 stable ID 或任一别名，执行前统一为首个兼容别名；同一输入同时配置多个名称时拒绝保存，避免动作被静默覆盖。跨主版本定义升级迁移表留待未来 schema 演进时补充。
 
 通用引擎按以下边界接入现有代码：
 

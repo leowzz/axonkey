@@ -1,20 +1,24 @@
 import type { ReactNode } from 'react'
 import {
   ArrowLeft,
-  Cloud,
   DatabaseBackup,
   ExternalLink,
+  FileText,
   Info,
   LayoutDashboard,
+  Monitor,
+  Moon,
   Power,
   RotateCcw,
   ShieldCheck,
+  Sun,
 } from 'lucide-react'
 import { DataBackupSettings } from './DataBackupSettings'
 import type { DataBackupSettingsProps } from './DataBackupSettings'
 import { SettingsHelp } from './SettingsHelp'
 import { AutostartControl } from './AutostartControl'
 import type { MacPermissionKind, MacPermissions, MappingEditorStyle, Platform } from '../appTypes'
+import type { ThemePreference } from '../theme'
 import { SelectControl } from './SelectControl'
 import type { DriverActionKind, DriverState } from '../systemState'
 import './SettingsPanelLayout.css'
@@ -24,6 +28,10 @@ export type SettingsSection = 'startup' | 'permissions' | 'remote' | 'backup' | 
 type SettingsPageProps = {
   mappingStyle: MappingEditorStyle
   onMappingStyleChange: (style: MappingEditorStyle) => void
+  theme?: ThemePreference
+  onThemeChange?: (theme: ThemePreference) => void
+  hideNavEnableSwitch?: boolean
+  onOpenLogs?: () => void
   presentation?: 'page' | 'panel'
   onOpenConfigMigration: () => void
   debugMode: boolean
@@ -75,6 +83,10 @@ type SettingsPageProps = {
 export function SettingsPage({
   mappingStyle,
   onMappingStyleChange,
+  theme = 'light',
+  onThemeChange,
+  hideNavEnableSwitch = false,
+  onOpenLogs,
   presentation = 'page',
   onOpenConfigMigration,
   debugMode,
@@ -123,13 +135,12 @@ export function SettingsPage({
   backup,
 }: SettingsPageProps) {
   const currentSection = section
+  const isStandaloneSection = currentSection === 'cloud' || currentSection === 'about'
   const sections = [
-    { id: 'startup' as const, label: '启动设置', icon: <Power size={16} /> },
-    { id: 'permissions' as const, label: '设备与权限', icon: <ShieldCheck size={16} /> },
-    { id: 'remote' as const, label: '页面布局', icon: <LayoutDashboard size={16} /> },
-    { id: 'backup' as const, label: '数据备份', icon: <DatabaseBackup size={16} /> },
-    { id: 'cloud' as const, label: '账号与同步', icon: <Cloud size={16} /> },
-    { id: 'about' as const, label: '关于', icon: <Info size={16} /> },
+    { id: 'startup' as const, label: '启动设置', icon: <Power size={15} /> },
+    { id: 'permissions' as const, label: '设备与权限', icon: <ShieldCheck size={15} /> },
+    { id: 'remote' as const, label: '页面布局', icon: <LayoutDashboard size={15} /> },
+    { id: 'backup' as const, label: '数据备份', icon: <DatabaseBackup size={15} /> },
   ]
   const loading = systemProbeState === 'loading'
   const failed = systemProbeState === 'error'
@@ -168,48 +179,53 @@ export function SettingsPage({
   const audioError =
     audioRestartError || audioDriver.action.error || (audioDriver.status === 'error' ? audioDriver.message : undefined)
   const grantedCount = items.filter(item => item.granted).length
+  const SectionHeading = presentation === 'page' ? 'h1' : 'h3'
   return (
     <div className={`settings-page settings-form-page${presentation === 'panel' ? ' settings-side-panel' : ''}`}>
-      <div className="settings-layout">
-        <nav className="settings-nav" aria-label="设置分类">
-          {presentation === 'page' && (
-            <button type="button" className="settings-nav-back" onClick={onBack}>
-              <ArrowLeft size={16} aria-hidden="true" />
-              <span>返回</span>
-            </button>
-          )}
-          {sections.map(item => (
-            <button
-              key={item.id}
-              id={`settings-nav-${item.id}`}
-              type="button"
-              aria-current={currentSection === item.id ? 'page' : undefined}
-              aria-controls={`settings-panel-${item.id}`}
-              onClick={() => onSectionChange(item.id)}
-            >
-              {item.icon}
-              <span>{item.label}</span>
-            </button>
-          ))}
-          <label className="settings-nav-enable-control">
-            <span>软件总开关</span>
-            <button
-              type="button"
-              className={`settings-nav-enable-switch ${enabled ? 'on' : ''}`}
-              aria-label="软件功能总开关"
-              title={`软件总开关 · ${enabled ? '已开启' : '已暂停'}`}
-              aria-pressed={enabled}
-              onClick={onToggleEnabled}
-            >
-              <span />
-            </button>
-          </label>
-        </nav>
+      <div className={`settings-layout${isStandaloneSection ? ' is-standalone' : ''}`}>
+        {!isStandaloneSection && (
+          <nav className="settings-nav" aria-label="设置分类">
+            {presentation === 'page' && (
+              <button type="button" className="settings-nav-back" onClick={onBack}>
+                <ArrowLeft size={16} aria-hidden="true" />
+                <span>返回</span>
+              </button>
+            )}
+            {sections.map(item => (
+              <button
+                key={item.id}
+                id={`settings-nav-${item.id}`}
+                type="button"
+                aria-current={currentSection === item.id ? 'page' : undefined}
+                aria-controls={`settings-panel-${item.id}`}
+                onClick={() => onSectionChange(item.id)}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            ))}
+            {!hideNavEnableSwitch && (
+              <label className="settings-nav-enable-control">
+                <span>软件总开关</span>
+                <button
+                  type="button"
+                  className={`settings-nav-enable-switch ${enabled ? 'on' : ''}`}
+                  aria-label="软件功能总开关"
+                  title={`软件总开关 · ${enabled ? '已开启' : '已暂停'}`}
+                  aria-pressed={enabled}
+                  onClick={onToggleEnabled}
+                >
+                  <span />
+                </button>
+              </label>
+            )}
+          </nav>
+        )}
         <div className="settings-panels">
-          <section id="settings-panel-cloud" aria-labelledby="settings-nav-cloud" hidden={currentSection !== 'cloud'}>
+          <section id="settings-panel-cloud" aria-label="账号与同步" hidden={currentSection !== 'cloud'}>
             {cloudContent}
           </section>
-          <section id="settings-panel-about" aria-labelledby="settings-nav-about" hidden={currentSection !== 'about'}>
+          <section id="settings-panel-about" aria-label="关于" hidden={currentSection !== 'about'}>
             {currentSection === 'about' && aboutContent}
           </section>
           <section
@@ -217,7 +233,7 @@ export function SettingsPage({
             aria-labelledby="settings-nav-backup"
             hidden={currentSection !== 'backup'}
           >
-            <h3 className="settings-section-title">数据备份</h3>
+            <SectionHeading className="settings-section-title">数据备份</SectionHeading>
             <DataBackupSettings {...backup} nativeRuntime={nativeRuntime} />
             {localDataResetContent}
             {debugMode && (
@@ -238,7 +254,7 @@ export function SettingsPage({
             aria-labelledby="settings-nav-startup"
             hidden={currentSection !== 'startup'}
           >
-            <h3 className="settings-section-title">启动设置</h3>
+            <SectionHeading className="settings-section-title">启动设置</SectionHeading>
             <AutostartControl supported={nativeRuntime && (platform === 'macos' || platform === 'windows')} />
           </section>
           <section
@@ -247,7 +263,7 @@ export function SettingsPage({
             hidden={currentSection !== 'permissions'}
           >
             <div className="settings-permissions-heading">
-              <h3 className="settings-section-title">设备与权限</h3>
+              <SectionHeading className="settings-section-title">设备与权限</SectionHeading>
               <button
                 type="button"
                 className="settings-refresh"
@@ -349,19 +365,21 @@ export function SettingsPage({
                         <RotateCcw size={14} />
                         重新检测
                       </button>
-                      <button
-                        type="button"
-                        className="dialog-secondary"
-                        disabled={!nativeRuntime || audioBusy}
-                        onClick={onOpenSound}
-                      >
-                        声音设置
-                        <ExternalLink size={14} />
-                      </button>
-                      <SettingsHelp id="settings-audio-help" label="虚拟麦克风">
-                        将支持语音的遥控器音频转发给语音输入法等应用。安装驱动后，还需在应用中选择 MiRemoteV 2ch
-                        作为麦克风。切换声音设备后若没有声音，可点击“重启驱动”重新连接虚拟麦克风和遥控器；当前语音会中断，请连接恢复后再试。
-                      </SettingsHelp>
+                      <span className="settings-control-tail">
+                        <button
+                          type="button"
+                          className="dialog-secondary"
+                          disabled={!nativeRuntime || audioBusy}
+                          onClick={onOpenSound}
+                        >
+                          声音设置
+                          <ExternalLink size={14} />
+                        </button>
+                        <SettingsHelp id="settings-audio-help" label="虚拟麦克风">
+                          将支持语音的遥控器音频转发给语音输入法等应用。安装驱动后，还需在应用中选择 MiRemoteV 2ch
+                          作为麦克风。切换声音设备后若没有声音，可点击“重启驱动”重新连接虚拟麦克风和遥控器；当前语音会中断，请连接恢复后再试。
+                        </SettingsHelp>
+                      </span>
                     </div>
                   </section>
                   <section className="settings-form-row" aria-labelledby="settings-audio-stretch-label">
@@ -551,6 +569,27 @@ export function SettingsPage({
                 </section>
               </div>
             )}
+            {onOpenLogs && (
+              <div className="settings-form-fields settings-device-fields">
+                <section className="settings-form-row" aria-labelledby="settings-logs-label">
+                  <span id="settings-logs-label" className="settings-form-label">
+                    运行日志：
+                  </span>
+                  <div className="settings-form-control">
+                    <button
+                      type="button"
+                      className="dialog-secondary"
+                      disabled={!nativeRuntime}
+                      title={nativeRuntime ? '打开日志目录' : '请在桌面应用中查看'}
+                      onClick={onOpenLogs}
+                    >
+                      <FileText size={14} aria-hidden="true" />
+                      打开日志目录
+                    </button>
+                  </div>
+                </section>
+              </div>
+            )}
           </section>
           <section
             id="settings-panel-remote"
@@ -558,10 +597,41 @@ export function SettingsPage({
             hidden={currentSection !== 'remote'}
           >
             <div className="settings-mouse-heading">
-              <h3 className="settings-section-title">页面布局</h3>
+              <SectionHeading className="settings-section-title">页面布局</SectionHeading>
               <span>更改自动保存</span>
             </div>
             <div className="settings-form-fields">
+              {onThemeChange && (
+                <div className="settings-form-row">
+                  <span id="settings-theme-label" className="settings-form-label">
+                    外观主题：
+                  </span>
+                  <div className="settings-form-control">
+                    <div className="ax-segmented" role="group" aria-labelledby="settings-theme-label">
+                      {(
+                        [
+                          { id: 'light', label: '浅色', icon: Sun },
+                          { id: 'dark', label: '深色', icon: Moon },
+                          { id: 'system', label: '跟随系统', icon: Monitor },
+                        ] as const
+                      ).map(option => {
+                        const Icon = option.icon
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            aria-pressed={theme === option.id}
+                            onClick={() => onThemeChange(option.id)}
+                          >
+                            <Icon size={13} aria-hidden="true" />
+                            {option.label}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
               <div className="settings-form-row">
                 <label className="settings-form-label" htmlFor="settings-mapping-editor">
                   映射编辑器：

@@ -1,37 +1,39 @@
-.windows-audio-driver-dialog {
-  width: min(580px, calc(100vw - 48px));
-  max-height: calc(100dvh - 48px);
-  padding: 0;
-  overflow-y: auto;
-  border: 1px solid var(--line-strong);
-  border-radius: 14px;
-  color: var(--ink);
-  background: #fff;
-  box-shadow: var(--shadow-popover);
-  overscroll-behavior: contain;
-}
-.windows-audio-driver-dialog::backdrop {
-  background: rgb(15 23 42 / 36%);
-  backdrop-filter: blur(2px);
-}
-:root:has(.windows-audio-driver-dialog[open]),
-body:has(.windows-audio-driver-dialog[open]),
-.app-shell:has(.windows-audio-driver-dialog[open]) .main-content {
-  overflow: hidden;
-}
-.windows-audio-driver-panel .settings-form-row {
-  grid-template-columns: 94px minmax(0, 1fr);
-}
-.windows-audio-driver-panel .settings-form-control {
-  flex-wrap: wrap;
-}
-.windows-audio-driver-routing,
-.windows-audio-driver-message {
-  margin: 18px 0 0;
-  font-size: 13px;
-  line-height: 1.7;
-  overflow-wrap: anywhere;
-}
-.windows-audio-driver-routing {
-  color: var(--muted);
+@layer pages {
+  .windows-audio-driver-dialog {
+    width: min(580px, calc(100vw - 48px));
+    max-height: calc(100dvh - 48px);
+    padding: 0;
+    overflow-y: auto;
+    border: 1px solid var(--line-strong);
+    border-radius: 14px;
+    color: var(--ink);
+    background: var(--surface-panel);
+    box-shadow: var(--shadow-popover);
+    overscroll-behavior: contain;
+  }
+  .windows-audio-driver-dialog::backdrop {
+    background: var(--surface-backdrop);
+    backdrop-filter: blur(2px);
+  }
+  :root:has(.windows-audio-driver-dialog[open]),
+  body:has(.windows-audio-driver-dialog[open]),
+  .app-shell:has(.windows-audio-driver-dialog[open]) .main-content {
+    overflow: hidden;
+  }
+  .windows-audio-driver-panel .settings-form-row {
+    grid-template-columns: 94px minmax(0, 1fr);
+  }
+  .windows-audio-driver-panel .settings-form-control {
+    flex-wrap: wrap;
+  }
+  .windows-audio-driver-routing,
+  .windows-audio-driver-message {
+    margin: 18px 0 0;
+    font-size: 13px;
+    line-height: 1.7;
+    overflow-wrap: anywhere;
+  }
+  .windows-audio-driver-routing {
+    color: var(--muted);
+  }
 }

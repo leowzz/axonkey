@@ -30,3 +30,8 @@
   - 若在 `quickOverlay` 行为内部嵌套完整 `BehaviorMap`，会导致工作流、历史栈、设备热区校验与云同步出现第二套平行数据结构。复用设备 `Profile` 配合 `quick` 标记，用极小的数据扩展获得完整的编辑能力、设备 SVG 视图和跨端同步兼容。
 - **取舍：未配按键退出不透传原始键**
   - 常驻配置下未配单击会保留遥控器原始键值（如返回键发送 Delete、语音键发送 F5）；但在快捷交互模式下，用户盯着屏幕面板选键或按返回取消时，若未配按键透传 Delete/Enter 会破坏当前编辑器输入内容，因此快捷模式下未配置按键仅安全退出模式。
+
+## 后续补充
+
+- 快捷配置新增可选 `promptMode`（纯 Prompt 模式）与独立配置页 `QuickOverlayConfigurator`（按设备类型以 `panel` / `matrix` / `controller` / `mouse` 布局直编单击序列，写回时保留双击/长按，支持页内只读实时模拟）。
+- `quick-overlay` 非激活顶层原生窗口容器亦被 [ADR 0008](0008-clipboard-history-quick-overlay.md) 的剪贴板历史浮窗（`ClipboardHud`）复用。

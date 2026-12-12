@@ -241,6 +241,7 @@ test('only Windows settings exposes the guide entry and opens it', () => {
     './SettingsHelp': { SettingsHelp: () => null },
     './DataBackupSettings': { DataBackupSettings: () => null },
     './AutostartControl': { AutostartControl: () => null },
+    './SelectControl': { SelectControl: () => null },
   })
   for (const platform of ['windows', 'macos', 'unsupported']) {
     let view, opened = 0
@@ -265,6 +266,7 @@ test('debug-only settings actions stay hidden until debug mode is enabled', () =
     './SettingsHelp': { SettingsHelp: () => null },
     './DataBackupSettings': { DataBackupSettings: () => null },
     './AutostartControl': { AutostartControl: () => null },
+    './SelectControl': { SelectControl: () => null },
   })
   const props = {
     platform: 'windows', nativeRuntime: true, permissions: {}, inputDriver: {},

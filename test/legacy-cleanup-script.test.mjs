@@ -12,7 +12,7 @@ const solution = readFileSync(join(root, 'tools', 'uninstall-old-driver', 'unins
 const buildScript = readFileSync(join(root, 'scripts', 'build-uninstall-old-driver.mjs'), 'utf8')
 const packageJson = readFileSync(join(root, 'package.json'), 'utf8')
 const config = readFileSync(join(root, 'src-tauri', 'tauri.windows.conf.json'), 'utf8')
-const tauriSource = readFileSync(join(root, 'src-tauri', 'src', 'lib.rs'), 'utf8')
+const tauriSource = readFileSync(join(root, 'src-tauri', 'src', 'commands', 'driver.rs'), 'utf8')
 
 test('legacy cleanup is provided by the standalone C++ Windows executable', () => {
   assert.equal(existsSync(join(root, 'scripts', 'uninstall-old-driver.ps1')), false)

@@ -112,6 +112,8 @@ export function MobileDeviceConnectionCard({ native, instanceId, controller }: M
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null)
   const lastDeckRevisionRef = useRef(0)
   const lastPhoneActivePageIdRef = useRef<string | null>(null)
+  const pairDialogRef = useRef<HTMLElement>(null)
+  const compatDialogRef = useRef<HTMLElement>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [pairing, setPairing] = useState<PairingOfferResponse | null>(null)
   const [loadingOffer, setLoadingOffer] = useState(false)
@@ -281,13 +283,24 @@ export function MobileDeviceConnectionCard({ native, instanceId, controller }: M
 
   useEffect(() => {
     if (!dialogOpen) return
+    const previousFocus = typeof document !== 'undefined' ? document.activeElement : null
+    const root = typeof document !== 'undefined' ? document.getElementById('root') : null
+    const wasInert = root?.inert ?? false
+    if (root) root.inert = true
+    pairDialogRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented) {
         setDialogOpen(false)
       }
     }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      if (root) root.inert = wasInert
+      if (typeof HTMLElement !== 'undefined' && previousFocus instanceof HTMLElement && previousFocus.isConnected) {
+        previousFocus.focus()
+      }
+    }
   }, [dialogOpen])
 
   const activeSession = status?.activeSession ?? null
@@ -315,13 +328,24 @@ export function MobileDeviceConnectionCard({ native, instanceId, controller }: M
 
   useEffect(() => {
     if (!activeVersionNotice) return
+    const previousFocus = typeof document !== 'undefined' ? document.activeElement : null
+    const root = typeof document !== 'undefined' ? document.getElementById('root') : null
+    const wasInert = root?.inert ?? false
+    if (root) root.inert = true
+    compatDialogRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented) {
         dismissVersionNotice(activeVersionNotice)
       }
     }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      if (root) root.inert = wasInert
+      if (typeof HTMLElement !== 'undefined' && previousFocus instanceof HTMLElement && previousFocus.isConnected) {
+        previousFocus.focus()
+      }
+    }
   }, [activeVersionNotice, dismissVersionNotice])
   const barText = !native
     ? '预览模式'
@@ -390,11 +414,36 @@ export function MobileDeviceConnectionCard({ native, instanceId, controller }: M
             onClick={() => setDialogOpen(false)}
           >
             <section
+              ref={pairDialogRef}
               className="behavior-dialog mobile-pair-dialog"
               role="dialog"
               aria-modal="true"
               aria-labelledby="mobile-pair-dialog-title"
               onClick={event => event.stopPropagation()}
+              onKeyDown={event => {
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  setDialogOpen(false)
+                  return
+                }
+                if (event.key !== 'Tab') return
+                const controls = Array.from(
+                  pairDialogRef.current?.querySelectorAll<HTMLElement>(
+                    'button:not(:disabled), input:not(:disabled), a[href], [tabindex="0"]',
+                  ) ?? [],
+                )
+                const first = controls[0]
+                const last = controls[controls.length - 1]
+                if (!first) event.preventDefault()
+                else if (event.shiftKey && document.activeElement === first) {
+                  event.preventDefault()
+                  last?.focus()
+                } else if (!event.shiftKey && document.activeElement === last) {
+                  event.preventDefault()
+                  first.focus()
+                }
+              }}
             >
               <header className="behavior-dialog-head mobile-pair-dialog-head">
                 <div className="mobile-pair-title-group">
@@ -571,11 +620,34 @@ export function MobileDeviceConnectionCard({ native, instanceId, controller }: M
             onClick={() => dismissVersionNotice(activeVersionNotice)}
           >
             <section
+              ref={compatDialogRef}
               className="behavior-dialog mobile-compat-dialog"
               role="alertdialog"
               aria-modal="true"
               aria-labelledby="mobile-compat-dialog-title"
               onClick={event => event.stopPropagation()}
+              onKeyDown={event => {
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  dismissVersionNotice(activeVersionNotice)
+                  return
+                }
+                if (event.key !== 'Tab') return
+                const controls = Array.from(
+                  compatDialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), a[href]') ?? [],
+                )
+                const first = controls[0]
+                const last = controls[controls.length - 1]
+                if (!first) event.preventDefault()
+                else if (event.shiftKey && document.activeElement === first) {
+                  event.preventDefault()
+                  last?.focus()
+                } else if (!event.shiftKey && document.activeElement === last) {
+                  event.preventDefault()
+                  first.focus()
+                }
+              }}
             >
               <header className="behavior-dialog-head mobile-pair-dialog-head">
                 <div className="mobile-pair-title-group">

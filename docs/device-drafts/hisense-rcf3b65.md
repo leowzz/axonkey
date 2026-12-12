@@ -1,6 +1,8 @@
 # Hisense RCF3B65 图稿交接
 
-状态：草稿 `draft`（运行时资源为 `public/device-descriptors/hisense-rcf3b65.svg`，输入绑定 `captured`）。图稿：[hisense-rcf3b65.svg](hisense-rcf3b65.svg)。品牌 Hisense、型号 RCF3B65 及硬件匹配规则由用户提供；几何与键帽图案依据正面实拍制作。
+> **已转正归档**：运行时以 [`public/device-descriptors/hisense-rcf3b65.svg`](../../public/device-descriptors/hisense-rcf3b65.svg) 为准；同目录 [hisense-rcf3b65.svg](hisense-rcf3b65.svg) 保留作为草稿回归夹具。
+
+状态：已转正内置（运行时资源为 [`public/device-descriptors/hisense-rcf3b65.svg`](../../public/device-descriptors/hisense-rcf3b65.svg)，输入绑定 `captured`）。原草稿图稿：[hisense-rcf3b65.svg](hisense-rcf3b65.svg)。品牌 Hisense、型号 RCF3B65 及硬件匹配规则由用户提供；几何与键帽图案依据正面实拍制作。
 
 ## 身份匹配
 

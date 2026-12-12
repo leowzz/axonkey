@@ -1,0 +1,51 @@
+/* ==========================================================================
+   Home & Device Hub Global Surface Layer
+   Page-level rules live alongside src/components/HomeDashboard.css and
+   src/devices/integration/{DeviceHub,DeviceCards}.css; this layer supplies
+   unified T3/Magpie container rhythm and Phase 2B overview primitives.
+   ========================================================================== */
+
+@layer pages {
+  .managed-hub.managed-hub-overview {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+  }
+
+  .managed-hub-body {
+    flex: 1 0 auto;
+    min-width: 0;
+    padding: 18px 22px 28px;
+  }
+
+  .device-hub-top-slot {
+    margin-bottom: 14px;
+  }
+
+  .ax-home-header {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+
+  .ax-home-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
+    font-weight: 600;
+  }
+
+  .ax-device-meta-mono {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted);
+  }
+}

@@ -1,0 +1,25 @@
+/* ==========================================================================
+   Workflow Canvas & Behavior Toolbox Design Tokens Layer
+   Aligns sequential-workflow-designer variables with Axonkey semantic tokens
+   across Light, Dark, and macOS Vibrancy modes.
+   ========================================================================== */
+
+@layer pages {
+  .mapping-flow-page,
+  .workflow-axonkey {
+    --wf-canvas-bg: transparent;
+    --wf-surface: var(--surface-panel);
+    --wf-surface-subtle: var(--surface-subtle);
+    --wf-surface-hover: var(--surface-hover);
+    --wf-surface-elevated: var(--surface-elevated);
+    --wf-border: var(--border-default);
+    --wf-border-subtle: var(--border-hairline);
+    --wf-border-strong: var(--border-strong);
+    --wf-ink: var(--text-primary);
+    --wf-ink-secondary: var(--text-secondary);
+    --wf-muted: var(--text-muted);
+    --wf-accent: var(--accent);
+    --wf-accent-soft: var(--accent-soft);
+    --wf-accent-border: var(--accent-border);
+  }
+}

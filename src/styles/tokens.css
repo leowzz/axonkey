@@ -1,0 +1,149 @@
+/* ==========================================================================
+   Axonkey Design Tokens — Light Default (Magpie Mica / T3 Code Precision)
+   ========================================================================== */
+
+@layer tokens {
+  :root {
+    color-scheme: light;
+
+    /* Typography */
+    --font-sans:
+      -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI Variable', 'Segoe UI', 'PingFang SC',
+      'Hiragino Sans GB', 'Microsoft YaHei UI', system-ui, sans-serif;
+    --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
+
+    --text-xs: 11px;
+    --text-sm: 12px;
+    --text-base: 13px;
+    --text-md: 14px;
+    --text-lg: 16px;
+    --text-xl: 18px;
+
+    /* Surfaces — low-saturation neutral hierarchy */
+    --surface-canvas: #f6f7f9;
+    --surface-sidebar: #eff1f5;
+    --surface-panel: #ffffff;
+    --surface-subtle: #f1f3f6;
+    --surface-hover: #e9ecf1;
+    --surface-active: #e2e6ee;
+    --surface-elevated: #ffffff;
+    --surface-dialog: var(--surface-elevated);
+    --surface-chrome: rgb(255 255 255 / 88%);
+    --surface-slot: #e5e8ee;
+    --surface-track: #dfe3ea;
+    --surface-backdrop: rgb(15 23 42 / 30%);
+
+    /* Hairline & structural borders */
+    --border-hairline: rgb(15 23 42 / 7%);
+    --border-default: rgb(15 23 42 / 11%);
+    --border-strong: rgb(15 23 42 / 18%);
+
+    /* Text hierarchy (WCAG AA compliant) */
+    --text-primary: #111318;
+    --text-secondary: #4b5262;
+    --text-muted: #5a6375;
+    --text-on-accent: #ffffff;
+
+    /* Accent (restrained single electric blue) */
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --accent-text: var(--accent);
+    --accent-soft: rgb(37 99 235 / 9%);
+    --accent-soft-hover: rgb(37 99 235 / 14%);
+    --accent-tint: #f5f9ff;
+    --accent-border: rgb(37 99 235 / 28%);
+    --accent-ring: rgb(37 99 235 / 14%);
+
+    /* Semantic states */
+    --state-ok: #136f34;
+    --state-ok-bright: #16a34a;
+    --state-ok-soft: rgb(21 128 61 / 10%);
+    --state-ok-bg: #f0fdf4;
+    --state-ok-border: rgb(21 128 61 / 22%);
+
+    --state-warn: #b45309;
+    --state-warn-strong: #92400e;
+    --state-warn-soft: rgb(217 119 6 / 10%);
+    --state-warn-bg: #fffbeb;
+    --state-warn-border: rgb(217 119 6 / 24%);
+
+    --state-danger: #dc2626;
+    --state-danger-strong: #b91c1c;
+    --state-danger-soft: rgb(220 38 38 / 9%);
+    --state-danger-bg: #fef2f2;
+    --state-danger-border: rgb(220 38 38 / 22%);
+
+    /* Geometry */
+    --radius-xs: 5px;
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 12px;
+    --radius-xl: 14px;
+    --radius-pill: 999px;
+
+    /* Layout & control sizing */
+    --control-height-sm: 28px;
+    --control-height: 30px;
+    --control-height-lg: 32px;
+    --sidebar-width: 220px;
+    --sidebar-collapsed-width: 56px;
+    --context-bar-height: 44px;
+    --chrome-header-height: 44px;
+    --chrome-footer-height: 30px;
+    --settings-content-width: 720px;
+    --native-titlebar-height: 0px;
+    --disabled-notice-height: 40px;
+
+    /* Elevation (3 restrained tiers — hairline borders carry primary structure) */
+    --shadow-control: 0 1px 1px rgb(15 23 42 / 4%);
+    --shadow-popover: 0 10px 28px rgb(15 23 42 / 12%), 0 2px 6px rgb(15 23 42 / 5%);
+    --shadow-dialog: 0 20px 48px rgb(15 23 42 / 16%), 0 4px 12px rgb(15 23 42 / 6%);
+
+    /* Motion */
+    --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --duration-fast: 120ms;
+    --duration-base: 160ms;
+
+    /* HUD / Quick Overlay semantic surfaces */
+    --hud-surface: rgb(255 255 255 / 92%);
+    --hud-surface-subtle: rgb(241 243 246 / 84%);
+    --hud-border: rgb(15 23 42 / 12%);
+    --hud-highlight: rgb(255 255 255 / 85%);
+    --hud-shadow: 0 18px 44px rgb(15 23 42 / 18%), 0 2px 8px rgb(15 23 42 / 8%);
+    --hud-key-bg: #ffffff;
+    --hud-key-border: rgb(15 23 42 / 12%);
+    --hud-key-edge: rgb(15 23 42 / 16%);
+
+    /* ======================================================================
+       Legacy Token Aliases (keep unedited modules like DeviceCaptureWorkbench
+       automatically aligned across Light / Dark / macOS Vibrancy)
+       ====================================================================== */
+    --bg: var(--surface-canvas);
+    --surface: var(--surface-panel);
+    --chrome: var(--surface-chrome);
+    --slot: var(--surface-slot);
+    --ink: var(--text-primary);
+    --ink-secondary: var(--text-secondary);
+    --muted: var(--text-muted);
+    --line-subtle: var(--border-hairline);
+    --line: var(--border-default);
+    --line-strong: var(--border-strong);
+    --blue: var(--accent);
+    --blue-hover: var(--accent-hover);
+    --blue-soft: var(--accent-soft);
+    --blue-border: var(--accent-border);
+    --green: var(--state-ok);
+    --green-soft: var(--state-ok-soft);
+    --green-border: var(--state-ok-border);
+    --warn: var(--state-warn);
+    --warn-soft: var(--state-warn-soft);
+    --warn-border: var(--state-warn-border);
+    --warn-bg: var(--state-warn-bg);
+    --danger: var(--state-danger);
+    --danger-soft: var(--state-danger-soft);
+    --shadow-xs: var(--shadow-control);
+    --shadow-card: none;
+    --shadow-hover: var(--shadow-control);
+    --backdrop: var(--surface-backdrop);
+  }
+}

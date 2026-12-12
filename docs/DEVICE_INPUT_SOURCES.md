@@ -1,6 +1,8 @@
 # 设备输入源：网络、连续触摸与音频
 
-状态：`proposed`，仅设计，尚未实现。对应 [Issue #58](https://github.com/leowzz/axonkey/issues/58) 与 [ADR 0003](adr/0003-transport-independent-device-input.md)。现有已实现协议仍是 [axonkey.device/1](DEVICE_DESCRIPTOR_SVG.md)。
+状态：`proposed`（仅远期设计提案，尚未实施）。对应 [Issue #58](https://github.com/leowzz/axonkey/issues/58) 与 [ADR 0003](adr/0003-transport-independent-device-input.md)。现有已实现物理设备协议仍是 [axonkey.device/1](DEVICE_DESCRIPTOR_SVG.md)（当前内置 16 份 SVG 描述符）。
+
+> **与已落地手机协议的关系**：手机端动态可编程面板与触控板已先通过独立协议 **`axonkey.mobile/1`** 落地（见 [手机协议 v1](MOBILE_PROTOCOL_V1.md) 与 `src-tauri/src/mobile_host/`），不依赖本文的 `axonkey.device/2` 统一输入源草案，亦不要求改写现有 15 款物理设备的 `axonkey.device/1` 描述符。本文继续保留作为未来统一网络/连续触摸/音频输入抽象的提案参考。
 
 目标是让手机、其他计算机或硬件设备通过网络提供按键、连续数值、触摸和音频，与现有 HID/GATT 设备共用实例、SVG 配置和运行生命周期。统一的边界应是“设备提供什么输入”，传输方式由适配器处理。
 
@@ -246,7 +248,7 @@ JSON 消息 `seq` 在本会话内递增；音频帧 `seq` 按 `streamId` 单独�
 - `ak:audio` 可独立存在，没有按钮/热区也有效；`activation="peer"` 表示客户端申请开始。旧设备的语音键由兼容适配绑定到音频控制，不强迫手机声明语音键。
 - 定义只声明设备提供什么。按键映射、触摸灵敏度、拖动策略和音频开关等实例配置继续放在 profile/实例设置，不嵌进 SVG。
 - 解析入口按版本和必需能力一次性校验，编译到相同内部设备模型。v1 报告与 `ak:voice` 由兼容适配转换；运行时没有 v1/v2 两套引擎。
-- 现有六份 SVG、稳定 ID、兼容别名与配置不要求改写。新设备直接持久化 stable Key；已有设备继续通过现有配置边界处理别名。
+- 现有 `axonkey.device/1` SVG、稳定 ID、兼容别名与配置不要求改写。新设备直接持久化 stable Key；已有设备继续通过现有配置边界处理别名。
 - SVG 协议版本、网络协议版本和设备内容 revision 分别演进；协议能表达某种编码/能力不代表该应用已经实现它。
 
 ## 6. 最小实施顺序与验收

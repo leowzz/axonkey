@@ -15,6 +15,7 @@ import type {
 } from './appTypes'
 import type { KeyboardEvent } from 'react'
 import { xiaomiRemoteButtons, cmiotA15RemoteButtons } from './devices/index.ts'
+import { parseThemePreference, themeStorageKey } from './theme.ts'
 
 export { iconFor } from './components/InputIcon.tsx'
 export {
@@ -183,11 +184,15 @@ export function getStoredSettings(): StoredSettings {
     mouseKeyHoldMs: 10,
     mouseScrollSensitivity: 100,
     mouseIgnoreScrollAcceleration: true,
+    theme: 'light',
   }
   if (typeof window === 'undefined') return fallback
   try {
+    const storedThemeRaw = appStorage.getItem(themeStorageKey)
     const stored = appStorage.getItem(settingsStorageKey)
-    if (!stored) return fallback
+    if (!stored) {
+      return storedThemeRaw ? { ...fallback, theme: parseThemePreference(storedThemeRaw) } : fallback
+    }
     const parsed = JSON.parse(stored) as Record<string, unknown>
     return {
       mouseEdgeWidth:
@@ -220,6 +225,12 @@ export function getStoredSettings(): StoredSettings {
         typeof parsed.mouseKeyHoldMs === 'number' && Number.isFinite(parsed.mouseKeyHoldMs)
           ? Math.max(0, Math.min(1000, Math.round(parsed.mouseKeyHoldMs)))
           : 10,
+      theme:
+        parsed.theme !== undefined
+          ? parseThemePreference(parsed.theme)
+          : storedThemeRaw
+            ? parseThemePreference(storedThemeRaw)
+            : 'light',
     }
   } catch {
     return fallback

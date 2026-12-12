@@ -1,6 +1,8 @@
 # TCL RC902N 图稿交接
 
-状态：`draft`，输入绑定 `pending`。图稿：[tcl-rc902n.svg](tcl-rc902n.svg)。品牌 TCL、型号 RC902N 以及识别条件由用户提供；几何与键帽图案依据本轮正面、侧面实拍。
+> **已转正归档**：运行时以 [`public/device-descriptors/tcl-rc902n.svg`](../../public/device-descriptors/tcl-rc902n.svg) 为准（已接入按键 HID 与 ATVV HTT 语音，见 [RC902N 说明](../../src-tauri/src/devices/tcl_rc902n/README.md)）；同目录 [tcl-rc902n.svg](tcl-rc902n.svg) 保留作为草稿回归夹具。
+
+历史状态（2026-11 草稿阶段）：`draft`，输入绑定 `pending`。原草稿图稿：[tcl-rc902n.svg](tcl-rc902n.svg)。品牌 TCL、型号 RC902N 以及识别条件由用户提供；几何与键帽图案依据本轮正面、侧面实拍。
 
 ## 身份匹配
 

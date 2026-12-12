@@ -1,6 +1,8 @@
 # 斐讯 DB1-R 图稿交接
 
-状态：草稿 `draft`（运行时资源为 `public/device-descriptors/phicomm-db1-r.svg`，输入绑定 `captured`）。图稿：[phicomm-db1-r.svg](phicomm-db1-r.svg)。品牌斐讯（PHICOMM）、型号 DB1-R 及硬件匹配规则由用户提供；几何与键帽图案依据正面实拍制作并校正俯拍透视。
+> **已转正归档**：运行时以 [`public/device-descriptors/phicomm-db1-r.svg`](../../public/device-descriptors/phicomm-db1-r.svg) 为准；同目录 [phicomm-db1-r.svg](phicomm-db1-r.svg) 保留作为草稿回归夹具。
+
+状态：已转正内置（运行时资源为 [`public/device-descriptors/phicomm-db1-r.svg`](../../public/device-descriptors/phicomm-db1-r.svg)，输入绑定 `captured`）。原草稿图稿：[phicomm-db1-r.svg](phicomm-db1-r.svg)。品牌斐讯（PHICOMM）、型号 DB1-R 及硬件匹配规则由用户提供；几何与键帽图案依据正面实拍制作并校正俯拍透视。
 
 ## 身份匹配
 

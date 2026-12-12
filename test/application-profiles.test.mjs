@@ -132,7 +132,13 @@ function compile(path, imports = {}, globals = {}) {
   vm.runInNewContext(source, {
     module, exports: module.exports, document: { body: {}, activeElement: null, addEventListener() {}, removeEventListener() {} },
     HTMLElement: class {}, ...globals,
-    require: name => imports[name] ?? (name === 'reicon-react' ? reiconReact : name.endsWith('.css') ? {} : require(name)),
+    require: name => {
+      if (name in imports) return imports[name]
+      if (name === './DeviceInfoPanel') return compile('src/devices/integration/DeviceInfoPanel.tsx', imports, globals)
+      if (name === './useVoiceAmplitude') return compile('src/devices/integration/useVoiceAmplitude.ts', imports, globals)
+      if (name === './useInstanceMappingState') return compile('src/devices/integration/useInstanceMappingState.ts', imports, globals)
+      return name === 'reicon-react' ? reiconReact : name.endsWith('.css') ? {} : require(name)
+    },
   })
   return module.exports
 }

@@ -1,6 +1,8 @@
 # TCL RC802A 图稿交接
 
-状态：外观草稿，待采集输入协议。图稿：[tcl-rc802a.svg](tcl-rc802a.svg)。
+> **已转正归档**：运行时以 [`public/device-descriptors/tcl-rc802a.svg`](../../public/device-descriptors/tcl-rc802a.svg) 为准（已接入 22 键 HID 与 EB/EC ICO 语音，见 [RC802A 说明](../../src-tauri/src/devices/tcl_rc802a/README.md)）；同目录 [tcl-rc802a.svg](tcl-rc802a.svg) 保留作为草稿校验与编译回归夹具。
+
+历史状态（2026-11 草稿阶段）：外观草稿，待采集输入协议。原草稿图稿：[tcl-rc802a.svg](tcl-rc802a.svg)。
 
 用户已确认品牌 TCL、型号 RC802A。本图根据本轮提供的正面与侧面实拍绘制，按按键区域裁切；两张照片都未完整显示机身底端，因此没有推断完整机身长度或补品牌区。照片、水印、桌面、拉丝和光影不嵌入 SVG。
 

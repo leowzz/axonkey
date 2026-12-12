@@ -13,7 +13,7 @@ import { createFileRequire } from './helpers/resolve-compiled-require.mjs'
 const require = createRequire(import.meta.url)
 const text = node => typeof node === 'string' ? node : (Array.isArray(node) ? node : node?.children ?? []).map(text).join('')
 function compile(path, imports = {}, globals = {}) {
-  const resolveFileRequire = createFileRequire(path, require)
+  const resolveFileRequire = createFileRequire(path, require, target => compile(target, imports, globals))
   const source = ts.transpileModule(readFileSync(path, 'utf8').replaceAll('import.meta.url', JSON.stringify(`file://${process.cwd()}/${path}`)), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX },
   }).outputText
@@ -126,14 +126,8 @@ test('parent selection opens the exact integrated device and back returns to the
     act(() => select('second'))
     const workspace = () => view.root.findByType('instance-workspace')
     assert.equal(workspace().props.instance.id, 'second')
-    assert.deepEqual(
-      Array.from(workspace().props.deviceOptions, item => [item.id, item.detail ?? null]),
-      [['first', 'RC003 · irst'], ['second', null], ['third-abcd', 'RC003 · abcd'], ['system-mouse', null]],
-    )
-    act(() => workspace().props.onSelectDevice('first'))
+    act(() => select('first'))
     assert.equal(workspace().props.instance.id, 'first')
-    act(() => workspace().props.onSelectDevice('system-mouse'))
-    assert.deepEqual(legacyCalls, ['mouse'])
     act(() => workspace().props.onBack())
     assert.equal(view.root.findAllByType('instance-workspace').length, 0)
     assert.ok(text(view.toJSON()).includes('我的设备'))

@@ -88,6 +88,7 @@ export function CaptureSvgStage({
 
   const totalInputs = draft?.inputs.length ?? sanitizedSvg?.hotzones.length ?? 0
   const adaptedCount = draft ? draft.inputs.filter(item => isInputDefined(item, samples)).length : samples.size
+  const isTemplateArtwork = Boolean(sanitizedSvg && /\bdata-ak-template=["']true["']/i.test(sanitizedSvg.svgContent))
 
   return (
     <section
@@ -117,7 +118,7 @@ export function CaptureSvgStage({
 
       <header className="capture-stage-header">
         <div className="capture-stage-title-group">
-          <strong className="capture-panel-title">SVG 示意图</strong>
+          <strong className="capture-panel-title">示意图</strong>
           {totalInputs > 0 && (
             <span className="capture-progress-pill" aria-live="polite">
               已适配 {adaptedCount} / {totalInputs}
@@ -178,6 +179,8 @@ export function CaptureSvgStage({
               aria-label={`${draft?.displayName ?? svgFileName ?? '设备'} 按键热区`}
             >
               <image
+                className="capture-svg-artwork"
+                data-artwork-kind={isTemplateArtwork ? 'template' : 'custom'}
                 href={sanitizedSvg.artworkDataUrl}
                 x={sanitizedSvg.viewBox.x}
                 y={sanitizedSvg.viewBox.y}

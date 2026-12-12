@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { ShieldAlert, RotateCcw, CheckCircle2 } from 'lucide-react'
-import { formatVidPid, type CaptureCandidate } from './model'
+import { CheckCircle2, RotateCcw, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { formatVidPid, transportLabel, type CaptureCandidate } from './model'
 
 export const KEEP_ALIVE_SECONDS = 15
 
 export type CaptureSafetyDialogState =
+  | {
+      mode: 'safe-pre-attach'
+      candidate: CaptureCandidate
+    }
   | {
       mode: 'caution-pre-attach'
       candidate: CaptureCandidate
@@ -22,6 +26,7 @@ export type CaptureSafetyConfirmDialogProps = {
   state: CaptureSafetyDialogState
   busy?: boolean
   onCancel: () => void
+  onConfirmSafeAttach?: (candidate: CaptureCandidate, skipFuturePrompt: boolean) => void
   onConfirmPreAttach: (candidate: CaptureCandidate, passthroughStandardKeys: boolean) => void
   onConfirmKeepAlive: (candidate: CaptureCandidate) => void
   onRollbackKeepAlive: (candidate: CaptureCandidate) => void
@@ -33,6 +38,7 @@ export function CaptureSafetyConfirmDialog({
   state,
   busy = false,
   onCancel,
+  onConfirmSafeAttach,
   onConfirmPreAttach,
   onConfirmKeepAlive,
   onRollbackKeepAlive,
@@ -42,6 +48,7 @@ export function CaptureSafetyConfirmDialog({
   const dialogRef = useRef<HTMLDialogElement>(null)
   const [confirmedPrimaryInput, setConfirmedPrimaryInput] = useState(false)
   const [passthroughKeys, setPassthroughKeys] = useState(true)
+  const [skipFutureSafePrompt, setSkipFutureSafePrompt] = useState(false)
   const [secondsLeft, setSecondsLeft] = useState(KEEP_ALIVE_SECONDS)
   const rolledBackRef = useRef(false)
 
@@ -60,6 +67,7 @@ export function CaptureSafetyConfirmDialog({
   useEffect(() => {
     setConfirmedPrimaryInput(false)
     setPassthroughKeys(true)
+    setSkipFutureSafePrompt(false)
     setSecondsLeft(KEEP_ALIVE_SECONDS)
     rolledBackRef.current = false
   }, [state])
@@ -104,6 +112,50 @@ export function CaptureSafetyConfirmDialog({
       }}
     >
       <div className="capture-safety-dialog-inner">
+        {state.mode === 'safe-pre-attach' && (
+          <>
+            <header className="capture-safety-head">
+              <ShieldCheck size={18} className="is-safe" aria-hidden="true" />
+              <h2 id="capture-safety-dialog-title">挂载 Quarbor 采集驱动前说明</h2>
+            </header>
+            <div className="capture-safety-body">
+              <div className="capture-safety-device-box">
+                <strong>{state.candidate.displayName}</strong>
+                <span>
+                  {transportLabel(state.candidate.transport)} · {formatVidPid(state.candidate.vid, state.candidate.pid)}
+                </span>
+              </div>
+              <p>
+                即将弹出一次 Windows 管理员授权（UAC），仅接管此单个设备用于读取按键报文，不会影响您的主键盘与鼠标。
+                挂载后顶部安全栏随时提供<strong>「一键恢复系统原生驱动」</strong>，可随时无损撤销。
+              </p>
+              <label className="capture-safety-check">
+                <input
+                  type="checkbox"
+                  checked={skipFutureSafePrompt}
+                  disabled={busy}
+                  onChange={event => setSkipFutureSafePrompt(event.target.checked)}
+                />
+                <span>本次会话不再提示此安全设备说明</span>
+              </label>
+            </div>
+            <footer className="capture-safety-footer">
+              <button type="button" className="capture-btn-secondary" disabled={busy} onClick={onCancel}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="capture-btn-primary"
+                disabled={busy}
+                onClick={() => onConfirmSafeAttach?.(state.candidate, skipFutureSafePrompt)}
+                autoFocus
+              >
+                {busy ? '正在等待 UAC 授权…' : '继续并授权（UAC）'}
+              </button>
+            </footer>
+          </>
+        )}
+
         {state.mode === 'caution-pre-attach' && (
           <>
             <header className="capture-safety-head">
@@ -119,7 +171,7 @@ export function CaptureSafetyConfirmDialog({
               </div>
               <p>
                 挂载 Quarbor 驱动后，该键盘的按键将被采集通道独占拦截，不再直接向系统输入字符。挂载完成后需在 15
-                秒内使用主鼠标或主键盘点击确认。
+                秒内使用主鼠标或主键盘点击确认，超时将自动恢复原生驱动。
               </p>
               <label className="capture-safety-check">
                 <input

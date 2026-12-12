@@ -1,5 +1,7 @@
 # RMF-TX800C 图稿交接
 
+> **已转正归档**：运行时以 [`public/device-descriptors/rmf-tx800c.svg`](../../public/device-descriptors/rmf-tx800c.svg) 为准；同目录 [rmf-tx800c.svg](rmf-tx800c.svg) 保留作为草稿回归夹具。
+
 - 设备 ID：`rmf-tx800c`，内置和已有本机适配共用 kind `rmfTx800c`。型号由用户提供，补充照片确认品牌为 Sony。
 - 图稿：[rmf-tx800c.svg](rmf-tx800c.svg)，`axonkey.device/1` 草稿，修订 4。根据正面和斜视照片绘制，画布裁到音量摇杆下方，保留按键原有坐标。没有可确认的侧键。
 - 接入：[内置描述符](../../public/device-descriptors/rmf-tx800c.svg)使用本机「适配新设备」保存的 15 组 HID 按下/松开样本，另有一个由 Windows ATVV 控制事件驱动的麦克风热区。电源键只有外观，保留稳定 ID 供旧配置读取。

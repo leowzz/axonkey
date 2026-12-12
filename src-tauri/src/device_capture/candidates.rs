@@ -38,6 +38,29 @@ pub fn list_candidates(include_gatt: bool) -> Result<Vec<CaptureCandidate>, Stri
     }
 }
 
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+pub(crate) fn filter_bound_quarbor_candidates(
+    candidates: Vec<CaptureCandidate>,
+) -> Vec<CaptureCandidate> {
+    candidates
+        .into_iter()
+        .filter(|candidate| candidate.bound_to_quarbor || candidate.recovery_active)
+        .collect()
+}
+
+pub fn list_bound_quarbor_candidates() -> Result<Vec<CaptureCandidate>, String> {
+    #[cfg(target_os = "windows")]
+    {
+        Ok(filter_bound_quarbor_candidates(
+            windows_impl::list_candidates(false)?,
+        ))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(Vec::new())
+    }
+}
+
 pub(crate) fn attach_driver(
     instance_id: &str,
     allow_caution: bool,
@@ -1101,62 +1124,132 @@ mod windows_impl {
         chain
     }
 
+    const MAX_CONCURRENT_GATT: usize = 4;
+    const GATT_CACHE_TTL: Duration = Duration::from_secs(30);
+
+    type CachedGattEntry = (std::time::Instant, Option<String>, CaptureGattInfo);
+
+    fn gatt_cache() -> &'static std::sync::Mutex<BTreeMap<String, CachedGattEntry>> {
+        static CACHE: std::sync::OnceLock<std::sync::Mutex<BTreeMap<String, CachedGattEntry>>> =
+            std::sync::OnceLock::new();
+        CACHE.get_or_init(|| std::sync::Mutex::new(BTreeMap::new()))
+    }
+
+    fn read_cached_gatt(address_key: &str) -> Option<(Option<String>, CaptureGattInfo)> {
+        let guard = gatt_cache().lock().ok()?;
+        let (saved_at, name, info) = guard.get(address_key)?;
+        (saved_at.elapsed() <= GATT_CACHE_TTL).then(|| (name.clone(), info.clone()))
+    }
+
+    fn write_cached_gatt(address_key: String, ble_name: Option<String>, info: CaptureGattInfo) {
+        if let Ok(mut guard) = gatt_cache().lock() {
+            guard.insert(address_key, (std::time::Instant::now(), ble_name, info));
+        }
+    }
+
     fn enrich_candidates_with_gatt(candidates: &mut [CaptureCandidate]) {
         use crate::devices::descriptor_registry::{
             matches_information, registered_kinds, requires_information,
         };
-        let Ok(_mta) = crate::windows_runtime::initialize_mta() else {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let targets: Vec<(usize, String)> = candidates
+            .iter()
+            .enumerate()
+            .filter_map(|(index, candidate)| {
+                if candidate.transport != "bluetooth-le" {
+                    return None;
+                }
+                let address_str = candidate
+                    .gatt_info
+                    .as_ref()
+                    .and_then(|g| g.bluetooth_address.clone())
+                    .or_else(|| {
+                        extract_ble_address(&candidate.instance_id).map(|a| format_mac_colon(&a))
+                    })?;
+                Some((index, address_str))
+            })
+            .collect();
+        if targets.is_empty() {
             return;
-        };
-        for candidate in candidates.iter_mut() {
-            if candidate.transport != "bluetooth-le" {
-                continue;
+        }
+
+        let results: std::sync::Mutex<Vec<(usize, String, Option<String>, CaptureGattInfo)>> =
+            std::sync::Mutex::new(Vec::with_capacity(targets.len()));
+        let cursor = AtomicUsize::new(0);
+        let worker_count = targets.len().min(MAX_CONCURRENT_GATT);
+
+        std::thread::scope(|scope| {
+            for _ in 0..worker_count {
+                scope.spawn(|| {
+                    let Ok(_mta) = crate::windows_runtime::initialize_mta() else {
+                        return;
+                    };
+                    loop {
+                        let next_idx = cursor.fetch_add(1, Ordering::Relaxed);
+                        let Some((cand_index, address_str)) = targets.get(next_idx) else {
+                            break;
+                        };
+                        let cache_key = address_str.to_ascii_uppercase();
+                        let queried = read_cached_gatt(&cache_key).or_else(|| {
+                            let fresh = query_ble_gatt_dis(address_str)?;
+                            if fresh.0.is_some()
+                                || fresh.1.manufacturer.is_some()
+                                || fresh.1.model_number.is_some()
+                                || fresh.1.software_revision.is_some()
+                            {
+                                write_cached_gatt(cache_key, fresh.0.clone(), fresh.1.clone());
+                            }
+                            Some(fresh)
+                        });
+                        if let Some((ble_name, gatt)) = queried {
+                            if let Ok(mut guard) = results.lock() {
+                                guard.push((*cand_index, address_str.clone(), ble_name, gatt));
+                            }
+                        }
+                    }
+                });
             }
-            let Some(address_str) = candidate
-                .gatt_info
-                .as_ref()
-                .and_then(|g| g.bluetooth_address.clone())
-                .or_else(|| {
-                    extract_ble_address(&candidate.instance_id).map(|a| format_mac_colon(&a))
-                })
-            else {
+        });
+
+        let collected = results.into_inner().unwrap_or_default();
+        for (cand_index, address_str, ble_name, mut gatt) in collected {
+            let Some(candidate) = candidates.get_mut(cand_index) else {
                 continue;
             };
-            if let Some((ble_name, mut gatt)) = query_ble_gatt_dis(&address_str) {
-                gatt.bluetooth_address = Some(address_str);
-                if let Some(name) = ble_name.filter(|n| !n.trim().is_empty()) {
-                    if is_generic_windows_name(&candidate.display_name)
-                        || candidate.display_name.contains('(')
-                    {
-                        candidate.display_name = name;
-                    }
-                } else if let Some(model) = gatt.model_number.as_deref() {
-                    if is_generic_windows_name(&candidate.display_name)
-                        || candidate.display_name.contains('(')
-                    {
-                        candidate.display_name = model.to_string();
-                    }
+            gatt.bluetooth_address = Some(address_str);
+            if let Some(name) = ble_name.filter(|n| !n.trim().is_empty()) {
+                if is_generic_windows_name(&candidate.display_name)
+                    || candidate.display_name.contains('(')
+                {
+                    candidate.display_name = name;
                 }
-                if candidate.registered_kind.is_none() {
-                    if let (Some(vid), Some(pid)) = (candidate.vid, candidate.pid) {
-                        candidate.registered_kind = registered_kinds()
-                            .into_iter()
-                            .find(|kind| {
-                                requires_information(kind)
-                                    && matches_information(
-                                        kind,
-                                        vid,
-                                        pid,
-                                        gatt.model_number.as_deref(),
-                                        gatt.manufacturer.as_deref(),
-                                        gatt.software_revision.as_deref(),
-                                    )
-                            })
-                            .map(str::to_owned);
-                    }
+            } else if let Some(model) = gatt.model_number.as_deref() {
+                if is_generic_windows_name(&candidate.display_name)
+                    || candidate.display_name.contains('(')
+                {
+                    candidate.display_name = model.to_string();
                 }
-                candidate.gatt_info = Some(gatt);
             }
+            if candidate.registered_kind.is_none() {
+                if let (Some(vid), Some(pid)) = (candidate.vid, candidate.pid) {
+                    candidate.registered_kind = registered_kinds()
+                        .into_iter()
+                        .find(|kind| {
+                            requires_information(kind)
+                                && matches_information(
+                                    kind,
+                                    vid,
+                                    pid,
+                                    gatt.model_number.as_deref(),
+                                    gatt.manufacturer.as_deref(),
+                                    gatt.software_revision.as_deref(),
+                                )
+                        })
+                        .map(str::to_owned);
+                }
+            }
+            candidate.gatt_info = Some(gatt);
         }
     }
 
@@ -1173,8 +1266,8 @@ mod windows_impl {
             .collect();
         let raw_address = u64::from_str_radix(&compact, 16).ok()?;
         let request =
-            crate::windows_runtime::BluetoothRequest::new(Duration::from_millis(1800), None);
-        let op_timeout = Duration::from_millis(750);
+            crate::windows_runtime::BluetoothRequest::new(Duration::from_millis(1200), None);
+        let op_timeout = Duration::from_millis(500);
 
         let device = request
             .run_with_timeout("打开蓝牙设备信息", op_timeout, || {
@@ -1647,5 +1740,37 @@ mod tests {
             &r"HID\{00001124-0000-1000-8000-00805F9B34FB}_VID&0002057E_PID&2009\9&cccc&0&0000"
         ));
         assert!(ids.contains(&standalone_bt_id));
+    }
+
+    #[test]
+    fn filter_bound_quarbor_candidates_keeps_bound_and_recovery_nodes_including_registered_and_offline(
+    ) {
+        let mut bound_custom = raw_node(r"HID\VID_1189&PID_8890&MI_00\7&1111&0&0000");
+        bound_custom.bound = true;
+        bound_custom.name = "USB Macro Pad".into();
+
+        let mut offline_recovery = raw_node(
+            r"BTHLEDEVICE\{00001812-0000-1000-8000-00805F9B34FB}_DEV_VID&01005D_PID&0001\sleep",
+        );
+        offline_recovery.present = false;
+        offline_recovery.bound = false;
+        offline_recovery.recovery_active = true;
+        offline_recovery.name = "Sleeping Remote".into();
+
+        let mut unbound_safe = raw_node(r"HID\VID_1209&PID_0001\7&2222&0&0000");
+        unbound_safe.name = "Unbound Device".into();
+        unbound_safe.usage_page = Some(0x0C);
+        unbound_safe.usage = Some(0x01);
+
+        let all = classify_and_build_candidates(vec![bound_custom, offline_recovery, unbound_safe]);
+        assert_eq!(all.len(), 3);
+
+        let bound_only = filter_bound_quarbor_candidates(all);
+        assert_eq!(bound_only.len(), 2);
+        let ids: Vec<&str> = bound_only.iter().map(|c| c.instance_id.as_str()).collect();
+        assert!(ids.contains(&r"HID\VID_1189&PID_8890&MI_00\7&1111&0&0000"));
+        assert!(ids.contains(
+            &r"BTHLEDEVICE\{00001812-0000-1000-8000-00805F9B34FB}_DEV_VID&01005D_PID&0001\sleep"
+        ));
     }
 }

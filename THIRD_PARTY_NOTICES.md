@@ -3,8 +3,8 @@
 This document records Axonkey's third-party source references, bundled drivers
 and codecs, and direct application dependencies. Package versions below are
 resolved versions from [package-lock.json](package-lock.json) and
-[src-tauri/Cargo.lock](src-tauri/Cargo.lock), checked for Axonkey 1.7.10 on
-2026-10-29. Platform-specific components are identified in their entries.
+[src-tauri/Cargo.lock](src-tauri/Cargo.lock), checked for Axonkey 1.9.27 on
+2026-12-12. Platform-specific components are identified in their entries.
 
 Axonkey's own original source code and assets are licensed under
 [`GPL-3.0-only`](LICENSE) with a GPLv3 Section 7 additional permission for
@@ -165,6 +165,7 @@ come from the locked packages and their distributed license files.
 | --- | --- | --- | --- |
 | [React / React DOM](https://github.com/facebook/react) (`react`, `react-dom`) | 18.3.1 / 18.3.1 | MIT | UI components and rendering |
 | [Lucide](https://github.com/lucide-icons/lucide) (`lucide-react`) | 0.468.0 | ISC; includes Feather-derived portions under MIT | Interface icons |
+| [qrcode.react](https://github.com/zpao/qrcode.react) (`qrcode.react`) | 4.2.0 | ISC | QR code rendering for Axonkey Mobile LAN pairing |
 | [Reicon](https://github.com/dqev/reicon) (`reicon-react`) | 1.2.0 | MIT | Undo and redo icons |
 | [Sequential Workflow Designer](https://github.com/nocode-js/sequential-workflow-designer) (`sequential-workflow-designer`) | 0.40.4 | MIT | Workflow canvas, interactions and styles |
 | [Aegis Web SDK](https://www.npmjs.com/package/aegis-web-sdk) (`aegis-web-sdk`) | 1.41.17 | MIT, as declared in the package metadata | Tencent RUM integration |
@@ -203,7 +204,6 @@ dual-licensed under `MIT OR Apache-2.0`.
 | Clipboard manager | 2.3.3 | 2.3.3 |
 | Dialog | 2.8.4 | 2.8.4 |
 | Log | 2.10.1 | 2.10.1 |
-| Process | 2.4.0 | 2.4.0 |
 | Single instance | 2.4.3 | — |
 | Updater | 2.14.1 | 2.14.1 |
 
@@ -220,13 +220,25 @@ entries are enabled by the Windows target section of `src-tauri/Cargo.toml`.
 | --- | --- | --- | --- |
 | [serde](https://github.com/serde-rs/serde) | 1.0.229 | MIT OR Apache-2.0 | Data serialization |
 | [serde_json](https://github.com/serde-rs/json) | 1.0.151 | MIT OR Apache-2.0 | JSON configuration and messages |
+| [quick-xml](https://github.com/tafia/quick-xml) | 0.41.0 | MIT | SVG device descriptor XML parsing |
 | [semver](https://github.com/dtolnay/semver) | 1.0.28 | MIT OR Apache-2.0 | Release version comparison |
+| [reqwest](https://github.com/seanmonstar/reqwest) | 0.13.4 | MIT OR Apache-2.0 | Relay API client and `httpRequest` behavior |
 | [log](https://github.com/rust-lang/log) | 0.4.34 | MIT OR Apache-2.0 | Runtime logging |
 | [sha2](https://github.com/RustCrypto/hashes) | 0.10.9 | MIT OR Apache-2.0 | SHA-256 hashing |
+| [rusqlite](https://github.com/rusqlite/rusqlite) | 0.41.1 | MIT (bundles public-domain SQLite) | Local library usage and audio session storage (`usage.sqlite3`) |
+| [uuid](https://github.com/uuid-rs/uuid) | 1.25.0 | Apache-2.0 OR MIT | Instance, session, and request identifiers |
+| [Tokio](https://github.com/tokio-rs/tokio) (`tokio`) | 1.53.1 | MIT | Asynchronous runtime, Mobile Host server, and Windows named-pipe I/O |
+| [tokio-tungstenite](https://github.com/snapview/tokio-tungstenite) | 0.26.2 | MIT | WebSocket transport for Axonkey Mobile (`axonkey.mobile/1`) |
+| [tokio-rustls](https://github.com/rustls/tokio-rustls) | 0.26.5 | MIT OR Apache-2.0 | Async TLS wrapper for Mobile Host |
+| [rustls](https://github.com/rustls/rustls) | 0.23.44 | Apache-2.0 OR ISC OR MIT | TLS implementation for Mobile Host and HTTP client |
+| [rcgen](https://github.com/rustls/rcgen) | 0.13.2 | MIT OR Apache-2.0 | Installation-scoped ECDSA CA and leaf certificate generation |
+| [base64](https://github.com/marshallpierce/rust-base64) | 0.22.1 | MIT OR Apache-2.0 | Pairing payload and certificate encoding |
+| [rand](https://github.com/rust-random/rand) | 0.8.8 | MIT OR Apache-2.0 | Pairing tokens and session randomness |
+| [futures-util](https://github.com/rust-lang/futures-rs) | 0.3.34 | MIT OR Apache-2.0 | Async stream utilities |
+| [if-addrs](https://github.com/messense/if-addrs) | 0.13.4 | MIT OR Apache-2.0 | LAN interface discovery for Mobile Host |
 | [Rubato](https://github.com/HEnquist/rubato) (`rubato`) | 0.16.2 | MIT | Windows PCM resampling for Quarbor Virtual Microphone |
 | [Prost](https://github.com/tokio-rs/prost) (`prost`) | 0.14.4 | Apache-2.0 | Windows Quarbor protocol encoding and decoding |
-| [Tokio](https://github.com/tokio-rs/tokio) (`tokio`) | 1.53.1 | MIT | Windows asynchronous named-pipe I/O |
-| [windows-rs](https://github.com/microsoft/windows-rs) (`windows`, `windows-collections`) | 0.61.3 / 0.2.0 | MIT OR Apache-2.0 | Windows and WinRT API bindings |
+| [windows-rs](https://github.com/microsoft/windows-rs) (`windows`, `windows-collections`, `windows-future`) | 0.61.3 / 0.2.0 / 0.2.1 | MIT OR Apache-2.0 | Windows and WinRT API bindings |
 | [winreg](https://github.com/gentoo90/winreg-rs) | 0.55.0 | MIT | Windows registry access |
 
 Direct Rust build dependencies are `tauri-build` 2.7.4 (`MIT OR Apache-2.0`),

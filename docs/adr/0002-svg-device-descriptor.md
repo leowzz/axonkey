@@ -28,11 +28,11 @@
 
 ## 实施进度
 
-`src-tauri/src/devices/device_descriptor.rs`、`engine.rs` 和 `descriptor_registry.rs` 已贯通六种现有设备。设备身份、软件版本细分、报告布局、原始 HID、语音能力和配置热区以 `public/device-descriptors/` 为来源，移除旧的设备按键表与解码回退。
+`src-tauri/src/devices/device_descriptor.rs`、`engine.rs` 和 `descriptor_registry.rs` 已贯通全部 **16 款**内置 SVG 描述符（`public/device-descriptors/`，覆盖小米 RC003、CMIOT-A15、XM-BT-29、RC-313、OBE-RCU-R5、TCL RC802A/902N/902V、Sony RMF-TX800C、Hisense RCF3B65、斐讯 DB1-R、OnePlus RC-001A、Xbox Wireless Controller、Kivo K18 Lite、G17 Touch 与 Axonkey Mobile）。设备身份、软件版本细分、报告布局、原始 HID、语音能力和配置热区均以 SVG 为单一来源，旧的设备按键表与解码回退已移除。
 
-前端在构建时生成索引，统一渲染 SVG 图稿与精确热区；采用构建生成是为了保留同步类型及现有配置入口，不在页面运行时增加异步 XML 加载。Windows、managed 和 macOS 输入路径复用同一解析/状态语义，平台输出与音频后端保留为注册适配器。
+前端在构建时生成索引（`src/devices/generatedDescriptors.ts`），统一渲染 SVG 图稿与精确热区；同时支持运行时解析云端与本机自定义 SVG。Windows、managed 和 macOS 输入路径复用同一解析/状态语义，平台输出与音频后端保留为注册适配器。
 
-已有配置保持原 Key，内部 stable ID 在配置边界转为 `legacy-key`。云端分发、运行时下载、定义版本持久化与显式升级迁移留待后续实施。
+云端描述符同步（持久化至 `app_data_dir()/cloud-device-descriptors.json`）与本机自定义设备热加载（`app_data_dir()/custom-devices/`，配合桌面端「适配新设备」采集工作台与 `axonkey-cli capture`）均已落地；加载优先级为 **本机自定义 > 云端同步 > 内置兜底**。已有旧配置继续在边界通过 `legacy-key` 兼容；跨主版本显式迁移表留待未来 schema 升级时补充。
 
 TCL 接入继续沿用上述边界：`ak:match` 的 `information-required="true"`、`model-contains`、`manufacturer-contains` 和 `software-contains` 声明联合条件；平台层只负责读取相应 GATT 特征。条件缺失或不符时不能绑定、安装到已保存目标或启动输入。
 

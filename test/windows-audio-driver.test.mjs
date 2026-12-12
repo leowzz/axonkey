@@ -108,6 +108,7 @@ test('Windows permissions settings exposes the Quarbor audio panel entry', () =>
     './SettingsHelp': { SettingsHelp: () => null },
     './DataBackupSettings': { DataBackupSettings: () => null },
     './AutostartControl': { AutostartControl: () => null },
+    './SelectControl': { SelectControl: () => null },
   })
   let opened = 0, cleanupOpened = 0
   let view
@@ -135,6 +136,7 @@ test('virtual audio upgrade settings entry is Windows debug-only and previews ca
     './SettingsHelp': { SettingsHelp: () => null },
     './DataBackupSettings': { DataBackupSettings: () => null },
     './AutostartControl': { AutostartControl: () => null },
+    './SelectControl': { SelectControl: () => null },
   })
   let opened = 0, view
   const render = (debugMode, nativeRuntime = true, platform = 'windows') => {

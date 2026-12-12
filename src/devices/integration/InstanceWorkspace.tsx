@@ -1,63 +1,42 @@
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type CSSProperties,
-} from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
 import { ChevronDown, Info, RefreshCw, Settings2, TriangleAlert } from 'lucide-react'
-import type { QuickOverlayEditorContext } from '../../components/BehaviorEditor'
-import { QuickOverlayConfigurator } from '../../components/QuickOverlayConfigurator'
+import type { MacPermissions, ManagedDriverAction, MappingEditorStyle, MappingInput, Platform } from '../../appTypes'
+import type { CatalogDeviceModel } from '../../cloud/deviceModelCatalog'
+import { ApplicationProfileToolbar } from '../../components/ApplicationProfileToolbar'
+import { BatteryIndicator } from '../../components/BatteryIndicator'
 import { BehaviorHistoryActions } from '../../components/BehaviorHistoryActions'
 import { BehaviorSummaryPopover } from '../../components/BehaviorSummaryPopover'
-import { iconFor } from '../../components/InputIcon'
-import type { MacPermissions, ManagedDriverAction, MappingEditorStyle, MappingInput, Platform } from '../../appTypes'
-import type { ClipboardOverlayAction, SwitchProfileBehavior, TriggerBehaviors, TriggerType } from '../../behaviorModel'
-import { inspectBehaviorMapWarnings, sanitizeProfileBehaviors, triggerTypes } from '../../behaviorModel'
-import { idleVoiceBarLevels, nextVoiceAmplitudeBars, type gainLevelTone } from '../../audioGain'
-import { getStoredDeviceInput, storeDeviceInput } from '../../deviceInputSelection'
-import { removedProfileSwitchTriggers } from '../../profileNavigation'
-import { RemoteControl } from '../shared/RemoteControl'
-import { ApplicationProfileToolbar } from '../../components/ApplicationProfileToolbar'
-import { useForegroundApplications } from '../../useForegroundApplications'
-import { setApplicationProfile } from './applicationProfiles'
-import { buildRailOverviewItems, railKeyGlyphText, shouldOpenRailSummaryPopover } from './railOverview'
-import { ProfileSwitchConfirmDialog } from '../../components/ProfileSwitchConfirmDialog'
-import { ProfileSwitchDeleteDialog } from '../../components/ProfileSwitchDeleteDialog'
-import { PresetProfileDialog } from '../../components/PresetProfileDialog'
-import { SettingsHelp } from '../../components/SettingsHelp'
-import { BatteryIndicator } from '../../components/BatteryIndicator'
-import type { CatalogDeviceModel } from '../../cloud/deviceModelCatalog'
-import {
-  clonePresetBehaviors,
-  getPresetsForDevice,
-  materializePresetToProfile,
-  pickDefaultPreset,
-  type DevicePresetOption,
-} from '../bundledPresets.ts'
 import { DeviceRecordingStatus } from '../../components/DeviceRail'
-import { reportTencentEvent } from '../../telemetry'
-import { recordLibraryAdditions } from '../../cloud/libraryUsage'
-import { defaultWorkflowSplitRatio } from '../../components/workflowSplitLayout'
-import { WorkflowAxonkey } from '../../components/WorkflowAxonkey'
+import { iconFor } from '../../components/InputIcon'
 import { LegacyMappingEditor } from '../../components/LegacyMappingEditor'
 import { MappingColumnSplitter } from '../../components/MappingColumnSplitter'
 import { useMappingPanelWidths } from '../../components/mappingPanelLayout'
-import { DeviceSettingsDrawer } from '../shared/DeviceSettingsDrawer'
-import { DeviceWorkspaceHeader, type WorkspaceDeviceOption } from '../shared/DeviceWorkspaceHeader'
+import { PresetProfileDialog } from '../../components/PresetProfileDialog'
+import { ProfileSwitchConfirmDialog } from '../../components/ProfileSwitchConfirmDialog'
+import { ProfileSwitchDeleteDialog } from '../../components/ProfileSwitchDeleteDialog'
+import { QuickOverlayConfigurator } from '../../components/QuickOverlayConfigurator'
+import { SettingsHelp } from '../../components/SettingsHelp'
+import { WorkflowAxonkey } from '../../components/WorkflowAxonkey'
+import { defaultWorkflowSplitRatio } from '../../components/workflowSplitLayout'
+import { getStoredDeviceInput, storeDeviceInput } from '../../deviceInputSelection'
+import { reportTencentEvent } from '../../telemetry'
+import { useForegroundApplications } from '../../useForegroundApplications'
+import { getPresetsForDevice, pickDefaultPreset } from '../bundledPresets.ts'
 import { KivoScreenEditor } from '../kivo-k18-lite/KivoScreenEditor'
+import { DeviceSettingsDrawer } from '../shared/DeviceSettingsDrawer'
+import { DeviceWorkspaceHeader } from '../shared/DeviceWorkspaceHeader'
+import { RemoteControl } from '../shared/RemoteControl'
+import { setApplicationProfile } from './applicationProfiles'
+import { BoundDeviceInfo, DeviceInformationPanel } from './DeviceInfoPanel'
+import {
+  addInstanceProfile,
+  bindQuickOverlayTrigger,
+  findQuickOverlayTriggerBinding,
+  hasExistingNonQuickBehavior,
+} from './instanceProfiles'
 import { DeviceBindingPicker } from './IntegrationControls'
-
-const MobileDeviceConnectionCard = lazy(() =>
-  import('../axonkey-mobile/MobileDeviceConnectionCard').then(mod => ({ default: mod.MobileDeviceConnectionCard })),
-)
 import {
   defaultRecordingMode,
   deviceMatchesKind,
@@ -71,36 +50,20 @@ import {
   localCloudOverrideWarningText,
   packageFor,
   subscribeSupportPackages,
-  supportsWindowsDriver,
   supportsDeviceInformation,
+  supportsWindowsDriver,
   usesHidVoice,
   usesSingleLaneWorkspace,
+  type DeviceInstance,
 } from './model'
-import type { DeviceInstance, DiscoveredDevice } from './model'
+import { buildRailOverviewItems, railKeyGlyphText, shouldOpenRailSummaryPopover } from './railOverview'
 import type { DeviceController } from './useDeviceInstances'
-import {
-  addInstanceProfile,
-  addQuickInstanceProfile,
-  bindQuickOverlayTrigger,
-  deleteInstanceProfile,
-  applyInstanceProfileSwitch,
-  createInstanceBehaviorHistory,
-  findQuickOverlayTriggerBinding,
-  hasExistingNonQuickBehavior,
-  instanceBehaviorHistoryReducer,
-  mergeEditedProfileBehaviors,
-  removeInstanceProfileSwitch,
-  replaceInstanceProfileBehaviors,
-} from './instanceProfiles'
-import type { InstanceBehaviorHistoryAction, InstanceProfileBehaviors } from './instanceProfiles'
+import { countConfiguredInputs, useInstanceMappingState } from './useInstanceMappingState'
+import { useVoiceAmplitude } from './useVoiceAmplitude'
 
-function countConfiguredInputs(behaviors: InstanceProfileBehaviors, quick?: boolean): number {
-  return Object.values(behaviors).filter(sequences =>
-    (quick ? (['click'] as const) : triggerTypes).some(
-      trigger => (sequences?.[trigger]?.filter(step => step.enabled).length ?? 0) > 0,
-    ),
-  ).length
-}
+const MobileDeviceConnectionCard = lazy(() =>
+  import('../axonkey-mobile/MobileDeviceConnectionCard').then(mod => ({ default: mod.MobileDeviceConnectionCard })),
+)
 
 type Props = {
   mappingStyle: MappingEditorStyle
@@ -121,9 +84,8 @@ type Props = {
   batteryLevel: number | null
   onToast?: (message: string) => void
   catalogModel?: CatalogDeviceModel | null
-  deviceOptions?: WorkspaceDeviceOption[]
-  onSelectDevice?: (id: string) => void
 }
+
 export function InstanceWorkspace({
   mappingStyle,
   instance,
@@ -143,8 +105,6 @@ export function InstanceWorkspace({
   batteryLevel,
   onToast,
   catalogModel,
-  deviceOptions,
-  onSelectDevice,
 }: Props) {
   useSyncExternalStore(subscribeSupportPackages, getSupportPackages, getSupportPackages)
   const pkg = packageFor(instance.kind)
@@ -188,19 +148,6 @@ export function InstanceWorkspace({
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [pendingPhysicalAction, setPendingPhysicalAction] = useState<'unbind' | 'remove' | null>(null)
   const [toolboxCategory, setToolboxCategory] = useState('all')
-  const [pendingSwitch, setPendingSwitch] = useState<{
-    inputId: string
-    trigger: TriggerType
-    behavior: SwitchProfileBehavior
-    additionItemId?: string
-  } | null>(null)
-  const [pendingDeletion, setPendingDeletion] = useState<{
-    profileId: string
-    inputId: string
-    triggers: TriggerType[]
-    sequences: TriggerBehaviors
-  } | null>(null)
-  const [input, setInput] = useState<{ pressed: string[]; values: Record<string, number> }>({ pressed: [], values: {} })
   const recordingRef = useRef({ instanceId: instance.id, recording: false })
   const [editingQuickProfileId, setEditingQuickProfileId] = useState<string | null>(null)
   const [presetDialogOpen, setPresetDialogOpen] = useState(false)
@@ -300,318 +247,50 @@ export function InstanceWorkspace({
       .catch(() => {})
       .finally(() => setPendingPhysicalAction(null))
   }
-  useEffect(() => {
-    if (!native) return
-    let alive = true
-    const listener = listen<{ instanceId: string; pressed: string[]; values: Record<string, number> }>(
-      'axonkey-device-input',
-      event => {
-        if (alive && event.payload.instanceId === instance.id) setInput(event.payload)
-      },
-    )
-    return () => {
-      alive = false
-      void listener.then(unlisten => unlisten())
-    }
-  }, [native, instance.id])
-  useEffect(() => {
-    setInput({ pressed: [], values: {} })
-  }, [instance.enabled, profile.id, status?.state])
-  const validProfileIds = useMemo(() => new Set(instance.profiles.map(item => item.id)), [instance.profiles])
-  const sanitizedProfiles = useMemo(
-    () => new Map(instance.profiles.map(item => [item.id, sanitizeProfileBehaviors(item.behaviors, validProfileIds)])),
-    [instance.profiles, validProfileIds],
-  )
-  const currentSanitized = useMemo(
-    () => sanitizedProfiles.get(profile.id) ?? sanitizeProfileBehaviors(profile.behaviors, validProfileIds),
-    [profile.behaviors, profile.id, sanitizedProfiles, validProfileIds],
-  )
-  const [cleanedInputs, setCleanedInputs] = useState<string[]>([])
-  const cleanedInputsRef = useRef<Set<string>>(new Set())
-  useEffect(() => {
-    cleanedInputsRef.current = new Set()
-    setCleanedInputs([])
-  }, [instance.id, profile.id])
-  const [history, setHistory] = useState(() => createInstanceBehaviorHistory(profile.id, currentSanitized.behaviors))
-  const historyRef = useRef(history)
-  historyRef.current = history
-  const pendingSavesRef = useRef(0)
-  const applyHistoryAction = useCallback((action: InstanceBehaviorHistoryAction) => {
-    const current = historyRef.current
-    const next = instanceBehaviorHistoryReducer(current, action)
-    if (next === current) return null
-    historyRef.current = next
-    setHistory(next)
-    return next
-  }, [])
-  useEffect(() => {
-    if (profile.id !== historyRef.current.profileId) {
-      applyHistoryAction({ type: 'replace', profileId: profile.id, present: currentSanitized.behaviors })
-      return
-    }
-    if (pendingSavesRef.current === 0) {
-      applyHistoryAction({ type: 'sync', profileId: profile.id, present: currentSanitized.behaviors })
-    }
-  }, [applyHistoryAction, currentSanitized.behaviors, profile.id])
-  const saveProfileBehaviors = useCallback(
-    (profileId: string, behaviors: InstanceProfileBehaviors) => {
-      pendingSavesRef.current += 1
-      void controller
-        .update(instance.id, item => {
-          const target = item.profiles.find(p => p.id === profileId)
-          const ids = new Set(item.profiles.map(p => p.id))
-          const sanitizedTarget = sanitizeProfileBehaviors(target?.behaviors, ids)
-          const merged = mergeEditedProfileBehaviors(
-            target?.behaviors,
-            sanitizedTarget.behaviors,
-            behaviors,
-            sanitizedTarget.droppedInputIds,
-            cleanedInputsRef.current,
-          )
-          return replaceInstanceProfileBehaviors(item, profileId, merged)
-        })
-        .catch(() => {})
-        .finally(() => {
-          pendingSavesRef.current = Math.max(0, pendingSavesRef.current - 1)
-        })
-    },
-    [controller, instance.id],
-  )
-  const applyPresetAsNew = (preset: DevicePresetOption) => {
-    const nextProfile = materializePresetToProfile(preset, {
-      existingNames: instance.profiles.map(item => item.name),
-    })
-    setPresetDialogOpen(false)
-    pendingSavesRef.current += 1
-    void controller
-      .update(instance.id, item => {
-        const added = { ...item, profiles: [...item.profiles, nextProfile] }
-        if (nextProfile.quick) return added
-        return applicationProfile
-          ? setApplicationProfile(added, applicationProfile.application, nextProfile.id)
-          : { ...added, activeProfileId: nextProfile.id }
-      })
-      .then(() => {
-        if (nextProfile.quick) {
-          setEditingQuickProfileId(nextProfile.id)
-        } else {
-          setEditingQuickProfileId(null)
-        }
-        onToast?.(`已复制预制配置「${nextProfile.name}」`)
-      })
-      .catch(() => {})
-      .finally(() => {
-        pendingSavesRef.current = Math.max(0, pendingSavesRef.current - 1)
-      })
-  }
-  const applyPresetToCurrent = (preset: DevicePresetOption) => {
-    const freshBehaviors = clonePresetBehaviors(preset.behaviors, true)
-    setPresetDialogOpen(false)
-    applyHistoryAction({ type: 'replace', profileId: profile.id, present: freshBehaviors })
-    pendingSavesRef.current += 1
-    void controller
-      .update(instance.id, item => {
-        const replaced = replaceInstanceProfileBehaviors(item, profile.id, freshBehaviors)
-        if (!preset.display) return replaced
-        return {
-          ...replaced,
-          profiles: replaced.profiles.map(entry =>
-            entry.id === profile.id ? { ...entry, display: { ...preset.display! } } : entry,
-          ),
-        }
-      })
-      .then(() => {
-        onToast?.(`已套用预制配置「${preset.name}」`)
-      })
-      .catch(() => {})
-      .finally(() => {
-        pendingSavesRef.current = Math.max(0, pendingSavesRef.current - 1)
-      })
-  }
-  const activeBehaviors = history.profileId === profile.id ? history.present : currentSanitized.behaviors
-  const inputWarnings = useMemo(() => {
-    const cleanedSet = new Set(cleanedInputs)
-    const warnings = inspectBehaviorMapWarnings(
-      activeBehaviors,
-      pkg.inputs.map(item => item.id),
-      validProfileIds,
-    )
-    const appendWarning = (inputId: string, reason: string) => {
-      if (!warnings[inputId]) warnings[inputId] = reason
-      else if (!warnings[inputId].includes(reason)) warnings[inputId] = `${warnings[inputId]}；${reason}`
-    }
-    const isUnchangedFromDisk = (inputId: string) =>
-      !cleanedSet.has(inputId) &&
-      JSON.stringify(activeBehaviors[inputId] ?? emptyTriggers()) ===
-        JSON.stringify(currentSanitized.behaviors[inputId] ?? emptyTriggers())
 
-    for (const [inputId, reason] of Object.entries(currentSanitized.warnings)) {
-      if (isUnchangedFromDisk(inputId)) appendWarning(inputId, reason)
-    }
-    const runtimeProfileErrors = status?.mappingErrors?.[profile.id]
-    if (runtimeProfileErrors) {
-      for (const [inputId, reason] of Object.entries(runtimeProfileErrors)) {
-        if (isUnchangedFromDisk(inputId)) appendWarning(inputId, reason)
-      }
-    }
-    return warnings
-  }, [
+  const {
+    input,
     activeBehaviors,
-    cleanedInputs,
-    currentSanitized.behaviors,
-    currentSanitized.warnings,
-    pkg.inputs,
-    profile.id,
-    status?.mappingErrors,
-    validProfileIds,
-  ])
-  const selectedHasDroppedItems =
-    currentSanitized.droppedInputIds.has(selected) &&
-    !cleanedInputs.includes(selected) &&
-    JSON.stringify(activeBehaviors[selected] ?? emptyTriggers()) ===
-      JSON.stringify(currentSanitized.behaviors[selected] ?? emptyTriggers())
-  const canUndo = history.profileId === profile.id && history.past.length > 0
-  const canRedo = history.profileId === profile.id && history.future.length > 0
-  const cleanInvalidInput = useCallback(
-    (inputId: string) => {
-      cleanedInputsRef.current.add(inputId)
-      setCleanedInputs(prev => (prev.includes(inputId) ? prev : [...prev, inputId]))
-      saveProfileBehaviors(profile.id, activeBehaviors)
-      onToast?.('已清理无效映射项')
-    },
-    [activeBehaviors, onToast, profile.id, saveProfileBehaviors],
-  )
-  const undoBehaviorChange = useCallback(() => {
-    if (historyRef.current.profileId !== profile.id) return
-    const next = applyHistoryAction({ type: 'undo' })
-    if (!next) return
-    saveProfileBehaviors(profile.id, next.present)
-    onToast?.('已撤销行为更改')
-  }, [applyHistoryAction, onToast, profile.id, saveProfileBehaviors])
-  const redoBehaviorChange = useCallback(() => {
-    if (historyRef.current.profileId !== profile.id) return
-    const next = applyHistoryAction({ type: 'redo' })
-    if (!next) return
-    saveProfileBehaviors(profile.id, next.present)
-    onToast?.('已重做行为更改')
-  }, [applyHistoryAction, onToast, profile.id, saveProfileBehaviors])
-  const changeSequence = (id: string, sequences: TriggerBehaviors) => {
-    if (historyRef.current.profileId !== profile.id) {
-      const replaced = createInstanceBehaviorHistory(profile.id, currentSanitized.behaviors)
-      historyRef.current = replaced
-      setHistory(replaced)
-    }
-    const triggers = profile.quick
-      ? []
-      : removedProfileSwitchTriggers(historyRef.current.present[id] ?? emptyTriggers(), sequences)
-    if (triggers.length) {
-      setPendingDeletion({ profileId: profile.id, inputId: id, triggers, sequences })
-      return false
-    }
-    const next = applyHistoryAction({ type: 'change', inputId: id, sequences })
-    if (!next) return
-    saveProfileBehaviors(profile.id, next.present)
-  }
-  const renameProfile = (name: string) =>
-    update(item => ({ ...item, profiles: item.profiles.map(p => (p.id === profile.id ? { ...p, name } : p)) }))
-  const toggleQuickPromptMode = (promptMode: boolean) =>
-    update(item => ({
-      ...item,
-      profiles: item.profiles.map(p => {
-        if (p.id !== profile.id || !p.quick) return p
-        if (promptMode) return { ...p, promptMode: true }
-        const { promptMode: _removed, ...rest } = p
-        return rest
-      }),
-    }))
-  const deleteProfile = () => {
-    if (editingQuickProfileId === profile.id) setEditingQuickProfileId(null)
-    update(item => deleteInstanceProfile(item, profile.id))
-  }
-  const previewQuickProfile = useCallback(
-    (targetProfileId: string, explicitTriggerInput?: string) => {
-      const target = instance.profiles.find(item => item.id === targetProfileId)
-      if (!target) return
-      const behaviorsForPreview =
-        target.id === profile.id ? activeBehaviors : (sanitizedProfiles.get(target.id)?.behaviors ?? {})
-      const triggerInput = explicitTriggerInput ?? findQuickOverlayTriggerBinding(instance, target.id)?.inputId ?? ''
-      if (!native) {
-        onToast?.('桌面应用中可打开顶层快捷交互窗预览')
-        return
-      }
-      void invoke('preview_quick_overlay', {
-        sourceId: instance.id,
-        deviceKind: instance.kind,
-        deviceName: instance.name,
-        profileId: target.id,
-        profileName: target.name,
-        triggerInput,
-        behaviors: behaviorsForPreview,
-        promptMode: Boolean(target.quick && target.promptMode),
-      }).catch(() => {
-        onToast?.('无法打开快捷交互窗预览')
-      })
-    },
-    [activeBehaviors, instance, native, onToast, profile.id, sanitizedProfiles],
-  )
-  const previewClipboardOverlay = useCallback(
-    (triggerInputId: string, action: ClipboardOverlayAction = 'paste') => {
-      if (!native) {
-        onToast?.('桌面应用中可打开剪贴板浮窗预览')
-        return
-      }
-      void invoke('preview_clipboard_overlay', {
-        sourceId: instance.id,
-        deviceKind: instance.kind,
-        deviceName: instance.name,
-        triggerInput: triggerInputId,
-        action,
-      }).catch(() => {
-        onToast?.('无法打开剪贴板浮窗预览')
-      })
-    },
-    [instance.id, instance.kind, instance.name, native, onToast],
-  )
-  const createQuickProfile = useCallback(
-    async (name?: string, sourceProfileId?: string) => {
-      let createdId: string | null = null
-      await controller.update(instance.id, item => {
-        const result = addQuickInstanceProfile(item, name, sourceProfileId)
-        createdId = result.profileId
-        return result.instance
-      })
-      return createdId
-    },
-    [controller, instance.id],
-  )
-  const quickOverlayContext = useMemo<QuickOverlayEditorContext>(
-    () => ({
-      currentProfileId: profile.id,
-      profiles: instance.profiles.map(item => ({
-        id: item.id,
-        name: item.name,
-        quick: item.quick,
-        promptMode: item.promptMode,
-        configuredCount: countConfiguredInputs(
-          item.id === profile.id ? activeBehaviors : (sanitizedProfiles.get(item.id)?.behaviors ?? {}),
-          item.quick,
-        ),
-      })),
-      onCreateQuickProfile: createQuickProfile,
-      onEditProfile: targetId => setEditingQuickProfileId(targetId),
-      onPreviewProfile: (targetId, triggerInputId) => previewQuickProfile(targetId, triggerInputId),
-      onPreviewClipboard: (triggerInputId, action) => previewClipboardOverlay(triggerInputId, action),
-    }),
-    [
-      activeBehaviors,
-      createQuickProfile,
-      instance.profiles,
-      previewClipboardOverlay,
-      previewQuickProfile,
-      profile.id,
-      sanitizedProfiles,
-    ],
-  )
+    inputWarnings,
+    selectedHasDroppedItems,
+    canUndo,
+    canRedo,
+    cleanInvalidInput,
+    undoBehaviorChange,
+    redoBehaviorChange,
+    changeSequence,
+    renameProfile,
+    toggleQuickPromptMode,
+    deleteProfile,
+    createQuickProfile,
+    quickOverlayContext,
+    applyPresetAsNew,
+    applyPresetToCurrent,
+    pendingSwitch,
+    setPendingSwitch,
+    confirmPendingSwitch,
+    pendingDeletion,
+    setPendingDeletion,
+    confirmPendingDeletion,
+  } = useInstanceMappingState({
+    instance,
+    pkg,
+    controller,
+    native,
+    platform,
+    selected,
+    isScreenSelected,
+    settingsOpen: settings,
+    status,
+    applicationProfile,
+    profile,
+    editingQuickProfileId,
+    setEditingQuickProfileId,
+    setPresetDialogOpen,
+    update,
+    onToast,
+  })
+
   const mapped = Object.keys(activeBehaviors).filter(id =>
     Object.values(activeBehaviors[id]).some(sequence => sequence.some(b => b.enabled)),
   )
@@ -656,46 +335,6 @@ export function InstanceWorkspace({
     : null
   const showDriverBanner =
     deviceOffline || driverRestartRequired || !!driverErrorDetail || driverMissing || !!currentDriverAction
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
-    if (!profile.quick && (settings || pendingSwitch || pendingDeletion || isScreenSelected)) return
-    const handleHistoryShortcut = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented || event.altKey || (!event.metaKey && !event.ctrlKey)) return
-      const target = event.target
-      if (
-        target instanceof HTMLElement &&
-        (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
-      )
-        return
-      if (
-        typeof document !== 'undefined' &&
-        document.querySelector?.('dialog[open], [aria-modal="true"], .app-settings-panel, .record-key-button.capturing')
-      )
-        return
-      const key = event.key.toLowerCase()
-      const undo = key === 'z' && !event.shiftKey
-      const redo = (key === 'z' && event.shiftKey) || (key === 'y' && event.ctrlKey && !event.metaKey)
-      if (undo && canUndo) {
-        event.preventDefault()
-        undoBehaviorChange()
-      } else if (redo && canRedo) {
-        event.preventDefault()
-        redoBehaviorChange()
-      }
-    }
-    window.addEventListener('keydown', handleHistoryShortcut)
-    return () => window.removeEventListener('keydown', handleHistoryShortcut)
-  }, [
-    canRedo,
-    canUndo,
-    isScreenSelected,
-    pendingDeletion,
-    profile.quick,
-    pendingSwitch,
-    redoBehaviorChange,
-    settings,
-    undoBehaviorChange,
-  ])
   const driverNoticeMessage = driverErrorDetail
     ? '驱动错误，请重新安装。'
     : driverRestartRequired
@@ -709,6 +348,7 @@ export function InstanceWorkspace({
             : isNetworkDevice
               ? '当前未检测到 Quarbor 按键驱动（安装后可支持唤醒豆包语音等防注入全局热键）。'
               : '按键驱动未安装，请先安装此设备的按键驱动。'
+
   if (profile.quick) {
     const quickTriggerBinding = findQuickOverlayTriggerBinding(instance, profile.id)
     return (
@@ -753,6 +393,7 @@ export function InstanceWorkspace({
       />
     )
   }
+
   const quickProfiles = instance.profiles.filter(item => item.quick)
   return (
     <div
@@ -771,10 +412,6 @@ export function InstanceWorkspace({
       <div className="mapping-workbench">
         <DeviceWorkspaceHeader
           deviceName={instance.name}
-          activeDeviceId={instance.id}
-          deviceOptions={deviceOptions}
-          onSelectDevice={onSelectDevice}
-          onBackToDevices={onBack}
           onOpenSettings={() => setSettings(v => !v)}
           profileControls={
             <ApplicationProfileToolbar
@@ -1356,34 +993,7 @@ export function InstanceWorkspace({
             activeProfileId={profile.id}
             platform={platform}
             onCancel={() => setPendingSwitch(null)}
-            onConfirm={behavior => {
-              pendingSavesRef.current += 1
-              let nextProfileBehaviors: InstanceProfileBehaviors | undefined
-              void controller
-                .update(instance.id, item => {
-                  const updated = applyInstanceProfileSwitch(
-                    item,
-                    pendingSwitch.inputId,
-                    pendingSwitch.trigger,
-                    behavior,
-                  )
-                  nextProfileBehaviors = updated.profiles.find(p => p.id === profile.id)?.behaviors
-                  return updated
-                })
-                .then(() => {
-                  if (nextProfileBehaviors && historyRef.current.profileId === profile.id) {
-                    applyHistoryAction({ type: 'replace', profileId: profile.id, present: nextProfileBehaviors })
-                  }
-                  if (pendingSwitch.additionItemId && behavior.enabled)
-                    recordLibraryAdditions([pendingSwitch.additionItemId])
-                  onToast?.('已应用到此设备的所有配置文件')
-                })
-                .catch(() => {})
-                .finally(() => {
-                  pendingSavesRef.current = Math.max(0, pendingSavesRef.current - 1)
-                })
-              setPendingSwitch(null)
-            }}
+            onConfirm={confirmPendingSwitch}
           />,
           document.body,
         )}
@@ -1400,37 +1010,7 @@ export function InstanceWorkspace({
               ),
             }))}
             onCancel={() => setPendingDeletion(null)}
-            onConfirm={() => {
-              pendingSavesRef.current += 1
-              let nextProfileBehaviors: InstanceProfileBehaviors | undefined
-              void controller
-                .update(instance.id, item => {
-                  const updated = removeInstanceProfileSwitch(
-                    item,
-                    pendingDeletion.profileId,
-                    pendingDeletion.inputId,
-                    pendingDeletion.triggers,
-                    pendingDeletion.sequences,
-                  )
-                  nextProfileBehaviors = updated.profiles.find(p => p.id === pendingDeletion.profileId)?.behaviors
-                  return updated
-                })
-                .then(() => {
-                  if (nextProfileBehaviors && historyRef.current.profileId === pendingDeletion.profileId) {
-                    applyHistoryAction({
-                      type: 'replace',
-                      profileId: pendingDeletion.profileId,
-                      present: nextProfileBehaviors,
-                    })
-                  }
-                  onToast?.('已同步删除切换配置文件行为')
-                })
-                .catch(() => {})
-                .finally(() => {
-                  pendingSavesRef.current = Math.max(0, pendingSavesRef.current - 1)
-                })
-              setPendingDeletion(null)
-            }}
+            onConfirm={confirmPendingDeletion}
           />,
           document.body,
         )}
@@ -1451,144 +1031,4 @@ export function InstanceWorkspace({
         )}
     </div>
   )
-}
-
-function BoundDeviceInfo({
-  binding,
-  device,
-  onRebind,
-  onUnbind,
-  disabled,
-}: {
-  binding: string
-  device?: DiscoveredDevice
-  onRebind: () => void
-  onUnbind: () => void
-  disabled: boolean
-}) {
-  const transport = device?.transport === 'Bluetooth' ? '蓝牙' : device?.transport
-  const status = device?.identityQuality === 'ambiguous' ? '标识冲突' : device?.connected ? '已连接' : '未连接'
-  return (
-    <div className="managed-bound-device">
-      <div className="device-binding-copy">
-        <strong>{device?.name ?? '原绑定设备'}</strong>
-        <small>{device ? `${transport} · ${device.id.slice(-6)}` : binding}</small>
-        <span
-          className={`device-binding-status${device?.identityQuality === 'ambiguous' ? ' is-unavailable' : !device?.connected ? ' is-offline' : ''}`}
-        >
-          <i />
-          {status}
-        </span>
-      </div>
-      <div className="managed-bound-device-actions">
-        <button type="button" className="dialog-secondary" onClick={onRebind} disabled={disabled}>
-          重新绑定
-        </button>
-        <button type="button" className="dialog-secondary" onClick={onUnbind} disabled={disabled}>
-          {disabled ? '正在解除绑定…' : '解除绑定，保留配置'}
-        </button>
-      </div>
-    </div>
-  )
-}
-
-function DeviceInformationPanel({
-  binding,
-  device,
-  native,
-}: {
-  binding: string | null
-  device?: DiscoveredDevice
-  native: boolean
-}) {
-  const info = device?.deviceInfo
-  const unavailable = !binding
-    ? '未绑定设备'
-    : !native
-      ? '预览模式'
-      : !device?.connected
-        ? '设备未连接'
-        : device.identityQuality === 'ambiguous'
-          ? '设备身份冲突'
-          : info?.status === 'ready'
-            ? '设备未提供'
-            : info?.status === 'error'
-              ? '读取失败'
-              : info?.status === 'retrying'
-                ? '正在重试…'
-                : '读取中…'
-  const value = (text?: string | number | null) => (!binding ? '未绑定设备' : (text ?? unavailable))
-  const fields = [
-    ['设备蓝牙名称', value(info?.bluetoothName)],
-    ['设备蓝牙地址', value(device?.bluetoothAddress)],
-    [
-      '电量',
-      !binding ? (
-        '未绑定设备'
-      ) : device?.connected && info?.batteryLevel != null ? (
-        <BatteryIndicator level={info.batteryLevel} />
-      ) : (
-        unavailable
-      ),
-    ],
-    ['制造商', value(info?.manufacturer)],
-    ['型号', value(info?.modelNumber)],
-    ['序列号', value(info?.serialNumber)],
-    ['硬件版本', value(info?.hardwareRevision)],
-    ['固件版本', value(info?.firmwareRevision)],
-    ['软件版本', value(info?.softwareRevision)],
-  ] as const
-  return (
-    <div className="settings-form-fields managed-device-information">
-      {fields.map(([label, value]) => (
-        <div className="settings-form-row" key={label}>
-          <span className="settings-form-label">{label}：</span>
-          <span className="settings-form-control">{value}</span>
-        </div>
-      ))}
-      {binding && info?.error && (
-        <p role="status" className="managed-error">
-          {info.status === 'retrying' ? '读取失败，正在重试。' : '读取失败，稍后自动刷新。'}
-          {info.error}
-        </p>
-      )}
-    </div>
-  )
-}
-
-type VoiceAmplitudeState = {
-  bars: number[]
-  tone: ReturnType<typeof gainLevelTone>
-}
-
-const initialRecordingBars = () => idleVoiceBarLevels.map(() => 0)
-
-function useVoiceAmplitude(enabled: boolean, instanceId: string, recording: boolean, audioGainDb: number) {
-  const [live, setLive] = useState<VoiceAmplitudeState>(() => ({ bars: initialRecordingBars(), tone: 'silent' }))
-  const gainRef = useRef(audioGainDb)
-  gainRef.current = audioGainDb
-
-  useEffect(() => {
-    if (!enabled || !recording) return
-    let active = true
-    let timer: number | undefined
-    setLive({ bars: initialRecordingBars(), tone: 'silent' })
-    const poll = async () => {
-      try {
-        const level = await invoke<{ peak: number; rms: number }>('get_audio_level', { instanceId })
-        if (!active) return
-        setLive(current => nextVoiceAmplitudeBars(current.bars, level?.rms ?? 0, level?.peak ?? 0, gainRef.current))
-        timer = setTimeout(() => void poll(), 80)
-      } catch {
-        // Non-Tauri browser previews and unit tests omit the native audio level command.
-      }
-    }
-    void poll()
-    return () => {
-      active = false
-      if (timer !== undefined) clearTimeout(timer)
-    }
-  }, [enabled, instanceId, recording])
-
-  return enabled && recording ? live : { bars: idleVoiceBarLevels, tone: 'silent' as const }
 }
