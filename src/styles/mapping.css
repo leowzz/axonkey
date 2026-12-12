@@ -53,8 +53,11 @@
     pointer-events: fill;
   }
   .remote-key.mapped .remote-key-outline {
-    stroke: rgb(96 165 250 / 42%);
-    stroke-width: 1px;
+    stroke: rgb(96 165 250 / 26%);
+    stroke-width: 0.8px;
+  }
+  .remote-key.mapped .remote-key-surface {
+    fill: rgb(37 99 235 / 4.5%);
   }
   .remote-key.warning:not(.selected):not(:is(.pressed, .keyboard-pressed, .pointer-pressed)) .remote-key-halo {
     stroke: rgb(245 158 11 / 26%);
