@@ -1502,13 +1502,18 @@
     overflow: hidden;
     border: 1px solid var(--line-strong);
     border-radius: 14px;
-    background: var(--surface);
+    background: var(--surface-dialog);
     color: var(--ink-secondary);
     box-shadow: var(--shadow-dialog);
   }
   .agent-config-dialog::backdrop {
     background: var(--backdrop);
-    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+  }
+  .macos-vibrancy .agent-config-dialog {
+    -webkit-backdrop-filter: blur(20px);
+    backdrop-filter: blur(20px);
   }
   .agent-config-shell {
     display: flex;

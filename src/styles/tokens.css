@@ -27,6 +27,7 @@
     --surface-hover: #e9ecf1;
     --surface-active: #e2e6ee;
     --surface-elevated: #ffffff;
+    --surface-dialog: var(--surface-elevated);
     --surface-chrome: rgb(255 255 255 / 88%);
     --surface-slot: #e5e8ee;
     --surface-track: #dfe3ea;

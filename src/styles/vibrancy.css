@@ -17,6 +17,7 @@
     --surface-hover: rgb(15 23 42 / 7%);
     --surface-active: rgb(15 23 42 / 10%);
     --surface-elevated: rgb(255 255 255 / 90%);
+    --surface-dialog: rgb(255 255 255 / 96%);
     --surface-chrome: rgb(255 255 255 / 54%);
     --surface-slot: rgb(15 23 42 / 8%);
     --surface-track: rgb(15 23 42 / 14%);
@@ -42,6 +43,7 @@
     --surface-hover: rgb(255 255 255 / 8%);
     --surface-active: rgb(255 255 255 / 12%);
     --surface-elevated: rgb(30 34 44 / 92%);
+    --surface-dialog: rgb(30 34 44 / 96%);
     --surface-chrome: rgb(20 23 30 / 48%);
     --surface-slot: rgb(255 255 255 / 9%);
     --surface-track: rgb(255 255 255 / 16%);
@@ -68,6 +70,7 @@
       --surface-hover: rgb(255 255 255 / 8%);
       --surface-active: rgb(255 255 255 / 12%);
       --surface-elevated: rgb(30 34 44 / 92%);
+      --surface-dialog: rgb(30 34 44 / 96%);
       --surface-chrome: rgb(20 23 30 / 48%);
       --surface-slot: rgb(255 255 255 / 9%);
       --surface-track: rgb(255 255 255 / 16%);
