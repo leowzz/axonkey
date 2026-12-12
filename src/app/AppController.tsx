@@ -91,6 +91,7 @@ function AppController({
   const [deviceSettingsOpen, setDeviceSettingsOpen] = useState(false)
   const [agentConfigOpen, setAgentConfigOpen] = useState(false)
   const [captureOpen, setCaptureOpen] = useState(false)
+  const [deviceOrderRevision, setDeviceOrderRevision] = useState(0)
 
   const [audioTestOpen, setAudioTestOpen] = useState(false)
   const [audioTestInstanceId, setAudioTestInstanceId] = useState<string | null>(null)
@@ -319,18 +320,20 @@ function AppController({
         },
       ]
     })
-  }, [deviceInstances, mouseProfiles.enabled, mouseProfiles.mouseEnabled, nativeRuntime])
+  }, [deviceInstances, deviceOrderRevision, mouseProfiles.enabled, mouseProfiles.mouseEnabled, nativeRuntime])
 
-  const activeSidebarSection: 'home' | 'settings' | 'cloud' | 'about' | 'device' =
+  const activeSidebarSection: 'home' | 'capture' | 'settings' | 'cloud' | 'about' | 'device' =
     activePage === 'settings'
       ? settingsSection === 'cloud'
         ? 'cloud'
         : settingsSection === 'about'
           ? 'about'
           : 'settings'
-      : workspacePage === 'mapping' || workspaceInstance
-        ? 'device'
-        : 'home'
+      : captureOpen
+        ? 'capture'
+        : workspacePage === 'mapping' || workspaceInstance
+          ? 'device'
+          : 'home'
 
   const activeSidebarDeviceId =
     activeSidebarSection === 'device'
@@ -622,6 +625,7 @@ function AppController({
                       onSelectInstance={setSelectedInstanceId}
                       captureOpen={captureOpen}
                       onCaptureOpenChange={setCaptureOpen}
+                      onDeviceOrderChange={() => setDeviceOrderRevision(revision => revision + 1)}
                       onOpenAudioDriver={openAudioDriver}
                       onOpenBluetoothSettings={() => void system.openSystemSettings('bluetooth')}
                       onOpenDeviceManager={() => void system.openSystemSettings('deviceManager')}

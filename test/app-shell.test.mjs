@@ -137,6 +137,16 @@ test('AppSidebar reflects active device, collapsed icon mode, update badge, and 
     assert.equal(renderer.root.findAllByProps({ className: 'ax-sidebar-update-dot' }).length, 1)
     assert.ok(renderer.root.findByProps({ 'aria-label': '关于，有新版本可用' }))
     assert.equal(renderer.root.findByProps({ 'aria-label': '软件功能总开关：已暂停' }).props['aria-pressed'], false)
+
+    renderer.update(
+      React.createElement(AppSidebar, {
+        ...baseSidebarProps,
+        activeSection: 'capture',
+        activeDeviceId: null,
+      }),
+    )
+    assert.equal(renderer.root.findByProps({ 'aria-label': '适配新设备' }).props['aria-current'], 'page')
+    assert.equal(renderer.root.findByProps({ 'aria-label': '设备总览' }).props['aria-current'], undefined)
   } finally {
     renderer.unmount()
   }

@@ -64,6 +64,7 @@ type Props = {
   onSelectInstance: (id: string | null) => void
   captureOpen?: boolean
   onCaptureOpenChange?: (open: boolean) => void
+  onDeviceOrderChange?: () => void
   topSlot?: ReactNode
   controller: DeviceController
   native: boolean
@@ -155,6 +156,7 @@ export function DeviceHub(props: Props) {
     ids.splice(sourceIndex < targetIndex ? nextTargetIndex + 1 : nextTargetIndex, 0, sourceId)
     setSavedCardOrder(ids)
     saveDeviceCardOrder(ids)
+    props.onDeviceOrderChange?.()
     const managedIds = ids.filter(id => id !== systemMouseCardId && instanceById.has(id))
     const currentManagedIds = snapshot.store.instances.map(item => item.id)
     if (managedIds.some((id, index) => id !== currentManagedIds[index])) void controller.reorder(managedIds)

@@ -29,7 +29,7 @@ export type SidebarDeviceItem = {
 export type AppSidebarProps = {
   collapsed: boolean
   onToggleCollapsed: () => void
-  activeSection: 'home' | 'settings' | 'cloud' | 'about' | 'device'
+  activeSection: 'home' | 'capture' | 'settings' | 'cloud' | 'about' | 'device'
   activeDeviceId: string | null
   devices: SidebarDeviceItem[]
   enabled: boolean
@@ -143,6 +143,7 @@ export function AppSidebar({
             type="button"
             className="ax-sidebar-item ax-sidebar-add"
             aria-label="适配新设备"
+            aria-current={activeSection === 'capture' ? 'page' : undefined}
             title="适配新设备"
             onClick={onOpenCapture}
           >

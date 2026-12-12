@@ -46,11 +46,21 @@ const readEarlyThemePreference = () => {
   }
 }
 
-let disposeThemeSubscription = (() => {
-  const pref = readEarlyThemePreference()
+let disposeThemeSubscription = () => {}
+
+const syncActiveTheme = (pref: ReturnType<typeof parseThemePreference>) => {
+  disposeThemeSubscription()
   applyTheme(pref)
-  return subscribeSystemTheme(pref)
-})()
+  disposeThemeSubscription = subscribeSystemTheme(pref)
+}
+
+syncActiveTheme(readEarlyThemePreference())
+
+// Keep long-lived secondary overlay windows in sync when the main window switches theme.
+window.addEventListener('storage', event => {
+  if (event.key !== themeStorageKey) return
+  syncActiveTheme(event.newValue ? parseThemePreference(event.newValue) : 'light')
+})
 
 async function mount() {
   let RootComponent: ComponentType
@@ -69,9 +79,7 @@ async function mount() {
     initializeTencentRum(import.meta.env.TENCENT_RUM_ID)
     await bootstrapAppStorage()
     const hydratedTheme = getStoredSettings().theme ?? 'light'
-    disposeThemeSubscription()
-    applyTheme(hydratedTheme)
-    disposeThemeSubscription = subscribeSystemTheme(hydratedTheme)
+    syncActiveTheme(hydratedTheme)
     try {
       appStorage.setItem(themeStorageKey, hydratedTheme)
       window.localStorage.setItem(themeStorageKey, hydratedTheme)
