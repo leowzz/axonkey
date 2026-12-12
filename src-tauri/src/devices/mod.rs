@@ -15,4 +15,6 @@ pub(crate) mod tcl_rc902v;
 mod xbox;
 pub(crate) mod xiaomi_remote;
 #[cfg(test)]
+mod gs_r30d;
+#[cfg(test)]
 mod xm_bt_29;

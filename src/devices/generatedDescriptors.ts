@@ -1035,6 +1035,532 @@ export const deviceDescriptors = {
       }
     ]
   },
+  "gs-r30d": {
+    "id": "china-mobile.gs-r30d",
+    "ariaLabel": "中国移动 GS-R30D",
+    "artworkUrl": "/device-descriptors/gs-r30d.svg",
+    "identities": [
+      {
+        "vendorIds": [
+          1046
+        ],
+        "productIds": [
+          768
+        ],
+        "softwareContains": "CMZDB30_B304",
+        "softwareFallback": false,
+        "windowsPrefix": "BTHLEDEVICE",
+        "informationRequired": false,
+        "modelContains": "",
+        "manufacturerContains": ""
+      },
+      {
+        "vendorIds": [
+          1046
+        ],
+        "productIds": [
+          768
+        ],
+        "softwareContains": "CMZDB30_B304",
+        "softwareFallback": false,
+        "windowsPrefix": "BTHLEDEVICE",
+        "informationRequired": false,
+        "modelContains": "",
+        "manufacturerContains": ""
+      },
+      {
+        "vendorIds": [
+          1046
+        ],
+        "productIds": [
+          768
+        ],
+        "softwareContains": "CMZDB30_B304",
+        "softwareFallback": false,
+        "windowsPrefix": "BTHLEDEVICE",
+        "informationRequired": false,
+        "modelContains": "",
+        "manufacturerContains": ""
+      }
+    ],
+    "voice": {
+      "engine": "cmiot-a15.g7221",
+      "transport": "hid-report",
+      "triggerModes": [
+        "hold"
+      ]
+    },
+    "viewBox": {
+      "width": 400,
+      "height": 1356
+    },
+    "inputs": [
+      {
+        "id": "gsR30d.power",
+        "stableId": "gsR30d.power",
+        "label": "电源键",
+        "short": "电源",
+        "icon": "power",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 0,
+        "path": "M 65.5 113.1 a 32.5 32.5 0 1 0 65 0 a 32.5 32.5 0 1 0 -65 0 Z",
+        "anchor": {
+          "x": 98,
+          "y": 113.1
+        }
+      },
+      {
+        "id": "gsR30d.settings",
+        "stableId": "gsR30d.settings",
+        "label": "设置键",
+        "short": "设置",
+        "icon": "settings",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 1,
+        "path": "M 87 175 H 116 A 20 20 0 0 1 116 215 H 87 A 20 20 0 0 1 87 175 Z",
+        "anchor": {
+          "x": 101.5,
+          "y": 195
+        }
+      },
+      {
+        "id": "gsR30d.mute",
+        "stableId": "gsR30d.mute",
+        "label": "静音键",
+        "short": "静音",
+        "icon": "mute",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 2,
+        "path": "M 284 175 H 313 A 20 20 0 0 1 313 215 H 284 A 20 20 0 0 1 284 175 Z",
+        "anchor": {
+          "x": 298.5,
+          "y": 195
+        }
+      },
+      {
+        "id": "gsR30d.up",
+        "stableId": "gsR30d.up",
+        "label": "方向上",
+        "short": "上",
+        "icon": "up",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 3,
+        "path": "M 111.3 251.4 A 125.5 125.5 0 0 1 288.7 251.4 L 245.3 294.9 A 64 64 0 0 0 154.7 294.9 Z",
+        "anchor": {
+          "x": 200,
+          "y": 246.1
+        }
+      },
+      {
+        "id": "gsR30d.right",
+        "stableId": "gsR30d.right",
+        "label": "方向右",
+        "short": "右",
+        "icon": "right",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 4,
+        "path": "M 288.7 251.4 A 125.5 125.5 0 0 1 288.7 428.9 L 245.3 385.4 A 64 64 0 0 0 245.3 294.9 Z",
+        "anchor": {
+          "x": 295,
+          "y": 340.1
+        }
+      },
+      {
+        "id": "gsR30d.down",
+        "stableId": "gsR30d.down",
+        "label": "方向下",
+        "short": "下",
+        "icon": "down",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 5,
+        "path": "M 288.7 428.9 A 125.5 125.5 0 0 1 111.3 428.9 L 154.7 385.4 A 64 64 0 0 0 245.3 385.4 Z",
+        "anchor": {
+          "x": 200,
+          "y": 434.1
+        }
+      },
+      {
+        "id": "gsR30d.left",
+        "stableId": "gsR30d.left",
+        "label": "方向左",
+        "short": "左",
+        "icon": "left",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 6,
+        "path": "M 111.3 428.9 A 125.5 125.5 0 0 1 111.3 251.4 L 154.7 294.9 A 64 64 0 0 0 154.7 385.4 Z",
+        "anchor": {
+          "x": 105,
+          "y": 340.1
+        }
+      },
+      {
+        "id": "gsR30d.confirm",
+        "stableId": "gsR30d.confirm",
+        "label": "确定键",
+        "short": "确定",
+        "icon": "center",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 7,
+        "path": "M 137 340.1 a 63 63 0 1 0 126 0 a 63 63 0 1 0 -126 0 Z",
+        "anchor": {
+          "x": 200,
+          "y": 340.1
+        }
+      },
+      {
+        "id": "gsR30d.menu",
+        "stableId": "gsR30d.menu",
+        "label": "菜单键",
+        "short": "菜单",
+        "icon": "menu",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 8,
+        "path": "M 91.2 478.1 H 114.2 A 23.5 23.5 0 0 1 114.2 525.1 H 91.2 A 23.5 23.5 0 0 1 91.2 478.1 Z",
+        "anchor": {
+          "x": 102.7,
+          "y": 501.6
+        }
+      },
+      {
+        "id": "gsR30d.voice",
+        "stableId": "gsR30d.voice",
+        "label": "语音键",
+        "short": "语音",
+        "icon": "mic",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 9,
+        "path": "M 153.5 530 a 46.5 46.5 0 1 0 93 0 a 46.5 46.5 0 1 0 -93 0 Z",
+        "anchor": {
+          "x": 200,
+          "y": 530
+        }
+      },
+      {
+        "id": "gsR30d.back",
+        "stableId": "gsR30d.back",
+        "label": "返回键",
+        "short": "返回",
+        "icon": "back",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 10,
+        "path": "M 284.3 478.1 H 310.3 A 23.5 23.5 0 0 1 310.3 525.1 H 284.3 A 23.5 23.5 0 0 1 284.3 478.1 Z",
+        "anchor": {
+          "x": 297.3,
+          "y": 501.6
+        }
+      },
+      {
+        "id": "gsR30d.volumeUp",
+        "stableId": "gsR30d.volumeUp",
+        "label": "音量加",
+        "short": "音量 +",
+        "icon": "volumeUp",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 11,
+        "path": "M 65.3 668 V 620.7 A 32.5 32.5 0 0 1 130.3 620.7 V 668 Z",
+        "anchor": {
+          "x": 97.8,
+          "y": 621.6
+        }
+      },
+      {
+        "id": "gsR30d.volumeDown",
+        "stableId": "gsR30d.volumeDown",
+        "label": "音量减",
+        "short": "音量 -",
+        "icon": "volumeDown",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 12,
+        "path": "M 65.3 668 H 130.3 V 715.3 A 32.5 32.5 0 0 1 65.3 715.3 Z",
+        "anchor": {
+          "x": 97.8,
+          "y": 719.3
+        }
+      },
+      {
+        "id": "gsR30d.channelUp",
+        "stableId": "gsR30d.channelUp",
+        "label": "频道加",
+        "short": "频道 +",
+        "icon": "up",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 13,
+        "path": "M 269.7 668 V 620.7 A 32.5 32.5 0 0 1 334.7 620.7 V 668 Z",
+        "anchor": {
+          "x": 302.2,
+          "y": 621.6
+        }
+      },
+      {
+        "id": "gsR30d.channelDown",
+        "stableId": "gsR30d.channelDown",
+        "label": "频道减",
+        "short": "频道 -",
+        "icon": "down",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 14,
+        "path": "M 269.7 668 H 334.7 V 715.3 A 32.5 32.5 0 0 1 269.7 715.3 Z",
+        "anchor": {
+          "x": 302.2,
+          "y": 719.3
+        }
+      },
+      {
+        "id": "gsR30d.home",
+        "stableId": "gsR30d.home",
+        "label": "主页键",
+        "short": "主页",
+        "icon": "home",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 15,
+        "path": "M 166 627.5 a 34 34 0 1 0 68 0 a 34 34 0 1 0 -68 0 Z",
+        "anchor": {
+          "x": 200,
+          "y": 627.5
+        }
+      },
+      {
+        "id": "gsR30d.m",
+        "stableId": "gsR30d.m",
+        "label": "M 键",
+        "short": "M",
+        "icon": "m",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 16,
+        "path": "M 166 708.2 a 34 34 0 1 0 68 0 a 34 34 0 1 0 -68 0 Z",
+        "anchor": {
+          "x": 200,
+          "y": 708.2
+        }
+      },
+      {
+        "id": "gsR30d.digit1",
+        "stableId": "gsR30d.digit1",
+        "label": "数字 1",
+        "short": "1",
+        "icon": "number",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 17,
+        "path": "M 65.6 806.5 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z",
+        "anchor": {
+          "x": 98.6,
+          "y": 806.5
+        }
+      },
+      {
+        "id": "gsR30d.digit2",
+        "stableId": "gsR30d.digit2",
+        "label": "数字 2",
+        "short": "2",
+        "icon": "number",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 18,
+        "path": "M 167 806.5 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z",
+        "anchor": {
+          "x": 200,
+          "y": 806.5
+        }
+      },
+      {
+        "id": "gsR30d.digit3",
+        "stableId": "gsR30d.digit3",
+        "label": "数字 3",
+        "short": "3",
+        "icon": "number",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 19,
+        "path": "M 268.4 806.5 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z",
+        "anchor": {
+          "x": 301.4,
+          "y": 806.5
+        }
+      },
+      {
+        "id": "gsR30d.digit4",
+        "stableId": "gsR30d.digit4",
+        "label": "数字 4",
+        "short": "4",
+        "icon": "number",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 20,
+        "path": "M 65.6 888.7 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z",
+        "anchor": {
+          "x": 98.6,
+          "y": 888.7
+        }
+      },
+      {
+        "id": "gsR30d.digit5",
+        "stableId": "gsR30d.digit5",
+        "label": "数字 5",
+        "short": "5",
+        "icon": "number",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 21,
+        "path": "M 167 888.7 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z",
+        "anchor": {
+          "x": 200,
+          "y": 888.7
+        }
+      },
+      {
+        "id": "gsR30d.digit6",
+        "stableId": "gsR30d.digit6",
+        "label": "数字 6",
+        "short": "6",
+        "icon": "number",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 22,
+        "path": "M 268.4 888.7 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z",
+        "anchor": {
+          "x": 301.4,
+          "y": 888.7
+        }
+      },
+      {
+        "id": "gsR30d.digit7",
+        "stableId": "gsR30d.digit7",
+        "label": "数字 7",
+        "short": "7",
+        "icon": "number",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 23,
+        "path": "M 65.6 971.3 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z",
+        "anchor": {
+          "x": 98.6,
+          "y": 971.3
+        }
+      },
+      {
+        "id": "gsR30d.digit8",
+        "stableId": "gsR30d.digit8",
+        "label": "数字 8",
+        "short": "8",
+        "icon": "number",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 24,
+        "path": "M 167 971.3 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z",
+        "anchor": {
+          "x": 200,
+          "y": 971.3
+        }
+      },
+      {
+        "id": "gsR30d.digit9",
+        "stableId": "gsR30d.digit9",
+        "label": "数字 9",
+        "short": "9",
+        "icon": "number",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 25,
+        "path": "M 268.4 971.3 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z",
+        "anchor": {
+          "x": 301.4,
+          "y": 971.3
+        }
+      },
+      {
+        "id": "gsR30d.hash",
+        "stableId": "gsR30d.hash",
+        "label": "# 键",
+        "short": "#",
+        "icon": "number",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 26,
+        "path": "M 65.6 1056 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z",
+        "anchor": {
+          "x": 98.6,
+          "y": 1056
+        }
+      },
+      {
+        "id": "gsR30d.digit0",
+        "stableId": "gsR30d.digit0",
+        "label": "数字 0",
+        "short": "0",
+        "icon": "number",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 27,
+        "path": "M 167 1056 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z",
+        "anchor": {
+          "x": 200,
+          "y": 1056
+        }
+      },
+      {
+        "id": "gsR30d.delete",
+        "stableId": "gsR30d.delete",
+        "label": "删除键",
+        "short": "删除",
+        "icon": "delete",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 28,
+        "path": "M 268.4 1056 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z",
+        "anchor": {
+          "x": 301.4,
+          "y": 1056
+        }
+      }
+    ]
+  },
   "hisense-rcf3b65": {
     "id": "hisense-rcf3b65",
     "ariaLabel": "Hisense RCF3B65",

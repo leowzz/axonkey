@@ -53,6 +53,8 @@ export function normalizeCliDeviceSelector(value: unknown): string {
     a15: 'cmiota15',
     'xm-bt-29': 'xmbt29',
     'rc-313': 'rc313',
+    'gs-r30d': 'gsr30d',
+    gsr30d: 'gsr30d',
     'rcu-r5': 'obercur5',
     'obe-rcu-r5': 'obercur5',
     obe_rcu_r5: 'obercur5',
