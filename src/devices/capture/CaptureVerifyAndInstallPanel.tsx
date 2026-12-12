@@ -98,6 +98,25 @@ export function CaptureVerifyAndInstallPanel({
     const rec = testRecords.get(item.id)
     return Boolean(rec?.verifiedPress && rec?.verifiedRelease)
   }).length
+  const distinctSourceDevices = new Set(
+    adaptedInputs.map(item => samples.get(item.id)?.sourceDeviceName?.trim()).filter(Boolean),
+  )
+  const showPerRowDeviceName = distinctSourceDevices.size > 1
+  const validationState: 'compiling' | 'pending' | 'ok' | 'draft' = compiling
+    ? 'compiling'
+    : adaptedCount === 0
+      ? 'pending'
+      : compiled?.validated
+        ? 'ok'
+        : 'draft'
+  const validationLabel =
+    validationState === 'compiling'
+      ? '正在编译校验…'
+      : validationState === 'pending'
+        ? '待采集'
+        : validationState === 'ok'
+          ? '校验通过'
+          : '草稿待完善'
 
   const handleCopyCli = async () => {
     try {
@@ -123,9 +142,7 @@ export function CaptureVerifyAndInstallPanel({
               重置
             </button>
           )}
-          <span className={`capture-validation-pill ${compiled?.validated ? 'is-ok' : 'is-draft'}`}>
-            {compiling ? '正在编译校验…' : compiled?.validated ? '校验通过' : '草稿待完善'}
-          </span>
+          <span className={`capture-validation-pill is-${validationState}`}>{validationLabel}</span>
         </div>
 
         {adaptedInputs.length === 0 ? (
@@ -149,8 +166,20 @@ export function CaptureVerifyAndInstallPanel({
                   className={`capture-test-key-row${pressedNow ? ' is-pressing' : ''}${verifiedPress && verifiedRelease ? ' is-verified-both' : ''}`}
                 >
                   <div className="capture-test-key-info">
-                    <strong>{input.label}</strong>
-                    {sample?.sourceDeviceName && <small>{sample.sourceDeviceName}</small>}
+                    <strong className="capture-test-key-label">{input.label}</strong>
+                    {sample?.pressHex && (
+                      <code
+                        className="capture-test-key-hex"
+                        title={`按下: ${sample.pressHex}${sample.releaseHex ? `\n抬起: ${sample.releaseHex}` : ''}`}
+                      >
+                        {formatHexShort(sample.pressHex, 4)}
+                      </code>
+                    )}
+                    {showPerRowDeviceName && sample?.sourceDeviceName && (
+                      <small className="capture-test-key-device" title={sample.sourceDeviceName}>
+                        {sample.sourceDeviceName}
+                      </small>
+                    )}
                   </div>
                   <div className="capture-test-state-badges">
                     <span
@@ -277,11 +306,10 @@ export function CaptureVerifyAndInstallPanel({
           <summary>高级选项与开发者贡献</summary>
           <div className="capture-advanced-body">
             <div className="capture-export-options">
-              <div className="capture-status-choice" role="radiogroup" aria-label="导出状态">
+              <div className="capture-status-choice" role="group" aria-label="导出状态">
                 <button
                   type="button"
-                  role="radio"
-                  aria-checked={targetStatus === 'active'}
+                  aria-pressed={targetStatus === 'active'}
                   className={targetStatus === 'active' ? 'is-selected' : undefined}
                   onClick={() => onTargetStatusChange('active')}
                 >
@@ -289,8 +317,7 @@ export function CaptureVerifyAndInstallPanel({
                 </button>
                 <button
                   type="button"
-                  role="radio"
-                  aria-checked={targetStatus === 'draft'}
+                  aria-pressed={targetStatus === 'draft'}
                   className={targetStatus === 'draft' ? 'is-selected' : undefined}
                   onClick={() => onTargetStatusChange('draft')}
                 >

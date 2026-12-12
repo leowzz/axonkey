@@ -1602,3 +1602,84 @@ test('applyDraftSvg drops out-of-order parse responses and handleInstallLocalAnd
     realModel.resetRuntimeSupportPackages()
   }
 })
+
+test('Step 2 template/variant selection syncs aria-pressed & is-selected, and Step 4 0-key badge stays neutral until keys are captured', async () => {
+  const h = createCaptureHarness({
+    native: false,
+    platform: 'windows',
+  })
+
+  let view
+  await act(async () => {
+    view = Renderer.create(
+      React.createElement(h.DeviceCaptureWorkbench, {
+        platform: 'windows',
+        nativeOverride: false,
+        onBack() {},
+      }),
+    )
+  })
+
+  try {
+    // Jump to Step 2
+    const step2Tab = view.root.findAllByType('button').find(b => text(b).includes('外观与键位'))
+    await act(async () => step2Tab.props.onClick())
+
+    const remoteKindBtn = view.root.findByProps({ 'data-template-kind': 'remote' })
+    const keypadKindBtn = view.root.findByProps({ 'data-template-kind': 'keypad' })
+    assert.equal(remoteKindBtn.props['aria-pressed'], true)
+    assert.match(remoteKindBtn.props.className, /\bis-selected\b/)
+    assert.equal(keypadKindBtn.props['aria-pressed'], false)
+
+    const standard18Pill = view.root.findAllByType('button').find(b => text(b) === '标准 18 键')
+    const compact12Pill = view.root.findAllByType('button').find(b => text(b) === '简约 12 键')
+    assert.equal(standard18Pill.props['aria-pressed'], true)
+    assert.match(standard18Pill.props.className, /\bis-selected\b/)
+    assert.equal(compact12Pill.props['aria-pressed'], false)
+
+    // Switch template kind & verify aria-pressed + is-selected follow
+    await act(async () => keypadKindBtn.props.onClick())
+    assert.equal(view.root.findByProps({ 'data-template-kind': 'keypad' }).props['aria-pressed'], true)
+    assert.match(view.root.findByProps({ 'data-template-kind': 'keypad' }).props.className, /\bis-selected\b/)
+    assert.equal(view.root.findByProps({ 'data-template-kind': 'remote' }).props['aria-pressed'], false)
+
+    // Template artwork carries data-artwork-kind="template" for dark-mode stage adaptation
+    const artworkImg = view.root.findByProps({ className: 'capture-svg-artwork' })
+    assert.equal(artworkImg.props['data-artwork-kind'], 'template')
+
+    // Jump directly to Step 4 with 0 captured keys: validation pill must show neutral 待采集 (not 校验通过)
+    const step4Tab = view.root.findAllByType('button').find(b => text(b).includes('试按并启用'))
+    await act(async () => step4Tab.props.onClick())
+    const zeroKeyPill = view.root.find(
+      n => typeof n.props?.className === 'string' && n.props.className.includes('capture-validation-pill'),
+    )
+    assert.equal(text(zeroKeyPill), '待采集')
+    assert.match(zeroKeyPill.props.className, /\bis-pending\b/)
+    assert.doesNotMatch(zeroKeyPill.props.className, /\bis-ok\b/)
+
+    // Go to Step 3, arm & simulate one key press, then verify Step 4 flips to 校验通过 (is-ok) with hex payload
+    const step3Tab = view.root.findAllByType('button').find(b => text(b).includes('学习按键'))
+    await act(async () => step3Tab.props.onClick())
+    const startSeqBtn = view.root.findAllByType('button').find(b => text(b).includes('开始逐步学习'))
+    await act(async () => startSeqBtn.props.onClick())
+    const simPressBtn = view.root.findAllByType('button').find(b => text(b).includes('模拟按下按键'))
+    await act(async () => {
+      simPressBtn.props.onClick()
+      await new Promise(resolve => setTimeout(resolve, 160))
+    })
+
+    const nextStep4 = view.root.findAllByType('button').find(b => text(b).includes('下一步：试按并启用'))
+    await act(async () => nextStep4.props.onClick())
+    const activePill = view.root.find(
+      n => typeof n.props?.className === 'string' && n.props.className.includes('capture-validation-pill'),
+    )
+    assert.equal(text(activePill), '校验通过')
+    assert.match(activePill.props.className, /\bis-ok\b/)
+    const rows = view.root.findAll(n => typeof n.props?.['data-test-key'] === 'string')
+    assert.equal(rows.length, 1)
+    assert.ok(rows[0].findByProps({ className: 'capture-test-key-hex' }))
+    assert.equal(rows[0].findAllByProps({ className: 'capture-test-key-device' }).length, 0)
+  } finally {
+    await act(async () => view.unmount())
+  }
+})

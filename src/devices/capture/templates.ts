@@ -139,9 +139,7 @@ function randomShortHex(): string {
     .padStart(4, '0')
 }
 
-const BUILTIN_KINDS_LOWER: ReadonlySet<string> = new Set(
-  bundledSupportPackages.map(pkg => pkg.kind.toLowerCase()),
-)
+const BUILTIN_KINDS_LOWER: ReadonlySet<string> = new Set(bundledSupportPackages.map(pkg => pkg.kind.toLowerCase()))
 
 export function isSafeCustomDeviceId(deviceId: string, existingKinds?: Iterable<string>): boolean {
   const trimmed = deviceId.trim()
@@ -377,7 +375,7 @@ function assembleDraftSvg(params: {
     .join('\n')
 
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:ak="urn:axonkey:device:1" width="${fmt(width)}" height="${fmt(height)}" viewBox="0 0 ${fmt(width)} ${fmt(height)}" fill="none" font-family="system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" data-ak-schema="axonkey.device/1" data-ak-device="${escapeXml(deviceId)}" data-ak-revision="1" data-ak-status="draft">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:ak="urn:axonkey:device:1" width="${fmt(width)}" height="${fmt(height)}" viewBox="0 0 ${fmt(width)} ${fmt(height)}" fill="none" font-family="system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" data-ak-schema="axonkey.device/1" data-ak-device="${escapeXml(deviceId)}" data-ak-revision="1" data-ak-status="draft" data-ak-template="true">
   <title>${escapeXml(displayName)}</title>
   <metadata>
     <ak:device schema="axonkey.device/1" id="${escapeXml(deviceId)}" vendor="${escapeXml(vendor)}" model="${escapeXml(model)}" revision="1" display-name="${escapeXml(displayName)}" status="draft">
@@ -695,8 +693,7 @@ function buildKnobPadTemplate(
   const width = padX * 2 + innerWidth
   const knobCy = padY + outerR + 6
   const btnStartY = knobCy + outerR + 34
-  const height =
-    btnRows > 0 ? btnStartY + btnRows * btnH + (btnRows - 1) * btnGap + padY : knobCy + outerR + padY + 12
+  const height = btnRows > 0 ? btnStartY + btnRows * btnH + (btnRows - 1) * btnGap + padY : knobCy + outerR + padY + 12
 
   const keys: LayoutKeyItem[] = []
   const knobStartX = (width - knobAreaWidth) / 2 + outerR
@@ -932,7 +929,11 @@ export function generateTemplateSvg(
     }
     case 'foot-pedal': {
       const pedalCount = clampInt(config.pedalCount, 1, 3, 3) as 1 | 2 | 3
-      const identity = resolveTemplateIdentity(`foot-pedal-${pedalCount}`, `USB 脚踏开关（${pedalCount} 踏板）`, metadata)
+      const identity = resolveTemplateIdentity(
+        `foot-pedal-${pedalCount}`,
+        `USB 脚踏开关（${pedalCount} 踏板）`,
+        metadata,
+      )
       const built = buildFootPedalTemplate(pedalCount, identity)
       return { ...identity, ...built }
     }
@@ -1189,10 +1190,7 @@ function removeXmlAttr(tag: string, names: readonly string[]): string {
   return next
 }
 
-export function cloneBuiltinSvgAsCustom(
-  sourceSvg: string,
-  options?: CloneBuiltinSvgOptions,
-): GeneratedTemplateSvg {
+export function cloneBuiltinSvgAsCustom(sourceSvg: string, options?: CloneBuiltinSvgOptions): GeneratedTemplateSvg {
   const trimmed = sourceSvg.trim()
   if (!trimmed || !/<svg\b/i.test(trimmed)) {
     throw new Error('源 SVG 内容无效，无法克隆模板')

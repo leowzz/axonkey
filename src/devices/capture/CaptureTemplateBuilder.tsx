@@ -202,7 +202,7 @@ export function CaptureTemplateBuilder({
 
       {mode === 'template' && (
         <div className="capture-template-panel">
-          <div className="capture-template-kind-grid" role="radiogroup" aria-label="选择设备外形模板">
+          <div className="capture-template-kind-grid" role="group" aria-label="选择设备外形模板">
             {(
               [
                 { kind: 'remote', label: '电视遥控器', icon: Tv },
@@ -218,8 +218,7 @@ export function CaptureTemplateBuilder({
                 <button
                   key={item.kind}
                   type="button"
-                  role="radio"
-                  aria-checked={selected}
+                  aria-pressed={selected}
                   data-template-kind={item.kind}
                   className={`capture-template-kind-btn${selected ? ' is-selected' : ''}`}
                   onClick={() => selectTemplateKind(item.kind)}
@@ -233,31 +232,33 @@ export function CaptureTemplateBuilder({
 
           <div className="capture-template-params">
             {templateConfig.kind === 'remote' && (
-              <div className="capture-param-group" role="radiogroup" aria-label="遥控器按键规模">
+              <div className="capture-param-group" role="group" aria-label="遥控器按键规模">
                 {(
                   [
                     { variant: 'compact-12', label: '简约 12 键' },
                     { variant: 'standard-18', label: '标准 18 键' },
                     { variant: 'full-28', label: '全功能 28 键（含数字）' },
                   ] as Array<{ variant: RemoteTemplateVariant; label: string }>
-                ).map(opt => (
-                  <button
-                    key={opt.variant}
-                    type="button"
-                    role="radio"
-                    aria-checked={templateConfig.variant === opt.variant}
-                    className={`capture-param-pill${templateConfig.variant === opt.variant ? ' is-selected' : ''}`}
-                    onClick={() => onTemplateConfigChange({ kind: 'remote', variant: opt.variant })}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+                ).map(opt => {
+                  const selected = templateConfig.variant === opt.variant
+                  return (
+                    <button
+                      key={opt.variant}
+                      type="button"
+                      aria-pressed={selected}
+                      className={`capture-param-pill${selected ? ' is-selected' : ''}`}
+                      onClick={() => onTemplateConfigChange({ kind: 'remote', variant: opt.variant })}
+                    >
+                      {opt.label}
+                    </button>
+                  )
+                })}
               </div>
             )}
 
             {templateConfig.kind === 'keypad' && (
               <>
-                <div className="capture-param-group" role="radiogroup" aria-label="小键盘布局预设">
+                <div className="capture-param-group" role="group" aria-label="小键盘布局预设">
                   {(
                     [
                       { preset: '2x2', label: '2×2 (4 键)' },
@@ -266,29 +267,31 @@ export function CaptureTemplateBuilder({
                       { preset: '4x3', label: '4×3 (12 键)' },
                       { preset: 'custom', label: '自定义行列' },
                     ] as Array<{ preset: KeypadTemplatePreset; label: string }>
-                  ).map(opt => (
-                    <button
-                      key={opt.preset}
-                      type="button"
-                      role="radio"
-                      aria-checked={templateConfig.preset === opt.preset}
-                      className={`capture-param-pill${templateConfig.preset === opt.preset ? ' is-selected' : ''}`}
-                      onClick={() =>
-                        onTemplateConfigChange(
-                          opt.preset === 'custom'
-                            ? {
-                                kind: 'keypad',
-                                preset: 'custom',
-                                rows: templateConfig.rows ?? 3,
-                                cols: templateConfig.cols ?? 4,
-                              }
-                            : { kind: 'keypad', preset: opt.preset },
-                        )
-                      }
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+                  ).map(opt => {
+                    const selected = templateConfig.preset === opt.preset
+                    return (
+                      <button
+                        key={opt.preset}
+                        type="button"
+                        aria-pressed={selected}
+                        className={`capture-param-pill${selected ? ' is-selected' : ''}`}
+                        onClick={() =>
+                          onTemplateConfigChange(
+                            opt.preset === 'custom'
+                              ? {
+                                  kind: 'keypad',
+                                  preset: 'custom',
+                                  rows: templateConfig.rows ?? 3,
+                                  cols: templateConfig.cols ?? 4,
+                                }
+                              : { kind: 'keypad', preset: opt.preset },
+                          )
+                        }
+                      >
+                        {opt.label}
+                      </button>
+                    )
+                  })}
                 </div>
                 {templateConfig.preset === 'custom' && (
                   <div className="capture-param-sliders">
@@ -329,25 +332,27 @@ export function CaptureTemplateBuilder({
 
             {templateConfig.kind === 'knob-pad' && (
               <div className="capture-param-stack">
-                <div className="capture-param-group" role="radiogroup" aria-label="旋钮数量">
-                  {([1, 2, 3] as const).map(count => (
-                    <button
-                      key={count}
-                      type="button"
-                      role="radio"
-                      aria-checked={templateConfig.knobCount === count}
-                      className={`capture-param-pill${templateConfig.knobCount === count ? ' is-selected' : ''}`}
-                      onClick={() =>
-                        onTemplateConfigChange({
-                          kind: 'knob-pad',
-                          knobCount: count,
-                          buttonCount: templateConfig.buttonCount ?? count * 2,
-                        })
-                      }
-                    >
-                      {count} 个旋钮（左/右/按压）
-                    </button>
-                  ))}
+                <div className="capture-param-group" role="group" aria-label="旋钮数量">
+                  {([1, 2, 3] as const).map(count => {
+                    const selected = templateConfig.knobCount === count
+                    return (
+                      <button
+                        key={count}
+                        type="button"
+                        aria-pressed={selected}
+                        className={`capture-param-pill${selected ? ' is-selected' : ''}`}
+                        onClick={() =>
+                          onTemplateConfigChange({
+                            kind: 'knob-pad',
+                            knobCount: count,
+                            buttonCount: templateConfig.buttonCount ?? count * 2,
+                          })
+                        }
+                      >
+                        {count} 个旋钮（左/右/按压）
+                      </button>
+                    )
+                  })}
                 </div>
                 <div className="capture-param-sliders">
                   <label>
@@ -370,19 +375,21 @@ export function CaptureTemplateBuilder({
             )}
 
             {templateConfig.kind === 'foot-pedal' && (
-              <div className="capture-param-group" role="radiogroup" aria-label="脚踏板数量">
-                {([1, 2, 3] as const).map(count => (
-                  <button
-                    key={count}
-                    type="button"
-                    role="radio"
-                    aria-checked={templateConfig.pedalCount === count}
-                    className={`capture-param-pill${templateConfig.pedalCount === count ? ' is-selected' : ''}`}
-                    onClick={() => onTemplateConfigChange({ kind: 'foot-pedal', pedalCount: count })}
-                  >
-                    {count === 1 ? '单踏板' : count === 2 ? '双踏板' : '三踏板'}
-                  </button>
-                ))}
+              <div className="capture-param-group" role="group" aria-label="脚踏板数量">
+                {([1, 2, 3] as const).map(count => {
+                  const selected = templateConfig.pedalCount === count
+                  return (
+                    <button
+                      key={count}
+                      type="button"
+                      aria-pressed={selected}
+                      className={`capture-param-pill${selected ? ' is-selected' : ''}`}
+                      onClick={() => onTemplateConfigChange({ kind: 'foot-pedal', pedalCount: count })}
+                    >
+                      {count === 1 ? '单踏板' : count === 2 ? '双踏板' : '三踏板'}
+                    </button>
+                  )
+                })}
               </div>
             )}
 
@@ -420,24 +427,26 @@ export function CaptureTemplateBuilder({
                     />
                   </label>
                 </div>
-                <div className="capture-param-group" role="radiogroup" aria-label="键帽形状">
+                <div className="capture-param-group" role="group" aria-label="键帽形状">
                   {(
                     [
                       { shape: 'rounded', label: '圆角矩形' },
                       { shape: 'circle', label: '圆形键帽' },
                     ] as Array<{ shape: CustomGridShape; label: string }>
-                  ).map(opt => (
-                    <button
-                      key={opt.shape}
-                      type="button"
-                      role="radio"
-                      aria-checked={(templateConfig.shape ?? 'rounded') === opt.shape}
-                      className={`capture-param-pill${(templateConfig.shape ?? 'rounded') === opt.shape ? ' is-selected' : ''}`}
-                      onClick={() => onTemplateConfigChange({ ...templateConfig, shape: opt.shape })}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+                  ).map(opt => {
+                    const selected = (templateConfig.shape ?? 'rounded') === opt.shape
+                    return (
+                      <button
+                        key={opt.shape}
+                        type="button"
+                        aria-pressed={selected}
+                        className={`capture-param-pill${selected ? ' is-selected' : ''}`}
+                        onClick={() => onTemplateConfigChange({ ...templateConfig, shape: opt.shape })}
+                      >
+                        {opt.label}
+                      </button>
+                    )
+                  })}
                 </div>
               </div>
             )}
