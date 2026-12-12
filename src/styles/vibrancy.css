@@ -53,6 +53,10 @@
     --text-primary: #eceff4;
     --text-secondary: #a7aebd;
     --text-muted: #7a8294;
+
+    --accent-soft: rgb(59 130 246 / 18%);
+    --accent-tint: rgb(59 130 246 / 14%);
+    --accent-border: rgb(59 130 246 / 42%);
   }
 
   @media (prefers-color-scheme: dark) {
@@ -75,6 +79,10 @@
       --text-primary: #eceff4;
       --text-secondary: #a7aebd;
       --text-muted: #7a8294;
+
+      --accent-soft: rgb(59 130 246 / 18%);
+      --accent-tint: rgb(59 130 246 / 14%);
+      --accent-border: rgb(59 130 246 / 42%);
     }
   }
 
