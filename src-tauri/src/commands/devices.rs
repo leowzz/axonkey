@@ -211,30 +211,104 @@ pub(crate) fn sync_cloud_device_descriptors(
     result
 }
 
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct InstalledLocalCustomDeviceResult {
+    #[serde(flatten)]
+    pub entry: devices::descriptor_registry::LocalCustomDeviceEntry,
+    pub discovered_device_id: Option<String>,
+}
+
 #[tauri::command]
-pub(crate) fn install_local_custom_device(
+pub(crate) async fn install_local_custom_device(
     app: tauri::AppHandle,
     svg_content: String,
     markdown_content: Option<String>,
+) -> Result<InstalledLocalCustomDeviceResult, String> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("无法获取应用数据目录：{error}"))?;
+    let (entry, _changed) = devices::descriptor_registry::install_local_custom_descriptor(
+        &app_data_dir,
+        &svg_content,
+        markdown_content.as_deref(),
+    )?;
+    let app_for_scan = app.clone();
+    let kind_for_match = entry.kind.clone();
+    let discovered_device_id = tauri::async_runtime::spawn_blocking(move || {
+        let Some(manager) = app_for_scan.try_state::<DeviceManager>() else {
+            return None;
+        };
+        let snapshot = manager.refresh_descriptors_and_wait(std::time::Duration::from_millis(1500));
+        if let Some(audio_service) = app_for_scan.try_state::<AudioServiceManager>() {
+            audio_service.sync_instances(&audio_targets(&snapshot));
+        }
+        snapshot
+            .discovered
+            .iter()
+            .find(|device| {
+                device.kind == kind_for_match
+                    && !snapshot
+                        .store
+                        .instances
+                        .iter()
+                        .any(|inst| inst.binding.as_deref() == Some(device.id.as_str()))
+            })
+            .or_else(|| {
+                snapshot
+                    .discovered
+                    .iter()
+                    .find(|device| device.kind == kind_for_match)
+            })
+            .map(|device| device.id.clone())
+    })
+    .await
+    .map_err(|error| format!("等待刷新设备列表失败：{error}"))?;
+
+    Ok(InstalledLocalCustomDeviceResult {
+        entry,
+        discovered_device_id,
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn delete_local_custom_device(
+    app: tauri::AppHandle,
+    kind: String,
+) -> Result<bool, String> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("无法获取应用数据目录：{error}"))?;
+    let deleted =
+        devices::descriptor_registry::delete_local_custom_descriptor(&app_data_dir, &kind)?;
+    if deleted {
+        let app_for_scan = app.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            if let Some(manager) = app_for_scan.try_state::<DeviceManager>() {
+                let snapshot =
+                    manager.refresh_descriptors_and_wait(std::time::Duration::from_millis(1200));
+                if let Some(audio_service) = app_for_scan.try_state::<AudioServiceManager>() {
+                    audio_service.sync_instances(&audio_targets(&snapshot));
+                }
+            }
+        })
+        .await;
+    }
+    Ok(deleted)
+}
+
+#[tauri::command]
+pub(crate) fn read_local_custom_device_svg(
+    app: tauri::AppHandle,
+    kind: String,
 ) -> Result<devices::descriptor_registry::LocalCustomDeviceEntry, String> {
     let app_data_dir = app
         .path()
         .app_data_dir()
         .map_err(|error| format!("无法获取应用数据目录：{error}"))?;
-    let (entry, changed) = devices::descriptor_registry::install_local_custom_descriptor(
-        &app_data_dir,
-        &svg_content,
-        markdown_content.as_deref(),
-    )?;
-    if changed {
-        if let Some(manager) = app.try_state::<DeviceManager>() {
-            let snapshot = manager.refresh_descriptors();
-            if let Some(audio_service) = app.try_state::<AudioServiceManager>() {
-                audio_service.sync_instances(&audio_targets(&snapshot));
-            }
-        }
-    }
-    Ok(entry)
+    devices::descriptor_registry::read_local_custom_descriptor_svg(&app_data_dir, &kind)
 }
 
 #[tauri::command]
@@ -287,11 +361,19 @@ pub(crate) async fn open_local_custom_devices_dir(
 #[tauri::command]
 pub(crate) fn put_device_instance(
     revision: u64,
-    instance: DeviceInstance,
+    mut instance: DeviceInstance,
+    quarbor_target: Option<String>,
     manager: tauri::State<'_, DeviceManager>,
     audio_service: tauri::State<'_, AudioServiceManager>,
     app: tauri::AppHandle,
 ) -> Result<DeviceSnapshot, String> {
+    if let Some(target) = quarbor_target
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        instance.quarbor_target = Some(target.to_string());
+    }
     let mut snapshot = manager.put(revision, instance)?;
     audio_service.sync_instances(&audio_targets(&snapshot));
     apply_gatt_recording_status(&mut snapshot, &audio_service);

@@ -64,6 +64,14 @@ pub(crate) async fn capture_list_candidates(
 }
 
 #[tauri::command]
+pub(crate) async fn capture_list_bound_drivers(
+) -> Result<Vec<device_capture::CaptureCandidate>, String> {
+    tauri::async_runtime::spawn_blocking(device_capture::list_bound_quarbor_candidates)
+        .await
+        .map_err(|error| format!("查询已挂载拦截驱动任务异常：{error}"))?
+}
+
+#[tauri::command]
 pub(crate) async fn capture_attach_driver(
     app: tauri::AppHandle,
     instance_id: String,
@@ -195,12 +203,14 @@ pub(crate) fn capture_compile_svg(
     candidate: Option<device_capture::CaptureCandidate>,
     samples: Vec<device_capture::CapturedKeySample>,
     target_status: Option<String>,
+    metadata_overrides: Option<device_capture::CaptureMetadataOverrides>,
 ) -> Result<device_capture::CompiledCaptureResult, String> {
-    device_capture::compile_svg(
+    device_capture::compile_svg_with_metadata(
         &draft_svg,
         candidate.as_ref(),
         &samples,
         target_status.as_deref(),
+        metadata_overrides.as_ref(),
     )
 }
 

@@ -130,6 +130,14 @@ export type CaptureCollisionWarning = {
   pressHex: string
 }
 
+export type CaptureMetadataOverrides = {
+  deviceId?: string | null
+  displayName?: string | null
+  vendor?: string | null
+  model?: string | null
+  preventBuiltinOverride?: boolean
+}
+
 export type CompiledCaptureResult = {
   svgContent: string
   markdownSummary: string
@@ -147,6 +155,7 @@ export type InstalledLocalCustomDevice = {
   vendor: string
   svg: string
   filePath: string
+  discoveredDeviceId?: string | null
 }
 
 export type CaptureEventPayload =
@@ -216,6 +225,11 @@ export async function captureListCandidates(options?: {
   return invoke<CaptureCandidate[]>('capture_list_candidates', {
     includeGatt: options?.includeGatt ?? false,
   })
+}
+
+export async function captureListBoundDrivers(native?: boolean): Promise<CaptureCandidate[]> {
+  if (!isTauriCaptureRuntime(native)) return []
+  return invoke<CaptureCandidate[]>('capture_list_bound_drivers')
 }
 
 export async function captureAttachDriver(
@@ -291,6 +305,7 @@ export async function captureCompileSvg(
     candidate: CaptureCandidate | null
     samples: CapturedKeySample[]
     targetStatus?: 'active' | 'draft'
+    metadataOverrides?: CaptureMetadataOverrides | null
   },
   native?: boolean,
 ): Promise<CompiledCaptureResult> {
@@ -300,9 +315,16 @@ export async function captureCompileSvg(
       candidate: params.candidate,
       samples: params.samples,
       targetStatus: params.targetStatus ?? null,
+      ...(params.metadataOverrides ? { metadataOverrides: params.metadataOverrides } : {}),
     })
   }
-  return compileCaptureSvgLocal(params.draftSvg, params.candidate, params.samples, params.targetStatus)
+  return compileCaptureSvgLocal(
+    params.draftSvg,
+    params.candidate,
+    params.samples,
+    params.targetStatus,
+    params.metadataOverrides ?? null,
+  )
 }
 
 export async function captureSaveExport(
@@ -348,6 +370,20 @@ export async function captureOpenLocalDevicesDir(highlightFile?: string | null, 
   return invoke<string>('open_local_custom_devices_dir', {
     highlightFile: highlightFile ?? null,
   })
+}
+
+export async function captureDeleteLocalDevice(kind: string, native?: boolean): Promise<boolean> {
+  if (!isTauriCaptureRuntime(native)) {
+    return false
+  }
+  return invoke<boolean>('delete_local_custom_device', { kind })
+}
+
+export async function captureReadLocalDeviceSvg(kind: string, native?: boolean): Promise<InstalledLocalCustomDevice> {
+  if (!isTauriCaptureRuntime(native)) {
+    throw new Error('读取本机设备 SVG 需在桌面应用中运行')
+  }
+  return invoke<InstalledLocalCustomDevice>('read_local_custom_device_svg', { kind })
 }
 
 export async function listenCaptureEvents(
@@ -456,6 +492,7 @@ export function compileCaptureSvgLocal(
   candidate: CaptureCandidate | null,
   samples: CapturedKeySample[],
   targetStatus?: 'active' | 'draft',
+  metadataOverrides?: CaptureMetadataOverrides | null,
 ): CompiledCaptureResult {
   const draft = parseCaptureDraftSvgLocal(draftSvg)
   const sampleMap = new Map(samples.map(sample => [sample.inputId, sample]))
@@ -463,16 +500,21 @@ export function compileCaptureSvgLocal(
   const adaptedCount = draft.inputs.filter(input => isInputDefined(input, sampleMap)).length
   const pendingCount = Math.max(0, draft.inputs.length - adaptedCount)
   const resolvedStatus = targetStatus ?? (pendingCount === 0 && adaptedCount > 0 ? 'active' : 'draft')
+  const effectiveDisplayName = metadataOverrides?.displayName?.trim() || draft.displayName
+  const effectiveDeviceId = metadataOverrides?.deviceId?.trim() || draft.deviceId
 
   let updatedSvg = draftSvg
   updatedSvg = replaceRootOrDeviceStatus(updatedSvg, resolvedStatus)
-  updatedSvg = injectCapturedInputsXml(updatedSvg, sampleMap)
+  if (metadataOverrides) {
+    updatedSvg = applyLocalMetadataOverrides(updatedSvg, metadataOverrides)
+  }
+  updatedSvg = injectLocalReportsAndSources(updatedSvg, sampleMap)
   if (candidate) {
     updatedSvg = injectIdentityIfMissing(updatedSvg, candidate)
   }
 
   const summaryLines = [
-    `# ${draft.displayName} (${draft.deviceId}) 采集记录`,
+    `# ${effectiveDisplayName} (${effectiveDeviceId}) 采集记录`,
     '',
     `- 状态：${resolvedStatus}`,
     `- 已适配按键：${adaptedCount} / ${draft.inputs.length}`,
@@ -1147,9 +1189,120 @@ function extractTextTag(svgContent: string, tagName: string): string | null {
 }
 
 function replaceRootOrDeviceStatus(svg: string, status: string): string {
-  let next = svg.replace(/(<svg\b[^>]*?\bdata-ak-status\s*=\s*["'])[^"']*(['"])/i, `$1${status}$2`)
-  next = next.replace(/(<ak:device\b[^>]*?\bstatus\s*=\s*["'])[^"']*(['"])/i, `$1${status}$2`)
+  let next = svg.replace(/<svg\b[^>]*>/i, tag => {
+    let updated = /\bdata-ak-status\s*=/i.test(tag)
+      ? tag.replace(/(\bdata-ak-status\s*=\s*["'])[^"']*(['"])/i, `$1${status}$2`)
+      : tag.replace(/>$/, ` data-ak-status="${status}">`)
+    if (!/\bdata-ak-revision\s*=/i.test(updated)) {
+      updated = updated.replace(/>$/, ' data-ak-revision="1">')
+    }
+    return updated
+  })
+  next = next.replace(/<ak:device\b[^>]*>/i, tag => {
+    let updated = /\bstatus\s*=/i.test(tag)
+      ? tag.replace(/(\bstatus\s*=\s*["'])[^"']*(['"])/i, `$1${status}$2`)
+      : tag.replace(/>$/, ` status="${status}">`)
+    if (!/\brevision\s*=/i.test(updated)) {
+      updated = updated.replace(/>$/, ' revision="1">')
+    }
+    return updated
+  })
   return next
+}
+
+function applyLocalMetadataOverrides(svg: string, overrides: CaptureMetadataOverrides): string {
+  let next = svg
+  const deviceId = overrides.deviceId?.trim()
+  const displayName = overrides.displayName?.trim()
+  const vendor = overrides.vendor?.trim()
+  const model = overrides.model?.trim()
+  if (deviceId) {
+    next = next.replace(/(<svg\b[^>]*?\bdata-ak-device\s*=\s*["'])[^"']*(['"])/i, `$1${escapeXmlAttr(deviceId)}$2`)
+    next = next.replace(/(<ak:device\b[^>]*?\bid\s*=\s*["'])[^"']*(['"])/i, `$1${escapeXmlAttr(deviceId)}$2`)
+  }
+  if (displayName) {
+    next = next.replace(
+      /(<ak:device\b[^>]*?\bdisplay-name\s*=\s*["'])[^"']*(['"])/i,
+      `$1${escapeXmlAttr(displayName)}$2`,
+    )
+  }
+  if (vendor) {
+    next = next.replace(/(<ak:device\b[^>]*?\bvendor\s*=\s*["'])[^"']*(['"])/i, `$1${escapeXmlAttr(vendor)}$2`)
+  }
+  if (model) {
+    next = next.replace(/(<ak:device\b[^>]*?\bmodel\s*=\s*["'])[^"']*(['"])/i, `$1${escapeXmlAttr(model)}$2`)
+  }
+  return next
+}
+
+function injectLocalReportsAndSources(svg: string, sampleMap: ReadonlyMap<string, CapturedKeySample>): string {
+  if (sampleMap.size === 0) return injectCapturedInputsXml(svg, sampleMap)
+
+  const reportByGroup = new Map<string, { id: string; reportId: number; length: number }>()
+  for (const sample of sampleMap.values()) {
+    const norm = normalizeHexBytes(sample.pressHex)
+    if (!norm || norm.bytes.length === 0) continue
+    const key = `${sample.reportId}:${norm.bytes.length}`
+    if (!reportByGroup.has(key)) {
+      reportByGroup.set(key, {
+        id:
+          reportByGroup.size === 0
+            ? 'captured-buttons'
+            : `captured-buttons-r${sample.reportId.toString(16)}-${norm.bytes.length}`,
+        reportId: sample.reportId,
+        length: norm.bytes.length,
+      })
+    }
+  }
+
+  let next = svg
+  if (reportByGroup.size > 0 && !/<ak:reports\b/i.test(next)) {
+    const reportLines = [...reportByGroup.values()]
+      .map(
+        rep =>
+          `        <ak:report id="${rep.id}" direction="input" report-id="0x${rep.reportId.toString(16).toUpperCase().padStart(2, '0')}" length="${rep.length}" encoding="bit-field" state-group="${rep.id}"/>`,
+      )
+      .join('\n')
+    next = next.replace(/(<ak:inputs\b)/i, `<ak:reports>\n${reportLines}\n      </ak:reports>\n      $1`)
+  }
+
+  return next.replace(/<ak:input\b[^>]*\/>|<ak:input\b[^>]*>[\s\S]*?<\/ak:input>/gi, block => {
+    const openTag = block.match(/^<ak:input\b[^>]*>/i)?.[0] ?? ''
+    const attrs = parseXmlAttributes(openTag)
+    const sample = attrs.id ? sampleMap.get(attrs.id) : undefined
+    if (!sample) return block
+
+    let updatedOpen = openTag.replace(/\/\s*>$/, '>')
+    if (/\bbinding\s*=/i.test(updatedOpen)) {
+      updatedOpen = updatedOpen.replace(/(\bbinding\s*=\s*["'])[^"']*(['"])/i, '$1captured$2')
+    } else {
+      updatedOpen = updatedOpen.replace(/>$/, ' binding="captured">')
+    }
+
+    const inner = block.endsWith('/>')
+      ? ''
+      : block
+          .slice(openTag.length, block.lastIndexOf('</ak:input>'))
+          .replace(/<ak:hid-capture\b[^>]*\/?>/gi, '')
+          .replace(/<ak:source\b[^>]*\/?>/gi, '')
+          .trim()
+
+    const norm = normalizeHexBytes(sample.pressHex)
+    const rep = norm ? reportByGroup.get(`${sample.reportId}:${norm.bytes.length}`) : undefined
+    let sourceTag = ''
+    if (rep && norm && norm.bytes.length > 1) {
+      let diffIdx = norm.bytes.findIndex((b, idx) => idx > 0 && b !== 0)
+      if (diffIdx < 0) diffIdx = 1
+      const valHex = norm.bytes[diffIdx].toString(16).toUpperCase().padStart(2, '0')
+      sourceTag = `<ak:source report="${rep.id}" offset="${diffIdx}" bit="0" width="8" equals="0x${valHex}"/>`
+    }
+    const releaseAttrs = sample.releaseHex
+      ? ` release="${escapeXmlAttr(sample.releaseHex)}" release-length="${sample.releaseLength}"`
+      : ''
+    const captureTag = `<ak:hid-capture version="1" press="${escapeXmlAttr(sample.pressHex)}" press-length="${sample.pressLength}"${releaseAttrs}/>`
+
+    return `${updatedOpen}${inner}${sourceTag}${captureTag}</ak:input>`
+  })
 }
 
 function injectCapturedInputsXml(svg: string, sampleMap: ReadonlyMap<string, CapturedKeySample>): string {
@@ -1425,4 +1578,115 @@ export function buildCaptureDeviceTree(items: readonly CaptureTreeLeafItem[]): C
   }
 
   return [...busFolders.values()].sort((a, b) => a.order - b.order).map(entry => finalizeTreeFolder(entry.folder))
+}
+
+export const PREVIEW_GYRO_NOISE_REPORT_ID = 0x6f
+
+/** 浏览器预览模式内置的逼真 Windows 模拟候选设备列表（覆盖 safe / caution / blocked 与 GATT/USB 信息）。 */
+export function createPreviewMockCandidates(): CaptureCandidate[] {
+  return [
+    {
+      targetId: 'preview:ble-remote',
+      displayName: '客厅蓝牙电视遥控器',
+      transport: 'bluetooth-le',
+      instanceId:
+        'BTHLEDEVICE\\{00001812-0000-1000-8000-00805F9B34FB}_DEV_VID&010416_PID&0399_REV&0001_AABBCC112233\\8&1A2B&0&0001',
+      vid: 0x0416,
+      pid: 0x0399,
+      usagePage: 0x0c,
+      usage: 0x01,
+      boundToQuarbor: false,
+      recoveryActive: false,
+      registeredKind: null,
+      safetyTier: 'safe',
+      safetyReason: null,
+      gattInfo: {
+        manufacturer: 'TCL',
+        modelNumber: 'RC-Demo-BLE',
+        softwareRevision: 'v2.1.0',
+        bluetoothAddress: 'AA:BB:CC:11:22:33',
+      },
+      ancestors: [{ id: 'BTHLE\\DEV_AABBCC112233', label: '客厅蓝牙电视遥控器 (BLE)' }],
+    },
+    {
+      targetId: 'preview:usb-keypad',
+      displayName: 'USB 3×3 快捷小键盘',
+      transport: 'usb-hid',
+      instanceId: 'HID\\VID_1189&PID_8890&MI_01&Col01\\7&3344&0&0001',
+      vid: 0x1189,
+      pid: 0x8890,
+      usagePage: 0x0c,
+      usage: 0x01,
+      boundToQuarbor: false,
+      recoveryActive: false,
+      registeredKind: null,
+      safetyTier: 'safe',
+      safetyReason: null,
+      gattInfo: null,
+      ancestors: [{ id: 'USB\\VID_1189&PID_8890', label: 'USB 复合设备 (1189:8890)' }],
+    },
+    {
+      targetId: 'preview:caution-kb',
+      displayName: '外接无线副键盘',
+      transport: 'usb-hid',
+      instanceId: 'HID\\VID_046D&PID_C52B&MI_00\\7&5566&0&0000',
+      vid: 0x046d,
+      pid: 0xc52b,
+      usagePage: 0x01,
+      usage: 0x06,
+      boundToQuarbor: false,
+      recoveryActive: false,
+      registeredKind: null,
+      safetyTier: 'caution',
+      safetyReason: '挂载拦截驱动后该键盘的系统原按键将暂停，请确认另一把主键盘与鼠标正常可用。',
+      gattInfo: null,
+      ancestors: [{ id: 'USB\\VID_046D&PID_C52B', label: 'Logitech Unifying Receiver (046D:C52B)' }],
+    },
+    {
+      targetId: 'preview:blocked-mouse',
+      displayName: '无线主鼠标',
+      transport: 'usb-hid',
+      instanceId: 'HID\\VID_046D&PID_B034&MI_01\\7&7788&0&0000',
+      vid: 0x046d,
+      pid: 0xb034,
+      usagePage: 0x01,
+      usage: 0x02,
+      boundToQuarbor: false,
+      recoveryActive: false,
+      registeredKind: null,
+      safetyTier: 'blocked',
+      safetyReason: '鼠标或指针设备禁止挂载拦截驱动，避免失去界面点击能力。',
+      gattInfo: null,
+      ancestors: [{ id: 'USB\\VID_046D&PID_B034', label: '无线鼠标接收器 (046D:B034)' }],
+    },
+  ]
+}
+
+/** 为浏览器预览模式生成确定性、互不冲突的按键按下/抬起报文。 */
+export function createPreviewSimulatedKeyFrames(keyIndex: number): {
+  reportId: number
+  pressHex: string
+  releaseHex: string
+} {
+  const code = 0x10 + (Math.max(0, keyIndex) % 0x60)
+  const hexByte = code.toString(16).toUpperCase().padStart(2, '0')
+  return {
+    reportId: 0x01,
+    pressHex: `01 00 00 ${hexByte} 00 00 00 00 00`,
+    releaseHex: '01 00 00 00 00 00 00 00 00',
+  }
+}
+
+export function createPreviewGyroNoiseFrame(step: number): {
+  reportId: number
+  hex: string
+} {
+  const a = (step * 17 + 3) & 0xff
+  const b = (step * 31 + 11) & 0xff
+  const c = (step * 7 + 1) & 0xff
+  const fmtByte = (v: number) => v.toString(16).toUpperCase().padStart(2, '0')
+  return {
+    reportId: PREVIEW_GYRO_NOISE_REPORT_ID,
+    hex: `6F ${fmtByte(a)} ${fmtByte(b)} ${fmtByte(c)} 00 00`,
+  }
 }

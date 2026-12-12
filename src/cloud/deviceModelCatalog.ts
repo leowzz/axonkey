@@ -573,6 +573,32 @@ export function upsertLocalCustomDevice(
   return entry
 }
 
+export function removeLocalCustomDevice(kind: string, persistPreviewStorage?: CatalogCacheStorage): boolean {
+  const target = kind.trim()
+  if (!target) return false
+  const next = currentLocalEntries.filter(item => item.kind !== target)
+  const existed = next.length !== currentLocalEntries.length
+  if (persistPreviewStorage) {
+    try {
+      if (next.length > 0) {
+        persistPreviewStorage.setItem(previewLocalDevicesKey, JSON.stringify(next))
+      } else {
+        persistPreviewStorage.removeItem(previewLocalDevicesKey)
+      }
+    } catch {
+      /* Preview storage is best-effort. */
+    }
+  }
+  applyLocalCustomDevices(next)
+  return existed
+}
+
+export function getLocalCustomDeviceByKind(kind: string): LocalCustomDeviceEntry | null {
+  const target = kind.trim()
+  if (!target) return null
+  return currentLocalEntries.find(item => item.kind === target) ?? null
+}
+
 export function buildPreviewLocalCustomDeviceEntry(svgContent: string): LocalCustomDeviceEntry {
   const trimmed = svgContent.trim()
   const deviceTag = trimmed.match(/<(?:ak:)?device\b[^>]*>/i)?.[0] ?? ''

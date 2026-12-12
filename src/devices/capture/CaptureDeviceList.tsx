@@ -8,6 +8,7 @@ import {
   List,
   Plug,
   PlugZap,
+  Radar,
   RefreshCw,
   RotateCcw,
   Search,
@@ -33,6 +34,8 @@ import {
 
 export type CaptureDeviceListProps = {
   native: boolean
+  platform?: 'windows' | 'macos' | 'unsupported'
+  previewSimulated?: boolean
   candidates: readonly CaptureCandidate[]
   baselineSnapshot?: CaptureDeviceSnapshot | null
   selectedTargetId: string | null
@@ -40,8 +43,11 @@ export type CaptureDeviceListProps = {
   loading: boolean
   busyInstanceId: string | null
   includeGatt: boolean
+  defaultViewMode?: 'list' | 'tree'
   onIncludeGattChange: (value: boolean) => void
   onRefresh: (includeGatt?: boolean) => void
+  onCaptureBaseline?: () => void
+  onSimulateNewDevice?: () => void
   onSelectCandidate: (candidate: CaptureCandidate) => void
   onRequestAttachDriver: (candidate: CaptureCandidate) => void
   onDetachDriver: (candidate: CaptureCandidate) => void
@@ -87,6 +93,8 @@ function matchesCandidateQuery(
 
 export function CaptureDeviceList({
   native,
+  platform = 'windows',
+  previewSimulated = false,
   candidates,
   baselineSnapshot = null,
   selectedTargetId,
@@ -94,8 +102,11 @@ export function CaptureDeviceList({
   loading,
   busyInstanceId,
   includeGatt,
+  defaultViewMode = 'list',
   onIncludeGattChange,
   onRefresh,
+  onCaptureBaseline,
+  onSimulateNewDevice,
   onSelectCandidate,
   onRequestAttachDriver,
   onDetachDriver,
@@ -104,8 +115,12 @@ export function CaptureDeviceList({
 }: CaptureDeviceListProps) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<CandidateFilter>('all')
-  const [viewMode, setViewMode] = useState<CandidateViewMode>('tree')
+  const [viewMode, setViewMode] = useState<CandidateViewMode>(defaultViewMode)
   const [collapsedFolders, setCollapsedFolders] = useState<ReadonlySet<string>>(() => new Set())
+  const [locatingNewDevice, setLocatingNewDevice] = useState(false)
+
+  const interactive = native || previewSimulated
+  const supportsQuarbor = platform !== 'macos'
 
   const snapshotDiff = useMemo(
     () => diffCandidatesWithSnapshot(candidates, baselineSnapshot),
@@ -165,6 +180,13 @@ export function CaptureDeviceList({
       }
     }
 
+    // Float newly discovered devices to top when locating.
+    items.sort((a, b) => {
+      const aAdded = a.diff === 'added' ? 1 : 0
+      const bAdded = b.diff === 'added' ? 1 : 0
+      return bAdded - aAdded
+    })
+
     return items
   }, [baselineSnapshot, candidates, filter, query, snapshotDiff])
 
@@ -181,6 +203,23 @@ export function CaptureDeviceList({
       }
       return next
     })
+  }
+
+  const handleStartLocateWizard = () => {
+    onCaptureBaseline?.()
+    setLocatingNewDevice(true)
+  }
+
+  const handleFinishLocateRefresh = () => {
+    if (!native && previewSimulated && onSimulateNewDevice) {
+      onSimulateNewDevice()
+      setFilter('changed')
+      setLocatingNewDevice(false)
+      return
+    }
+    onRefresh(includeGatt)
+    setLocatingNewDevice(false)
+    setFilter('changed')
   }
 
   const renderLeafItem = (item: CaptureTreeLeafItem, showAncestorHint: boolean) => {
@@ -202,7 +241,8 @@ export function CaptureDeviceList({
         isActiveSession={isActiveSession}
         busy={busy}
         busyLocked={busyInstanceId !== null}
-        native={native}
+        interactive={interactive}
+        supportsQuarbor={supportsQuarbor}
         showAncestorHint={showAncestorHint}
         onSelectCandidate={onSelectCandidate}
         onRequestAttachDriver={onRequestAttachDriver}
@@ -261,11 +301,32 @@ export function CaptureDeviceList({
             type="search"
             value={query}
             onChange={event => setQuery(event.target.value)}
-            placeholder="搜索设备名、VID:PID、父级路径或实例 ID"
+            placeholder="搜索设备名、厂商、VID:PID 或型号"
             aria-label="搜索候选设备"
           />
         </div>
+
+        <button
+          type="button"
+          className={`capture-locate-btn${locatingNewDevice ? ' is-active' : ''}`}
+          disabled={!interactive || loading}
+          onClick={locatingNewDevice ? () => setLocatingNewDevice(false) : handleStartLocateWizard}
+        >
+          <Radar size={13} aria-hidden="true" />
+          <span>{locatingNewDevice ? '取消定位' : '帮我找新设备'}</span>
+        </button>
+
         <div className="capture-view-toggle" role="group" aria-label="设备展示视图">
+          <button
+            type="button"
+            className="capture-view-btn"
+            aria-pressed={viewMode === 'list'}
+            title="推荐列表"
+            onClick={() => setViewMode('list')}
+          >
+            <List size={13} aria-hidden="true" />
+            <span>列表</span>
+          </button>
           <button
             type="button"
             className="capture-view-btn"
@@ -274,30 +335,34 @@ export function CaptureDeviceList({
             onClick={() => setViewMode('tree')}
           >
             <FolderTree size={13} aria-hidden="true" />
-            <span>树形</span>
-          </button>
-          <button
-            type="button"
-            className="capture-view-btn"
-            aria-pressed={viewMode === 'list'}
-            title="平铺列表"
-            onClick={() => setViewMode('list')}
-          >
-            <List size={13} aria-hidden="true" />
-            <span>列表</span>
+            <span>设备树</span>
           </button>
         </div>
+
         <button
           type="button"
           className="capture-icon-btn"
           aria-label="刷新候选设备"
           title="刷新候选设备"
-          disabled={!native || loading}
+          disabled={!interactive || loading}
           onClick={() => onRefresh(includeGatt)}
         >
           <RefreshCw size={14} className={loading ? 'is-spinning' : undefined} />
         </button>
       </div>
+
+      {locatingNewDevice && (
+        <div className="capture-locate-guide" role="status">
+          <div className="capture-locate-guide-copy">
+            <strong>已记录当前设备基线</strong>
+            <span>请现在插上新 USB 设备，或按一下新蓝牙遥控器任意键唤醒，然后点击「刷新对比」。</span>
+          </div>
+          <button type="button" className="capture-btn-primary" disabled={loading} onClick={handleFinishLocateRefresh}>
+            <RefreshCw size={13} aria-hidden="true" />
+            刷新对比
+          </button>
+        </div>
+      )}
 
       <div className="capture-filter-bar">
         <div className="capture-filter-pills" role="group" aria-label="设备筛选">
@@ -307,9 +372,11 @@ export function CaptureDeviceList({
           <button type="button" aria-pressed={filter === 'safe'} onClick={() => setFilter('safe')}>
             推荐安全
           </button>
-          <button type="button" aria-pressed={filter === 'bound'} onClick={() => setFilter('bound')}>
-            已挂载 ({boundCount})
-          </button>
+          {supportsQuarbor && (
+            <button type="button" aria-pressed={filter === 'bound'} onClick={() => setFilter('bound')}>
+              已挂载 ({boundCount})
+            </button>
+          )}
           {(changedCount > 0 || filter === 'changed') && (
             <button
               type="button"
@@ -317,27 +384,29 @@ export function CaptureDeviceList({
               aria-pressed={filter === 'changed'}
               onClick={() => setFilter('changed')}
             >
-              变化 ({changedCount})
+              新发现 ({changedCount})
             </button>
           )}
         </div>
 
-        <label className="capture-inline-check">
-          <input
-            type="checkbox"
-            checked={includeGatt}
-            disabled={!native || loading}
-            onChange={event => {
-              const next = event.target.checked
-              onIncludeGattChange(next)
-              if (native) onRefresh(next)
-            }}
-          />
-          <span>读取蓝牙信息</span>
-        </label>
+        {supportsQuarbor && (
+          <label className="capture-inline-check">
+            <input
+              type="checkbox"
+              checked={includeGatt}
+              disabled={!interactive || loading}
+              onChange={event => {
+                const next = event.target.checked
+                onIncludeGattChange(next)
+                if (native) onRefresh(next)
+              }}
+            />
+            <span>读取蓝牙 GATT 信息</span>
+          </label>
+        )}
       </div>
 
-      {!native ? (
+      {!interactive ? (
         <div className="capture-empty-box">
           <strong>需在桌面应用枚举实体设备</strong>
           <span>浏览器预览无法扫描本机 USB / 蓝牙 HID 设备。</span>
@@ -345,7 +414,13 @@ export function CaptureDeviceList({
       ) : leafItems.length === 0 ? (
         <div className="capture-empty-box">
           <strong>{loading ? '正在扫描物理设备…' : '未找到匹配的候选设备'}</strong>
-          {!loading && <span>蓝牙遥控器请先在系统蓝牙设置完成配对后点击刷新。</span>}
+          {!loading && (
+            <span>
+              {filter === 'changed'
+                ? '尚未检测到新增设备。请插拔 USB 或唤醒蓝牙设备后点击刷新，或切回「全部」。'
+                : '蓝牙设备请先在系统蓝牙设置完成配对后点击刷新。'}
+            </span>
+          )}
         </div>
       ) : viewMode === 'tree' ? (
         <div className="capture-tree" role="tree" aria-label="物理设备目录树">
@@ -367,7 +442,8 @@ type CaptureCandidateCardProps = {
   isActiveSession: boolean
   busy: boolean
   busyLocked: boolean
-  native: boolean
+  interactive: boolean
+  supportsQuarbor: boolean
   showAncestorHint: boolean
   onSelectCandidate: (candidate: CaptureCandidate) => void
   onRequestAttachDriver: (candidate: CaptureCandidate) => void
@@ -383,7 +459,8 @@ function CaptureCandidateCard({
   isActiveSession,
   busy,
   busyLocked,
-  native,
+  interactive,
+  supportsQuarbor,
   showAncestorHint,
   onSelectCandidate,
   onRequestAttachDriver,
@@ -399,6 +476,11 @@ function CaptureCandidateCard({
     showAncestorHint && candidate.ancestors && candidate.ancestors.length > 0
       ? candidate.ancestors.map(a => a.label).join(' / ')
       : null
+  const gattParts = [
+    candidate.gattInfo?.manufacturer,
+    candidate.gattInfo?.modelNumber,
+    candidate.gattInfo?.softwareRevision ? `固件 ${candidate.gattInfo.softwareRevision}` : null,
+  ].filter(Boolean)
 
   return (
     <div
@@ -416,11 +498,6 @@ function CaptureCandidateCard({
           {diff === 'added' && <span className="capture-diff-badge is-added">+ 新增</span>}
           <span className="capture-tag is-transport">{transportLabel(candidate.transport)}</span>
           <span className="capture-tag is-vidpid">{formatVidPid(candidate.vid, candidate.pid)}</span>
-          {candidate.usagePage !== null && candidate.usage !== null && (
-            <span className="capture-tag is-usage">
-              {`0x${candidate.usagePage.toString(16).toUpperCase().padStart(2, '0')}:0x${candidate.usage.toString(16).toUpperCase().padStart(2, '0')}`}
-            </span>
-          )}
           {usageRole && <span className="capture-tag is-role">{usageRole}</span>}
         </div>
 
@@ -431,23 +508,22 @@ function CaptureCandidateCard({
       </div>
 
       <div className="capture-candidate-meta">
-        <span className={`capture-driver-state ${candidate.boundToQuarbor ? 'is-bound' : 'is-native'}`}>
-          {candidate.boundToQuarbor ? 'Quarbor 已拦截' : candidate.recoveryActive ? '已恢复 · 待重连' : '系统原驱动'}
-        </span>
-        {candidate.registeredKind && (
-          <span className="capture-registered-pill">内置型号：{candidate.registeredKind}</span>
-        )}
-        {candidate.gattInfo?.modelNumber && (
-          <span className="capture-gatt-meta">型号 {candidate.gattInfo.modelNumber}</span>
-        )}
-        {ancestorPath && (
-          <span className="capture-ancestor-path" title={ancestorPath}>
-            {ancestorPath}
+        {supportsQuarbor && (
+          <span className={`capture-driver-state ${candidate.boundToQuarbor ? 'is-bound' : 'is-native'}`}>
+            {candidate.boundToQuarbor
+              ? 'Quarbor 已接管'
+              : candidate.recoveryActive
+                ? '已恢复 · 待重连'
+                : '系统原生驱动'}
           </span>
         )}
-        <code className="capture-instance-id" title={candidate.instanceId}>
-          {candidate.instanceId}
-        </code>
+        {candidate.registeredKind && (
+          <span className="capture-registered-pill">已支持型号：{candidate.registeredKind}</span>
+        )}
+        {gattParts.length > 0 && <span className="capture-gatt-meta">{gattParts.join(' · ')}</span>}
+        {candidate.gattInfo?.bluetoothAddress && (
+          <code className="capture-mac-chip">{candidate.gattInfo.bluetoothAddress}</code>
+        )}
       </div>
 
       {candidate.safetyReason && (
@@ -456,42 +532,64 @@ function CaptureCandidateCard({
         </p>
       )}
 
+      <details className="capture-tech-details" onClick={event => event.stopPropagation()}>
+        <summary>硬件节点详情</summary>
+        <div className="capture-tech-details-body">
+          {candidate.usagePage !== null && candidate.usage !== null && (
+            <span>
+              Usage:{' '}
+              <code>{`0x${candidate.usagePage.toString(16).toUpperCase().padStart(2, '0')}:0x${candidate.usage.toString(16).toUpperCase().padStart(2, '0')}`}</code>
+            </span>
+          )}
+          {ancestorPath && <span className="capture-ancestor-path">{ancestorPath}</span>}
+          <code className="capture-instance-id" title={candidate.instanceId}>
+            {candidate.instanceId}
+          </code>
+        </div>
+      </details>
+
       <div className="capture-candidate-actions" onClick={event => event.stopPropagation()}>
-        {!candidate.boundToQuarbor ? (
-          <button
-            type="button"
-            className="capture-btn-primary"
-            disabled={!native || blocked || busyLocked}
-            onClick={() => onRequestAttachDriver(candidate)}
-          >
-            <PlugZap size={13} aria-hidden="true" />
-            {busy ? '正在挂载…' : '挂载拦截驱动'}
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="capture-btn-warning"
-            disabled={!native || busyLocked}
-            onClick={() => onDetachDriver(candidate)}
-          >
-            <RotateCcw size={13} aria-hidden="true" />
-            {busy ? '正在恢复…' : '恢复原驱动'}
-          </button>
-        )}
+        {supportsQuarbor &&
+          (!candidate.boundToQuarbor ? (
+            <button
+              type="button"
+              className="capture-btn-primary"
+              disabled={!interactive || blocked || busyLocked}
+              onClick={() => onRequestAttachDriver(candidate)}
+            >
+              <PlugZap size={13} aria-hidden="true" />
+              {busy ? '正在挂载…' : '一键挂载并连接'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="capture-btn-warning"
+              disabled={!interactive || busyLocked}
+              onClick={() => onDetachDriver(candidate)}
+            >
+              <RotateCcw size={13} aria-hidden="true" />
+              {busy ? '正在恢复…' : '恢复原驱动'}
+            </button>
+          ))}
 
         {isActiveSession ? (
-          <button type="button" className="capture-btn-secondary" disabled={!native || busy} onClick={onStopSession}>
+          <button
+            type="button"
+            className="capture-btn-secondary"
+            disabled={!interactive || busy}
+            onClick={onStopSession}
+          >
             断开会话
           </button>
         ) : (
           <button
             type="button"
-            className={candidate.boundToQuarbor ? 'capture-btn-primary' : 'capture-btn-secondary'}
-            disabled={!native || blocked || busyLocked}
+            className={!supportsQuarbor || candidate.boundToQuarbor ? 'capture-btn-primary' : 'capture-btn-secondary'}
+            disabled={!interactive || blocked || busyLocked}
             onClick={() => onStartSession(candidate)}
           >
             <Plug size={13} aria-hidden="true" />
-            {candidate.boundToQuarbor ? '连接采集' : '直接监听'}
+            {!supportsQuarbor ? '开始采集监听' : candidate.boundToQuarbor ? '连接采集' : '免驱直接监听'}
           </button>
         )}
       </div>
@@ -513,14 +611,9 @@ function CaptureRemovedCard({ entry, showAncestorHint }: { entry: CaptureSnapsho
       <div className="capture-candidate-top">
         <div className="capture-candidate-title-row">
           <strong className="capture-candidate-name">{entry.displayName}</strong>
-          <span className="capture-diff-badge is-removed">- 已消失</span>
+          <span className="capture-diff-badge is-removed">- 已断开</span>
           <span className="capture-tag is-transport">{transportLabel(entry.transport)}</span>
           <span className="capture-tag is-vidpid">{formatVidPid(entry.vid, entry.pid)}</span>
-          {entry.usagePage !== null && entry.usage !== null && (
-            <span className="capture-tag is-usage">
-              {`0x${entry.usagePage.toString(16).toUpperCase().padStart(2, '0')}:0x${entry.usage.toString(16).toUpperCase().padStart(2, '0')}`}
-            </span>
-          )}
           {usageRole && <span className="capture-tag is-role">{usageRole}</span>}
         </div>
       </div>
