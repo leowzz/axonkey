@@ -57,7 +57,7 @@ export function CloudRestorePicker({
           <option value="unknown">来源未知</option>
         </select>
       </div>
-      <p>追加到本机，不改变已有设备的绑定、启用状态或当前方案。重复内容跳过，变更另存副本。</p>
+      <p>仅追加配置，不影响已有绑定与当前方案。</p>
       <fieldset disabled={busy} className="cloud-restore-devices">
         {state.documents
           .filter(doc => filter === 'all' || (doc.source_platform ?? 'unknown') === filter)
@@ -129,7 +129,7 @@ export function CloudRestorePicker({
                   <>
                     {kind !== 'mouse' &&
                       (localDevices.length === 0 ? (
-                        <p className="cloud-restore-target">恢复为新设备，之后绑定实物并启用。</p>
+                        <p className="cloud-restore-target">恢复为新设备</p>
                       ) : (
                         <label className="cloud-restore-target">
                           恢复到
@@ -156,11 +156,7 @@ export function CloudRestorePicker({
                           </select>
                         </label>
                       ))}
-                    {crossPlatform && (
-                      <p className="cloud-restore-warning">
-                        跨系统恢复：保留原快捷键。应用路径、系统命令和部分动作可能需要调整，请检查后再启用。
-                      </p>
-                    )}
+                    {crossPlatform && <p className="cloud-restore-warning">跨系统恢复，请检查应用路径与系统命令。</p>}
                     {checked.some(id =>
                       JSON.stringify(profiles.find(p => p.id === id)?.behaviors).includes('openApp'),
                     ) && <p className="cloud-restore-warning">含应用启动动作，请检查本机应用路径。</p>}

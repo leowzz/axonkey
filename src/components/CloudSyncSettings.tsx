@@ -31,7 +31,6 @@ export function CloudSyncSettings({
   return (
     <div className="cloud-settings">
       <h3 className="cloud-settings-title">账号与同步</h3>
-      <p className="cloud-local-note">无需登录即可使用全部本地功能。</p>
       {!cloud.user ? (
         <form
           className="settings-form-fields"
@@ -183,7 +182,7 @@ export function CloudSyncSettings({
                 将本机修改同步到云端
               </label>
               <SettingsHelp id="cloud-sync-help" label="自动同步说明">
-                登录不会自动上传。开启后同步设备配置、鼠标映射、个人行为库和软件设置；不上传实物绑定、驱动和系统权限。本机删除设备不会删除云端备份。云端配置需要手动恢复。
+                同步设备配置、行为库和设置，不含设备绑定与驱动。
               </SettingsHelp>
             </div>
           </div>
@@ -244,10 +243,9 @@ export function CloudSyncSettings({
                 <div className="cloud-confirm" role="region" aria-label="选择同步配置">
                   <p>
                     {cloud.conflict === 'initial'
-                      ? '首次同步，云端已有配置。请选择使用哪一份。'
-                      : '云端配置已更新。请选择使用哪一份。'}
+                      ? '首次同步：云端已有配置，继续同步将覆盖云端。'
+                      : '云端配置已更新，继续同步将覆盖云端。'}
                   </p>
-                  <p>使用本机配置会更新云端对应配置，无法撤销。</p>
                   <div className="cloud-confirm-actions">
                     <button
                       type="button"

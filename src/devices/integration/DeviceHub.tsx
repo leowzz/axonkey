@@ -28,7 +28,6 @@ import {
   type LocalCustomDeviceEntry,
 } from '../../cloud/deviceModelCatalog'
 import { useDeviceModelCatalog } from '../../cloud/useDeviceModelCatalog'
-import { CaptureSafetyBanner } from '../capture/CaptureSafetyBanner'
 import type { InstalledLocalDeviceHandoff } from '../capture/DeviceCaptureWorkbench'
 import { captureDeleteLocalDevice } from '../capture/model'
 import type { DeviceId } from '../types.ts'
@@ -405,12 +404,6 @@ export function DeviceHub(props: Props) {
       {!instance && renderLocalCloudOverrideWarning(localCloudOverrides, native)}
     </>
   )
-  const showDefaultSafetyBanner =
-    props.topSlot === undefined &&
-    native &&
-    props.platform === 'windows' &&
-    typeof window !== 'undefined' &&
-    '__TAURI_INTERNALS__' in window
   const isWorkspaceView = Boolean(instance || captureOpen || troubleshootOpen)
 
   return (
@@ -482,19 +475,7 @@ export function DeviceHub(props: Props) {
             }
           />
           <div className="managed-hub-body">
-            {(props.topSlot !== undefined || showDefaultSafetyBanner) && (
-              <div className="device-hub-top-slot">
-                {props.topSlot ?? (
-                  <CaptureSafetyBanner
-                    native={native}
-                    platform={props.platform}
-                    compact
-                    onRestored={() => void controller.refresh()}
-                    onToast={props.onToast}
-                  />
-                )}
-              </div>
-            )}
+            {props.topSlot && <div className="device-hub-top-slot">{props.topSlot}</div>}
             {banner}
             <div className="managed-device-sections">
               <section className="managed-device-section" aria-labelledby="my-devices-title">

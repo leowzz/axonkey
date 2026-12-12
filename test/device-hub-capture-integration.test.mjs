@@ -290,43 +290,31 @@ test('useDeviceInstances put/update and newInstance forward quarborTarget cleanl
   }
 })
 
-test('DeviceHub mounts CaptureSafetyBanner in topSlot on Windows (including offline recovery nodes) and stays hidden on macOS/preview', async () => {
-  // Verify AppController passes CaptureSafetyBanner into DeviceHub topSlot
+test('DeviceHub overview does not mount CaptureSafetyBanner or auto-query bound drivers', async () => {
   const appControllerSrc = readFileSync('src/app/AppController.tsx', 'utf8')
-  assert.match(
-    appControllerSrc,
-    /import\s+\{\s*CaptureSafetyBanner\s*\}\s+from\s+['"]\.\.\/devices\/capture\/CaptureSafetyBanner['"]/,
-  )
-  assert.match(appControllerSrc, /topSlot=\{[\s\S]*?<CaptureSafetyBanner\b/)
-
-  let boundList = [
-    {
-      targetId: 't-1',
-      displayName: 'Acme 定制遥控器',
-      transport: 'usb-hid',
-      instanceId: 'HID\\VID_1234&PID_5678\\NODE1',
-      vid: 0x1234,
-      pid: 0x5678,
-      usagePage: 12,
-      usage: 1,
-      boundToQuarbor: false,
-      recoveryActive: true,
-      registeredKind: 'customWinRemote',
-      safetyTier: 'safe',
-      safetyReason: '',
-    },
-  ]
-  let refreshCount = 0
-  const toasts = []
+  assert.doesNotMatch(appControllerSrc, /CaptureSafetyBanner/)
 
   const h = createIntegrationHarness({
     native: true,
-    invokeImpl: async (cmd, args) => {
-      if (cmd === 'capture_list_bound_drivers') return boundList
-      if (cmd === 'capture_detach_driver') {
-        assert.equal(args.instanceId, 'HID\\VID_1234&PID_5678\\NODE1')
-        boundList = []
-        return { ok: true, message: 'ok', cancelledByUser: false }
+    invokeImpl: async cmd => {
+      if (cmd === 'capture_list_bound_drivers') {
+        return [
+          {
+            targetId: 't-1',
+            displayName: 'Acme 定制遥控器',
+            transport: 'usb-hid',
+            instanceId: 'HID\\VID_1234&PID_5678\\NODE1',
+            vid: 0x1234,
+            pid: 0x5678,
+            usagePage: 12,
+            usage: 1,
+            boundToQuarbor: true,
+            recoveryActive: false,
+            registeredKind: 'customWinRemote',
+            safetyTier: 'safe',
+            safetyReason: '',
+          },
+        ]
       }
       if (cmd === 'list_local_custom_devices') return []
       return undefined
@@ -342,10 +330,7 @@ test('DeviceHub mounts CaptureSafetyBanner in topSlot on Windows (including offl
       snapshot,
       error: '',
       busy: false,
-      refresh: async () => {
-        refreshCount += 1
-        return snapshot
-      },
+      refresh: async () => snapshot,
       reorder: async () => {},
       put: async () => snapshot,
       refreshInformation: async () => {},
@@ -365,56 +350,19 @@ test('DeviceHub mounts CaptureSafetyBanner in topSlot on Windows (including offl
     onUnbindDevice: async () => {},
     onRemoveDevice: async () => {},
     mouseProfileName: '默认配置',
-    onToast: msg => toasts.push(msg),
+    onToast() {},
   }
 
-  // 1. Windows native: shows safety banner with offline recovery node and restore button
   let view
   await act(async () => {
     view = Renderer.create(React.createElement(h.DeviceHub, baseProps))
     await flush()
   })
   try {
-    const banner = view.root.findByProps({ 'data-testid': 'capture-safety-banner' })
-    assert.match(text(banner), /Acme 定制遥控器（待重连）/)
-    const restoreBtn = banner.findByProps({ className: 'capture-btn-restore' })
-    assert.match(text(restoreBtn), /一键恢复系统原生驱动/)
-
-    await act(async () => {
-      await restoreBtn.props.onClick()
-      await flush()
-    })
     assert.equal(view.root.findAllByProps({ 'data-testid': 'capture-safety-banner' }).length, 0)
-    assert.equal(refreshCount, 1)
-    assert.ok(toasts.some(msg => msg.includes('Acme 定制遥控器')))
+    assert.equal(h.invokeCalls.filter(c => c.cmd === 'capture_list_bound_drivers').length, 0)
   } finally {
     act(() => view.unmount())
-  }
-
-  // 2. macOS native & browser preview: banner stays hidden and never queries bound drivers
-  const prevBoundCalls = h.invokeCalls.filter(c => c.cmd === 'capture_list_bound_drivers').length
-  let macView
-  await act(async () => {
-    macView = Renderer.create(React.createElement(h.DeviceHub, { ...baseProps, platform: 'macos' }))
-    await flush()
-  })
-  try {
-    assert.equal(macView.root.findAllByProps({ 'data-testid': 'capture-safety-banner' }).length, 0)
-    assert.equal(h.invokeCalls.filter(c => c.cmd === 'capture_list_bound_drivers').length, prevBoundCalls)
-  } finally {
-    act(() => macView.unmount())
-  }
-
-  let previewView
-  await act(async () => {
-    previewView = Renderer.create(React.createElement(h.DeviceHub, { ...baseProps, native: false }))
-    await flush()
-  })
-  try {
-    assert.equal(previewView.root.findAllByProps({ 'data-testid': 'capture-safety-banner' }).length, 0)
-    assert.equal(h.invokeCalls.filter(c => c.cmd === 'capture_list_bound_drivers').length, prevBoundCalls)
-  } finally {
-    act(() => previewView.unmount())
   }
 })
 

@@ -2,11 +2,6 @@
   .cloud-settings {
     max-width: 100%;
   }
-  .cloud-local-note {
-    margin: -8px 0 14px;
-    color: var(--muted);
-    font-size: 12.5px;
-  }
   .cloud-settings .settings-form-control {
     flex-wrap: wrap;
   }
