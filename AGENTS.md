@@ -32,3 +32,4 @@ ADR 流程只适用于大型结构性重构或实质功能变更，例如重划�
 - 按仓库现有的流程走，不要引入仓库没在用的工具或流程。
 - 涉及UI, Avoid unnecessary secondary labels and descriptions. Let the layout do the explaining.
 - 删掉重复解释布局的文案，但保留必要的表单标签和控件名称。比如搜索框旁边已有「搜索」按钮，视觉上可以省掉重复标签，代码里的可访问名称却不能一起删。界面清爽和读屏能用不冲突。
+- 新增或改动交互功能时默认同步考虑无障碍（A11y）：所有交互控件和卡片必须键盘可达并有可见 `:focus-visible` / `:focus-within` 焦点态（禁止只写 `outline: none` 不补替代焦点）；弹窗与抽屉优先用原生 `<dialog>.showModal()`，自定义浮层必须处理背景 `inert`、`Tab` 焦点循环、`Escape` 关闭与关闭后焦点恢复；每个页面保留语义化 `<h1>`、准确的 `aria-label`（装饰图标加 `aria-hidden="true"`）以及浅/深色主题下达标（WCAG AA ≥ 4.5:1）的文字对比度。

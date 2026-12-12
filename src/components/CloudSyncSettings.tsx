@@ -30,7 +30,7 @@ export function CloudSyncSettings({
   }, [cooldown])
   return (
     <div className="cloud-settings">
-      <h3 className="cloud-settings-title">账号与同步</h3>
+      <h1 className="cloud-settings-title">账号与同步</h1>
       {!cloud.user ? (
         <form
           className="settings-form-fields"
@@ -181,7 +181,7 @@ export function CloudSyncSettings({
                 />
                 将本机修改同步到云端
               </label>
-              <SettingsHelp id="cloud-sync-help" label="自动同步说明">
+              <SettingsHelp id="cloud-sync-help" label="自动同步">
                 同步设备配置、行为库和设置，不含设备绑定与驱动。
               </SettingsHelp>
             </div>

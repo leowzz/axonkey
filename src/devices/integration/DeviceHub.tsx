@@ -138,17 +138,43 @@ export function DeviceHub(props: Props) {
   useEffect(() => {
     if (!captureOpen) setEditingLocalKind(null)
   }, [captureOpen])
+  const confirmDeleteDialogRef = useRef<HTMLElement>(null)
   useEffect(() => {
     if (!confirmDeleteLocalModel) return
+    const previousFocus = typeof document !== 'undefined' ? document.activeElement : null
+    const root = typeof document !== 'undefined' ? document.getElementById('root') : null
+    const wasInert = root?.inert ?? false
+    if (root) root.inert = true
+    confirmDeleteDialogRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !deletingLocalKind) {
         event.preventDefault()
         setConfirmDeleteLocalModel(null)
         setDeleteLocalError('')
+        return
+      }
+      if (event.key !== 'Tab') return
+      const controls = confirmDeleteDialogRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
+      const first = controls?.[0]
+      const last = controls?.[controls.length - 1]
+      if (!first) {
+        event.preventDefault()
+      } else if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last?.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
       }
     }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      if (root) root.inert = wasInert
+      if (typeof HTMLElement !== 'undefined' && previousFocus instanceof HTMLElement && previousFocus.isConnected) {
+        previousFocus.focus()
+      }
+    }
   }, [confirmDeleteLocalModel, deletingLocalKind])
   const localCustomModels = useMemo(
     () => hubCatalogItems.filter(item => isLocalCustomCatalogModel(item)),
@@ -628,6 +654,7 @@ export function DeviceHub(props: Props) {
             }}
           >
             <section
+              ref={confirmDeleteDialogRef}
               className="behavior-dialog managed-confirm-dialog"
               role="alertdialog"
               aria-modal="true"

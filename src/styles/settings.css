@@ -314,6 +314,7 @@
     font-size: 12.5px;
     font-variant-numeric: tabular-nums;
   }
+  .about-intro h1,
   .about-intro h2 {
     margin: 0 0 2px;
     color: var(--ink);

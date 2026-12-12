@@ -485,12 +485,20 @@ function CaptureCandidateCard({
   return (
     <div
       role="listitem"
+      tabIndex={0}
+      aria-label={`${candidate.displayName}，${safetyBadgeLabel(candidate.safetyTier)}`}
       data-target-id={candidate.targetId}
       data-selected={selected || undefined}
       data-safety={candidate.safetyTier}
       data-diff={diff === 'added' ? 'added' : undefined}
       className={`capture-candidate-card${selected ? ' is-selected' : ''}${isActiveSession ? ' is-session-active' : ''}${diff === 'added' ? ' is-added' : ''}`}
       onClick={() => onSelectCandidate(candidate)}
+      onKeyDown={event => {
+        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault()
+          onSelectCandidate(candidate)
+        }
+      }}
     >
       <div className="capture-candidate-top">
         <div className="capture-candidate-title-row">

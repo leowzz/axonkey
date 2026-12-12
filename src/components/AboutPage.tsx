@@ -45,7 +45,7 @@ export function AboutPage({
       <section className="about-intro" aria-labelledby="about-title">
         <img className="about-app-icon" src={appIconUrl} alt="Axonkey 应用图标" width={64} height={64} />
         <div>
-          <h2 id="about-title">Axonkey</h2>
+          <h1 id="about-title">Axonkey</h1>
           <span className="about-version">{appPackage.version}</span>
         </div>
         <div className="about-github-support">

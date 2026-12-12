@@ -190,6 +190,7 @@ export function IntegrationDialog({
   const [deletingLocalKind, setDeletingLocalKind] = useState<string | null>(null)
   const [deleteLocalError, setDeleteLocalError] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
+  const confirmDeleteDialogRef = useRef<HTMLElement>(null)
   const packageGridRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const modal = dialog.current
@@ -200,6 +201,16 @@ export function IntegrationDialog({
       if (focus instanceof HTMLElement && focus.isConnected) focus.focus()
     }
   }, [])
+  useEffect(() => {
+    if (!confirmDeleteModel) return
+    const previousFocus = typeof document !== 'undefined' ? document.activeElement : null
+    confirmDeleteDialogRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
+    return () => {
+      if (typeof HTMLElement !== 'undefined' && previousFocus instanceof HTMLElement && previousFocus.isConnected) {
+        previousFocus.focus()
+      }
+    }
+  }, [confirmDeleteModel])
   const availableBrands = useMemo(() => {
     const seen = new Set<string>()
     const list: string[] = []
@@ -961,11 +972,28 @@ export function IntegrationDialog({
           }}
         >
           <section
+            ref={confirmDeleteDialogRef}
             className="behavior-dialog managed-confirm-dialog"
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="managed-delete-local-model-title"
             aria-describedby="managed-delete-local-model-desc"
+            onKeyDown={event => {
+              if (event.key !== 'Tab') return
+              const controls =
+                confirmDeleteDialogRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
+              const first = controls?.[0]
+              const last = controls?.[controls.length - 1]
+              if (!first) {
+                event.preventDefault()
+              } else if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault()
+                last?.focus()
+              } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault()
+                first.focus()
+              }
+            }}
           >
             <header className="behavior-dialog-head">
               <h2 id="managed-delete-local-model-title">确认删除自定义型号？</h2>

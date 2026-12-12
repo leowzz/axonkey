@@ -661,6 +661,15 @@
     outline: none;
   }
 
+  .capture-hotzone:focus-visible .capture-hotzone-halo {
+    stroke: var(--accent-border);
+  }
+
+  .capture-hotzone:focus-visible .capture-hotzone-shape {
+    stroke: var(--accent);
+    stroke-width: 2.5;
+  }
+
   .capture-hotzone-halo {
     fill: transparent;
     stroke: transparent;
@@ -805,6 +814,11 @@
     background: var(--surface-subtle);
     border: 1px solid var(--border-default);
     color: var(--text-muted);
+  }
+
+  .capture-search-box:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-ring);
   }
 
   .capture-search-box input {

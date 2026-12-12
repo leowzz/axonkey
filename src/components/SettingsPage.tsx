@@ -179,6 +179,7 @@ export function SettingsPage({
   const audioError =
     audioRestartError || audioDriver.action.error || (audioDriver.status === 'error' ? audioDriver.message : undefined)
   const grantedCount = items.filter(item => item.granted).length
+  const SectionHeading = presentation === 'page' ? 'h1' : 'h3'
   return (
     <div className={`settings-page settings-form-page${presentation === 'panel' ? ' settings-side-panel' : ''}`}>
       <div className={`settings-layout${isStandaloneSection ? ' is-standalone' : ''}`}>
@@ -232,7 +233,7 @@ export function SettingsPage({
             aria-labelledby="settings-nav-backup"
             hidden={currentSection !== 'backup'}
           >
-            <h3 className="settings-section-title">数据备份</h3>
+            <SectionHeading className="settings-section-title">数据备份</SectionHeading>
             <DataBackupSettings {...backup} nativeRuntime={nativeRuntime} />
             {localDataResetContent}
             {debugMode && (
@@ -253,7 +254,7 @@ export function SettingsPage({
             aria-labelledby="settings-nav-startup"
             hidden={currentSection !== 'startup'}
           >
-            <h3 className="settings-section-title">启动设置</h3>
+            <SectionHeading className="settings-section-title">启动设置</SectionHeading>
             <AutostartControl supported={nativeRuntime && (platform === 'macos' || platform === 'windows')} />
           </section>
           <section
@@ -262,7 +263,7 @@ export function SettingsPage({
             hidden={currentSection !== 'permissions'}
           >
             <div className="settings-permissions-heading">
-              <h3 className="settings-section-title">设备与权限</h3>
+              <SectionHeading className="settings-section-title">设备与权限</SectionHeading>
               <button
                 type="button"
                 className="settings-refresh"
@@ -596,7 +597,7 @@ export function SettingsPage({
             hidden={currentSection !== 'remote'}
           >
             <div className="settings-mouse-heading">
-              <h3 className="settings-section-title">页面布局</h3>
+              <SectionHeading className="settings-section-title">页面布局</SectionHeading>
               <span>更改自动保存</span>
             </div>
             <div className="settings-form-fields">

@@ -11,8 +11,18 @@ export function SettingsHelp({ id, label, children }: { id: string; label: strin
   const insidePanel = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout>>()
   const cancel = () => clearTimeout(timer.current)
-  const close = () => { insidePanel.current = false; cancel(); setOpen(false) }
-  const leave = () => { cancel(); timer.current = setTimeout(() => { insidePanel.current = false; setOpen(false) }, 140) }
+  const close = () => {
+    insidePanel.current = false
+    cancel()
+    setOpen(false)
+  }
+  const leave = () => {
+    cancel()
+    timer.current = setTimeout(() => {
+      insidePanel.current = false
+      setOpen(false)
+    }, 140)
+  }
   useEffect(() => cancel, [])
   useEffect(() => {
     if (!open) {
@@ -21,11 +31,20 @@ export function SettingsHelp({ id, label, children }: { id: string; label: strin
     }
     const dismiss = (event: Event) => {
       const target = event.target as Node | null
-      if ((event.type === 'pointerdown' || event.type === 'focusin') && (button.current?.contains(target) || panel.current?.contains(target))) return
+      if (
+        (event.type === 'pointerdown' || event.type === 'focusin') &&
+        (button.current?.contains(target) || panel.current?.contains(target))
+      )
+        return
       if (event.type === 'scroll' && target && panel.current?.contains(target)) return
       close()
     }
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); close() } }
+    const key = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        close()
+      }
+    }
     window.addEventListener('pointerdown', dismiss)
     window.addEventListener('focusin', dismiss)
     window.addEventListener('scroll', dismiss, true)
@@ -41,20 +60,69 @@ export function SettingsHelp({ id, label, children }: { id: string; label: strin
   }, [open])
   useLayoutEffect(() => {
     if (!open || !button.current || !panel.current) return
-    const a = button.current.getBoundingClientRect(), p = panel.current.getBoundingClientRect()
-    setPosition({ left: Math.max(8, Math.min(a.left, window.innerWidth - p.width - 8)), top: a.bottom + p.height + 8 < window.innerHeight ? a.bottom + 6 : Math.max(8, a.top - p.height - 6) })
+    const a = button.current.getBoundingClientRect(),
+      p = panel.current.getBoundingClientRect()
+    setPosition({
+      left: Math.max(8, Math.min(a.left, window.innerWidth - p.width - 8)),
+      top: a.bottom + p.height + 8 < window.innerHeight ? a.bottom + 6 : Math.max(8, a.top - p.height - 6),
+    })
   }, [open])
-  return <>
-    <button ref={button} type="button" className="settings-help" aria-label={`${label}说明`} aria-expanded={open} aria-describedby={open ? id : undefined}
-      onMouseEnter={() => { cancel(); setOpen(true) }} onMouseLeave={leave}
-      onFocus={() => { cancel(); setOpen(true) }} onBlur={event => {
-        if (insidePanel.current || (event.relatedTarget && panel.current?.contains(event.relatedTarget as Node))) return
-        leave()
-      }}
-      onClick={() => { cancel(); setOpen(true) }}><CircleHelp size={15} /></button>
-    {open && createPortal(<div ref={panel} id={id} role="tooltip" className="settings-help-popover" style={position}
-      onPointerDown={() => { insidePanel.current = true; cancel() }}
-      onMouseEnter={() => { insidePanel.current = true; cancel() }}
-      onMouseLeave={() => { insidePanel.current = false; leave() }}>{children}</div>, button.current?.closest('dialog') ?? document.body)}
-  </>
+  const accessibleLabel = label.endsWith('说明') ? label : `${label}说明`
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        className="settings-help"
+        aria-label={accessibleLabel}
+        aria-expanded={open}
+        aria-describedby={open ? id : undefined}
+        onMouseEnter={() => {
+          cancel()
+          setOpen(true)
+        }}
+        onMouseLeave={leave}
+        onFocus={() => {
+          cancel()
+          setOpen(true)
+        }}
+        onBlur={event => {
+          if (insidePanel.current || (event.relatedTarget && panel.current?.contains(event.relatedTarget as Node)))
+            return
+          leave()
+        }}
+        onClick={() => {
+          cancel()
+          setOpen(true)
+        }}
+      >
+        <CircleHelp size={15} aria-hidden="true" />
+      </button>
+      {open &&
+        createPortal(
+          <div
+            ref={panel}
+            id={id}
+            role="tooltip"
+            className="settings-help-popover"
+            style={position}
+            onPointerDown={() => {
+              insidePanel.current = true
+              cancel()
+            }}
+            onMouseEnter={() => {
+              insidePanel.current = true
+              cancel()
+            }}
+            onMouseLeave={() => {
+              insidePanel.current = false
+              leave()
+            }}
+          >
+            {children}
+          </div>,
+          button.current?.closest('dialog') ?? document.body,
+        )}
+    </>
+  )
 }
