@@ -43,21 +43,36 @@ src/devices/
     DeviceWorkspaceHeader.tsx   设备工作区顶栏
     DeviceSettingsDrawer.tsx    设备设置与设备信息侧抽屉
   integration/
-    model.ts                    聚合 16 款内置支持包与实例契约
-    useDeviceInstances.ts       原生快照查询、串行保存与浏览器预览存储
-    DeviceHub.tsx               设备首页、发现列表、集成绑定与故障排查入口
+    model.ts                    聚合 16 款内置支持包与实例契约（含 quarborTarget 绑定字段）
+    useDeviceInstances.ts       原生快照查询、串行保存（put_device_instance）与浏览器预览存储
+    useInstanceMappingState.ts  实例工作区映射编辑状态与触发切换
+    useVoiceAmplitude.ts        实例语音波形振幅订阅
+    DeviceHub.tsx               设备首页、安全网横幅、本机自定义型号管理与工作台调度
+    DeviceCard.tsx              已添加设备卡片（状态、配置切换、语音/驱动/绑定操作）
+    DeviceDiscoverySection.tsx  在线与已配对设备发现列表分区
+    DeviceInfoPanel.tsx         BLE GATT 设备信息与电量详情面板
+    DiscoveryHelpDialog.tsx     设备发现帮助弹窗
+    IntegrationControls.tsx     实例绑定、解绑与驱动状态通用控件
+    IntegrationDialog.tsx       设备集成绑定与本地自定义型号管理弹窗
     InstanceWorkspace.tsx       设备实例映射工作区
+    TroubleshootModalDialog.tsx 故障排查弹窗容器
     ConnectionTroubleshootPage.tsx  连接排查向导
+    railOverview.ts             设备状态栏与侧边栏状态摘要计算
     applicationProfiles.ts      实例级按应用自动切换配置辅助
     instanceProfiles.ts         实例配置管理逻辑
     instanceCli.ts              实例侧 CLI 辅助
     ModelMarkdown.tsx           设备型号说明 Markdown 渲染
   capture/
-    DeviceCaptureWorkbench.tsx  应用内「适配新设备」采集工作台
-    CaptureDeviceList.tsx       候选设备列表与安全分级展示
-    CaptureSafetyConfirmDialog.tsx  驱动挂载安全确认与 Keep-Alive 弹窗
-    CaptureSvgStage.tsx         SVG 选键与实时试按舞台
-    model.ts                    采集工作台状态与 Tauri 调用封装
+    DeviceCaptureWorkbench.tsx  应用内 4 步零门槛「适配新设备」Studio 主控制器
+    CaptureDeviceList.tsx       步骤 1：候选设备列表、安全分级与 Quarbor 驱动挂载
+    CaptureSafetyBanner.tsx     Windows 常驻「一键恢复系统原生驱动」安全网横幅（复用至 DeviceHub）
+    CaptureSafetyConfirmDialog.tsx  驱动挂载前 UAC 透明提示、Keep-Alive 自动回滚与退出清理弹窗
+    CaptureTemplateBuilder.tsx  步骤 2：5 类内置外形模板、边按边建键、安全克隆与本地 SVG 导入
+    CaptureLearnPanel.tsx       步骤 3：实时学习按键、高频噪声过滤与事件流拖放配对面板
+    CaptureSvgStage.tsx         SVG 选键、热区高亮与实时试按舞台
+    CaptureVerifyAndInstallPanel.tsx  步骤 4：逐键试按验证、编译与一键保存启用面板
+    templates.ts                5 类 SVG 模板生成器、动态建键规格与安全 custom.* ID 克隆工具
+    model.ts                    Studio 状态契约、事件配对算法与 Tauri capture/devices 命令封装
   <model-dir>/                  各型号薄支持包（definition.ts / view.ts，按需含专属组件如 KivoScreenEditor、MobileDeviceConnectionCard）
   system-mouse/                 系统鼠标定义、区域与输入 ID（inputs.ts）及设置页
   xbox-controller/              手柄定义、输入导出（inputs.ts）与资源说明
@@ -87,6 +102,14 @@ src-tauri/src/devices/
   kivo_k18_lite/                Kivo K18 Lite 描述符与 OLED 点阵字体/绘制（font.rs）
   xbox/                         Xbox 真实报告回归测试（#[cfg(test)]）
   xm_bt_29/                     XM-BT-29 回归测试（#[cfg(test)]）
+
+src-tauri/src/commands/
+  mod.rs                        Tauri 命令模块聚合
+  devices.rs                    设备快照、实例增删改（put_device_instance(quarborTarget)）、云端与本机 custom-devices/（install/read/delete/list/open）
+  capture.rs                    Studio 采集命令（capture_list_candidates / capture_list_bound_drivers / attach / detach / session / compile / export）
+  driver.rs                     按实例 Quarbor 驱动安装、解绑与批量清理
+  audio.rs                      虚拟麦克风驱动探测、重启、增益与信号监测
+  system.rs                     平台状态、权限助手、日志与外部链接
 
 src-tauri/src/device_capture/
   mod.rs                        采集引擎入口与公共类型

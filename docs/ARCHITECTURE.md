@@ -45,7 +45,7 @@ macOS
     -> MiRemoteV 2ch input selected by the consuming application
 ```
 
-The device manager discovers each RC003 instance, resolves its Bluetooth address to the matching Quarbor node, and starts one pipe client for that instance. Other keyboards do not enter Axonkey's event loop and therefore cannot be suppressed by an RC003 mapping.
+The device manager discovers each physical instance—including Bluetooth LE remotes (resolved via Bluetooth address to the matching `BTHLEDEVICE\` Quarbor node) and Windows USB HID Quarbor-bound devices (`HID\` / `USB\` driver nodes merged into `Discovered` with a stable `usb_driver_device_id` and verified `quarbor_target` per binding)—and starts one pipe client per bound instance. Other keyboards do not enter Axonkey's event loop and therefore cannot be suppressed by an Axonkey mapping. Descriptor hot-reloads (such as installing or deleting a local custom SVG) use a monotonic `ScanSync` counter (`requested` / `completed` with a `Condvar`) inside `DeviceManager::refresh_descriptors_and_wait`, ensuring synchronous rescan completion without stale wakeups or shutdown lost-wakeups.
 
 The Windows Universal client is implemented in Rust. `protox` and `prost-build` generate
 types from the vendor schema without protoc; Tokio handles the duplex pipe,
@@ -135,6 +135,39 @@ from the pinned source before Tauri embeds them; the app invokes the macOS
 Installer engine with explicit administrator authorization and refreshes the
 audio service afterward.
 
+## Codebase Module Architecture
+
+### Frontend (`src/`)
+
+- **Application Shell & Controllers (`src/app/`)**:
+  - `AppController.tsx`: top-level desktop shell coordinator composing the continuous two-column frame (`AppSidebar` + right-hand `.app-main` workspace), page navigation, and lifecycle wiring.
+  - `AppSidebar.tsx` & `ContextBar.tsx`: collapsible left sidebar (overview, direct device switching with live status dots, `+` new-device studio entry, AI/CLI config, cloud sync, settings, about, Light/Dark/System theme cycler, and global power pill) paired with the top workspace context bar.
+  - `AppModals.tsx` & `MouseMappingWorkspace.tsx`: isolated modal orchestration and dedicated system-mouse mapping workspace.
+  - Domain hooks: `useCliDispatcher.ts` (CLI IPC command dispatch), `useSystemAndDrivers.ts` (platform permissions, Quarbor input/audio driver probes & actions), `useMouseProfiles.ts` (system mouse profiles, editor preferences, and theme state), and `useAppBackup.ts` (v2/v3 export, import preview, and legacy migration).
+- **Modular CSS & Theme System (`src/styles/` & `src/theme.ts`)**:
+  - `src/styles.css` delegates to `src/styles/index.css`, which declares an explicit cascade layer order: `@layer reset, tokens, base, shell, components, pages, vibrancy;`.
+  - Split stylesheets (`tokens.css`, `themes.css`, `base.css`, `shell.css`, `components.css`, `home.css`, `mapping.css`, `workflow.css`, `settings.css`, `overlays.css`, `vibrancy.css`, plus `capture.css`) eliminate selector specificity conflicts across pages.
+  - `src/theme.ts` manages `light` / `dark` / `system` preferences (`axonkey.theme.v1`), `prefers-color-scheme` subscriptions, `data-theme` / `color-scheme` synchronization, and token-level macOS native Vibrancy adaptation (`vibrancy.css`).
+- **Behavior Dialogs (`src/components/behavior-dialogs/`)**:
+  - `BehaviorEditDialog.tsx`, `QuickOverlayFields.tsx`, `ClipboardOverlayFields.tsx`, `SequencePasteDialog.tsx`, `TextInputPresetDialog.tsx`, `httpHeaders.ts`, and `shared.ts` modularize action creation and editing across workflow and legacy editors.
+- **Device Integration & Workspace (`src/devices/integration/`)**:
+  - `DeviceHub.tsx` is decomposed into focused subcomponents: `DeviceCard.tsx`, `DeviceDiscoverySection.tsx`, `DeviceInfoPanel.tsx`, `DiscoveryHelpDialog.tsx`, `IntegrationControls.tsx`, `IntegrationDialog.tsx`, `TroubleshootModalDialog.tsx`, `ConnectionTroubleshootPage.tsx`, and `ModelMarkdown.tsx`.
+  - `InstanceWorkspace.tsx` is backed by `useDeviceInstances.ts`, `useInstanceMappingState.ts`, `useVoiceAmplitude.ts`, `railOverview.ts`, `applicationProfiles.ts`, `instanceProfiles.ts`, `instanceCli.ts`, and `model.ts`.
+- **4-Step New-Device Capture Studio (`src/devices/capture/`)**:
+  - `DeviceCaptureWorkbench.tsx` orchestrates the 4-step studio (`1. 发现与接入` → `2. 外观与键位` → `3. 学习按键` → `4. 试按并启用`) using `CaptureDeviceList.tsx`, `CaptureSafetyBanner.tsx` (also mounted in `DeviceHub` as a persistent Windows driver-recovery safety net), `CaptureSafetyConfirmDialog.tsx`, `CaptureTemplateBuilder.tsx`, `CaptureLearnPanel.tsx`, `CaptureSvgStage.tsx`, `CaptureVerifyAndInstallPanel.tsx`, `model.ts`, and `templates.ts` (5 built-in SVG template families, dynamic press-to-add key specs, and safe built-in cloning).
+
+### Rust Backend (`src-tauri/src/`)
+
+- **Streamlined Entry (`src-tauri/src/lib.rs`)**: wires Tauri plugins (`log`, `single_instance`, `dialog`, `clipboard_manager`, `updater`, `autostart`), managed state initialization, and `tauri::generate_handler![]` registration without embedding business logic.
+- **Modular Tauri Commands (`src-tauri/src/commands/`)**:
+  - `mod.rs`: command module index.
+  - `devices.rs`: device snapshot enrichment, `put_device_instance` (including verified `quarborTarget` persistence), `remove_device_instance`, `reorder_device_instances`, `update_input_settings`, cloud descriptor sync, and local custom descriptor lifecycle (`install_local_custom_device`, `delete_local_custom_device`, `read_local_custom_device_svg`, `list_local_custom_devices`, `open_local_custom_devices_dir`).
+  - `capture.rs`: capture workbench lifecycle (`capture_set_workbench_active`), candidate & bound-driver discovery (`capture_list_candidates`, `capture_list_bound_drivers`), Quarbor attach/detach (`capture_attach_driver`, `capture_detach_driver`), draft parsing, live session control (`capture_start_session`, `capture_stop_session`, `capture_arm_key`, `capture_set_live_preview_svg`), compilation, and export.
+  - `driver.rs`: per-instance Quarbor driver resolution, installation, unbinding, batch cleanup, and legacy audio driver migration.
+  - `audio.rs`: Windows/macOS virtual microphone probing, service restart, signal monitor window/export, gain, and stretch compensation.
+  - `system.rs`: platform detection, macOS permission helper & probes, log directory opening, external URL/page launching, and app restart.
+- **Window & Process Lifecycle (`src-tauri/src/window_lifecycle.rs`)**: centralizes main window creation/focusing, system tray/menu bar integration, autostart argument handling, macOS permission helper window mode, CLI headless window recycling (`schedule_cli_window_recycle`), Windows interactive desktop checks, and orderly `shutdown_device_services`.
+
 ## Additional Core Subsystems
 
 ### Unified Native Storage (`app_data_dir`)
@@ -158,7 +191,7 @@ Axonkey hosts pre-warmed, non-activating top-most overlay windows that never ste
 
 ### New-Device Capture Engine & Local Custom Descriptors
 
-`src-tauri/src/device_capture/{mod,candidates,session,compiler}.rs` and `src/devices/capture/` implement candidate HID/PnP/GATT enumeration, 3-tier safety classification (`safe` / `caution` / `blocked`), Windows Quarbor attach/detach with safe restoration, idle-baseline & high-frequency stream noise isolation, raw press/release sampling, collision detection, `axonkey.device/1` compilation, and hot-reload into `descriptor_registry.rs`. The same engine powers both the desktop "Adapt New Device" workbench and `axonkey-cli capture`.
+`src-tauri/src/device_capture/{mod,candidates,session,compiler}.rs`, `src-tauri/src/commands/capture.rs`, and `src/devices/capture/` implement candidate HID/PnP/GATT enumeration, 3-tier safety classification (`safe` / `caution` / `blocked`), Windows Quarbor attach/detach with safe UAC prompts, keep-alive rollback, and persistent recovery banners, idle-baseline & high-frequency stream noise isolation (filtering gyro/voice streams), raw press/release sampling, collision detection, `axonkey.device/1` compilation, and synchronous hot-reload into `descriptor_registry.rs` (`ScanSync` rescan via `install_local_custom_device`). The same Rust engine powers both the desktop 4-step "Adapt New Device" Studio and `axonkey-cli capture`.
 
 ### Agent CLI IPC (`cli_ipc` & `axonkey-cli`)
 

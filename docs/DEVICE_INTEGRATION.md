@@ -56,7 +56,7 @@ macOS 原生测试覆盖多设备筛选与重连，接口兼容性和两只 RC00
 
 驱动是支持包的能力要求，不是所有设备的统一前置步骤。标准 HID 手柄使用系统 HID；不能为手柄强行安装 RC003 键盘驱动。需要专用驱动的设备进入现有安装流程，保留管理员授权、安装失败、驱动版本和需要重启等真实结果。
 
-当前新实例层的 Windows 手柄独占拦截尚未接入，绑定后显示暂不支持，不启动共享监听。RC003 的 Windows 输入由实例管理器注册独立的 Quarbor pipe；驱动安装、连接状态和重连均按实例维护。RC003 不再使用全局驱动安装或全局状态检查。
+当前新实例层的 Windows 手柄独占拦截尚未接入，绑定后显示暂不支持，不启动共享监听。RC003 以及其他需要 Quarbor 拦截的 BLE / USB HID 设备（含本地 `custom-devices/` 自定义型号）均由实例管理器按实物注册独立 Quarbor pipe；在线的 `HID\` / `USB\` Quarbor 节点会自动合并进发现列表，驱动安装、经校验的 `quarborTarget` 绑定、连接状态和重连均按实例维护，不再使用全局驱动安装或全局状态检查。
 
 ### macOS
 
@@ -197,7 +197,48 @@ RC003 实例工作区直接复用 `WorkflowAxonkey` 的单击、双击、长按�
 
 ## 新设备接入流程
 
-按“图稿 → 热区 → 实际输入 → 正式注册 → 实机验收”推进。图稿与硬件协议可分开交接；照片制作和热区检查通过，不代表设备已经受支持。
+新设备接入区分两条清晰路径：
+
+- **路径 A（Windows 普通用户首选）：应用内 4 步零门槛采集 Studio**——免手写 SVG、免命令行，USB HID 与 BLE 设备统一采集、热加载并管理本地 `custom-devices/`，几分钟即可把未知设备变成可用映射实例。
+- **路径 B（终端批量采集 / PR 正式内置）**：沿用「图稿 → 热区 → `axonkey-cli capture` 协议采集 → 正式注册 → 实机验收」的仓库协作流程，将完整 `axonkey.device/1` 描述符贡献到 `public/device-descriptors/`。
+
+### 路径 A：Windows 零门槛「适配新设备」4 步 Studio（首选）
+
+通过左侧边栏 `+` 或设备首页**「适配新设备」**进入 Studio（前端位于 `src/devices/capture/`，后端命令位于 `src-tauri/src/commands/capture.rs` 与 `src-tauri/src/commands/devices.rs`），按以下四步完成：
+
+1. **1. 发现与接入（`CaptureDeviceList` / `CaptureSafetyBanner` / `CaptureSafetyConfirmDialog`）**
+   - 调用 `capture_list_candidates` 枚举本机 PnP / hidapi / BLE `0x180A` GATT 候选设备，并按三级安全分级（`safe` / `caution` / `blocked`）自动拦截鼠标、内置主控设备及唯一物理键盘。
+   - 对需要底层拦截的 USB / BLE HID 设备，挂载 Quarbor 驱动前给出透明的 UAC 权限与安全说明；高风险副键盘附带 15 秒 Keep-Alive 自动回滚保护。
+   - `capture_list_bound_drivers` 持续追踪所有已绑定 Quarbor 的节点（含休眠/离线设备），在工作台顶部和设备首页 `DeviceHub` 常驻「一键恢复系统原生驱动」安全网横幅（`CaptureSafetyBanner`），随时可调用 `capture_detach_driver` 恢复系统原驱动。
+2. **2. 外观与键位（`CaptureTemplateBuilder` / `templates.ts`）**
+   - **5 类内置外形模板**：遥控器（12/18/28 键）、小键盘矩阵（2×2 / 3×2 / 3×3 / 4×3 / 自定义行列）、旋钮控制器（1-3 旋钮 + 功能键）、脚踏板（1-3 踏板）、自定义网格（自由行列、圆角/圆形与方向）。
+   - **边按边建键（`dynamic` 模式）**：无需提前挑选键位数量，学习阶段按一个物理键即动态创建一个对应按键并生成 SVG 热区。
+   - **安全克隆内置模板或导入本地 SVG**：可从仓库内置外形克隆生成带独立 `custom.*` ID 的草稿（不覆写内置设备），也可导入手绘或 `axonkey-device-svg` 生成的本地草稿。
+3. **3. 学习按键（`CaptureLearnPanel` / `CaptureSvgStage`）**
+   - 启动会话（`capture_start_session`）后，自动建立空闲基线并过滤陀螺仪、语音流等持续高频干扰 Report ID；逐键点选键帽并按下/松开实物按键，或直接从右侧事件流拖拽配对到键帽，自动记录 `<ak:hid-capture version="1" .../>` 并实时检测双键同码碰撞。
+4. **4. 试按并启用（`CaptureVerifyAndInstallPanel`）**
+   - 通过 `capture_compile_svg` 与 `capture_set_live_preview_svg` 在舞台上实机试按逐键点亮校验按下与松开。
+   - 点击一键保存即调用 `install_local_custom_device`：后端校验并写入 `app_data_dir()/custom-devices/`，随后通过 `DeviceManager::refresh_descriptors_and_wait`（基于单调递增 `ScanSync` 计数器的同步重扫）立即刷新发现列表，同步返回新注册条目及匹配的 `discoveredDeviceId`。
+   - 前端拿到返回结果后直接调用 `put_device_instance` 并传入经校验的 `quarborTarget`（Windows USB HID / BLE Quarbor 节点 ID），自动完成实例创建、实物绑定与启用，无需用户回到首页再手动二次绑定。
+   - 已安装的本地型号展示在设备首页「本机自定义型号」列表，支持点击**「重新适配」**（通过 `read_local_custom_device_svg` 读回原 SVG 回到 Studio 编辑）或**「删除型号」**（通过 `delete_local_custom_device` 移除本地描述符并同步重扫）。
+
+#### 相关核心 Tauri 命令清单
+
+| 命令 | 所在模块 | 职责 |
+| --- | --- | --- |
+| `capture_list_candidates` | `commands/capture.rs` | 枚举候选 HID / PnP / BLE GATT 设备并返回安全分级 |
+| `capture_list_bound_drivers` | `commands/capture.rs` | 列出当前所有已绑定 Quarbor 驱动的设备（驱动首页与工作台安全网横幅） |
+| `capture_attach_driver` / `capture_detach_driver` | `commands/capture.rs` | 安全挂载 / 一键恢复 Windows Quarbor 驱动 |
+| `capture_start_session` / `capture_stop_session` / `capture_arm_key` / `capture_set_live_preview_svg` | `commands/capture.rs` | 管理实时采集会话、单键监听与实机试按预览 |
+| `capture_parse_draft_svg` / `capture_compile_svg` / `capture_save_export` | `commands/capture.rs` | 解析草稿、编译正式 `axonkey.device/1` 描述符与导出文件 |
+| `install_local_custom_device` | `commands/devices.rs` | 写入 `custom-devices/`、通过 `ScanSync` 同步重扫并返回 `entry` 与 `discoveredDeviceId` |
+| `read_local_custom_device_svg` | `commands/devices.rs` | 读取已安装本机自定义型号的原始 SVG 供 Studio 重新适配 |
+| `delete_local_custom_device` | `commands/devices.rs` | 删除指定本机自定义型号并触发同步重扫 |
+| `put_device_instance` | `commands/devices.rs` | 创建或更新设备实例，接受并校验持久化 `quarborTarget`（Windows USB/BLE Quarbor 节点） |
+
+### 路径 B：CLI 采集与 PR 正式内置接入
+
+当需要为官方仓库贡献内置支持包、从实拍照片精细绘制非规则外观，或通过 Agent 终端批处理采集时，按「图稿 → 热区 → 实际输入 → 正式注册 → 实机验收」推进。图稿与硬件协议可分开交接；照片制作和热区检查通过，不代表设备已经受支持。
 
 | 阶段 | 交付物 | 完成条件 |
 | --- | --- | --- |
@@ -265,7 +306,7 @@ python -m http.server 8766 --bind 127.0.0.1
 
 完成采样并编译出通过校验的正式 `axonkey.device/1` SVG 后，有两条使用路径：
 
-- **本机自定义热加载（无需改代码）**：通过桌面端「适配新设备」工作台“放入本机并测试”，或将通过校验的非草稿 SVG 放入 `app_data_dir()/custom-devices/`，后端 `descriptor_registry.rs` 会立即校验并热加载（优先级：**本机自定义 > 云端同步 > 内置兜底**），直接出现在设备首页进行绑定与映射；也可上传至云端控制台供其他客户端动态同步（缓存于 `cloud-device-descriptors.json`）。
+- **本机自定义热加载（无需改代码）**：通过桌面端「适配新设备」4 步 Studio 一键保存启用（调用 `install_local_custom_device` 写入 `app_data_dir()/custom-devices/`、触发 `ScanSync` 同步重扫并直接调用 `put_device_instance(quarborTarget)` 绑定），或手动将通过校验的非草稿 SVG 放入 `custom-devices/`，后端 `descriptor_registry.rs` 会立即校验并热加载（优先级：**本机自定义 > 云端同步 > 内置兜底**）；后续可在设备首页「本机自定义型号」区随时「重新适配」（`read_local_custom_device_svg`）或「删除型号」（`delete_local_custom_device`）。也可上传至云端控制台供其他客户端动态同步（缓存于 `cloud-device-descriptors.json`）。
 - **合入仓库成为内置支持包**：把完整 v1 描述符移入 `public/device-descriptors/<name>.svg`，清除草稿状态与待接入记录，并完成以下双端登记：
 
 | 入口 | 新型号需要做的事 |

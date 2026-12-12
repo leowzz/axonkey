@@ -13,33 +13,34 @@ Axonkey 是本地设备映射工具，使用 React、TypeScript、Tauri 和普�
 
 | 改动 | 入口与职责 |
 | --- | --- |
-| 页面与顶层导航 | `src/app/AppController.tsx`、`src/components/HomeDashboard.tsx`、`src/devices/integration/DeviceHub.tsx`、`src/appTypes.ts` |
-| 布局与视觉 | `src/styles.css`；搜索 `.app-shell`、`.main-content` 及目标页面类名 |
-| 设置分类与控件 | `src/components/SettingsPage.tsx`、`AutostartControl.tsx`；搜索 `.settings-layout`、`.settings-form-row` |
+| 页面与双栏外壳导航 | `src/app/AppController.tsx`、`src/app/AppSidebar.tsx`、`src/app/ContextBar.tsx`、`src/app/AppModals.tsx`、`src/app/MouseMappingWorkspace.tsx`、`src/components/HomeDashboard.tsx`、`src/devices/integration/DeviceHub.tsx`、`src/appTypes.ts` |
+| 模块化样式与主题 | `src/styles/index.css`（声明 `@layer reset, tokens, base, shell, components, pages, vibrancy;`）与 `src/styles/{tokens,themes,base,shell,components,home,mapping,workflow,settings,overlays,vibrancy,capture}.css`，以及 `src/theme.ts`（浅色/深色/跟随系统）；`src/styles.css` 仅作转发入口，**勿再把样式写回单一 `src/styles.css`**。搜索 `.app-shell`、`.ax-shell-body`、`.ax-sidebar`、`.ax-context-bar`、`.main-content` 及目标页面类名 |
+| 设置分类与控件 | `src/components/SettingsPage.tsx`、`src/components/AutostartControl.tsx`、`src/styles/settings.css`；搜索 `.settings-layout`、`.settings-nav`、`.settings-form-row` |
 | 问号说明浮层 | `src/components/SettingsHelp.tsx`；搜索 `.settings-help`、`.settings-help-popover` |
-| 映射页设备状态行 | `src/components/DeviceRail.tsx`，状态与跳转由 `AppController` 提供 |
-| 保存与应用设置 | `src/appConfig.tsx` 的 `getStoredSettings`，以及 `AppController` 的保存、原生同步 effect |
-| 原生输入设置 | `src-tauri/src/input_service/mod.rs` 的 `NativeSettings`，再定位对应平台或共享输入处理 |
+| 映射页设备状态行 | `src/components/DeviceRail.tsx`，状态与跳转由 `AppController` 与 `src/devices/integration/railOverview.ts` 提供 |
+| 保存与应用设置 | `src/appConfig.tsx` 的 `getStoredSettings`，以及 `src/app/useMouseProfiles.ts`、`src/app/useSystemAndDrivers.ts`、`src/app/AppController.tsx` 的保存与原生同步 |
+| 原生输入与命令 | `src-tauri/src/input_service/mod.rs` 的 `NativeSettings`，以及 `src-tauri/src/commands/{devices,capture,driver,audio,system}.rs` |
 
 先检查当前源码和相邻控件，再决定复用或扩展；下文尺寸是现有基准，不是新增一套样式系统的理由。
 
 ## 页面结构与滚动
 
-- 页面由 `AppController` 的 `main.main-content` 承载，首页设备工作区由 `DeviceHub` 管理，公共入口位于 `HomeDashboard` 页脚。映射与设置页使用各自的工作区导航，不恢复已退役的全局 `AppHeader`。
+- 桌面外壳采用连续双栏框架（`.app-shell` → `.ax-shell-body`）：左侧为可折叠的 `AppSidebar`（提供设备总览、全部已接入设备直切、`+` 适配新设备、AI 配置、账号与同步、设置、关于、外观主题循环切换与底部全局总开关胶囊），右侧 `.app-main` 承载可选顶部禁用提示条与 `main.main-content`。首页与工作区顶部使用 `ContextBar`（`.ax-context-bar`）展示标题与上下文操作。**不要恢复或误用已淘汰的 `AppHeader`、`AppBottomBar` 或 `AppSettingsPanel`。**
 - 外壳占满视口，内容区通过 flex/grid 分配剩余空间。可收缩的内容容器设置 `min-height: 0`、`min-width: 0`，明确由哪一层负责滚动。不要让 body 和页面同时出现纵向滚动条。
 - 新的全页工作区默认撑满可用高度，内容少时也保留完整页面区域。用父容器分配高度，避免重复扣减导航高度；不要给每个子区块都设置 `100vh`。
 - 页面内容超出后仍须可达，不用 `overflow: hidden` 掩盖被截断的内容。映射页已有内部滚动区，可沿用；新增嵌套滚动仅用于确实独立的面板。
-- 顶部禁用提示位于内容区，sticky 偏移相对内容区顶部计算。保留它占据的空间与滚动定位避让。
+- 顶部禁用提示位于 `.app-main` 顶部（`main.main-content` 之上），保留它占据的空间与滚动定位避让。
 - 切换主页面按现有方式回到顶部；分类切换不应丢失已编辑的配置。弹窗打开时检查新的滚动容器是否仍会在背景滚动。
 
-## macOS 毛玻璃与视觉层次
+## macOS 毛玻璃、主题与视觉层次
 
-- macOS 使用 Tauri 原生 Vibrancy，当前为浅色 Sidebar 材质；配置入口是 `src-tauri/tauri.macos.conf.json`。`AppController` 只在原生 macOS 环境给根元素添加 `.macos-vibrancy`，相关样式在 `src/styles.css`；不要让 Windows 或普通浏览器跟随透明化。CSS 模糊不能代替原生窗口对桌面背景的模糊。
-- 整体亮度以用户确认的 `.macos-vibrancy .app-shell { background: rgb(255 255 255 / 38%); }` 为基准：在原生毛玻璃上统一叠一层白色，减轻深色桌面透入造成的灰暗、压迫感。`html`、`body`、`#root` 和内容区保持透明，后续页面继承此亮度；不要把 `.app-shell` 又改成全透明，也不要为每页重复添加提亮层。
-- 每个主面板只承担一层半透明底色，内部内容尽量透明，避免白底、蓝灰底和多层透明色叠加造成割裂。沿用现有圆角、细边框和透明度；调整局部材质时兼顾整体亮度与文字可读性。
-- 红黄绿按钮所在的原生标题栏使用 `titleBarStyle: Overlay`，让 Vibrancy 覆盖到顶部。不要改为 `Transparent`：它只移除标题栏底色，会直接透出未经模糊的桌面。保留原生按钮和标题，并沿用 `.native-titlebar` 的 28px 预留区、`data-tauri-drag-region` 和主窗口拖拽权限；标题栏高度计入 `--sticky-header-height`，避免遮挡导航或挤压滚动区域。
-- 映射页和设置页的左右栏是连续工作区，可用细竖线区分导航与内容。主页主状态区与运行检查各自保持连续面板，右栏只做轻微底色差异；总览保持干净背景，不恢复点阵装饰；关于页的介绍、功能卡片和更新区域使用一致的材质层次。
-- 浅色选中块配蓝色标题、图标和深蓝灰说明。由深底改浅底时，同时检查副标题、快捷键摘要、状态点和勾选图标；例如“单击”下的“右 Control”不能保留深蓝底上的浅色文字。辅助文字和帮助图标不能因透明化而难以辨认，错误、警告、按下与禁用状态仍须可区分。
+- 外观主题由 `src/theme.ts` 与 `src/styles/{tokens,themes}.css` 统一驱动（支持 `light` / `dark` / `system`，持久化键 `axonkey.theme.v1`，同步 `data-theme` 与 `color-scheme`）。所有新增控件必须使用语义 token（`--surface-*`、`--text-*`、`--border-*`、`--accent-*`），严禁写死明色或暗色色值导致单边主题对比度崩坏。
+- macOS 使用 Tauri 原生 Vibrancy，配置入口是 `src-tauri/tauri.macos.conf.json`。`AppController` 只在原生 macOS 环境给根元素添加 `.macos-vibrancy`，相关样式集中定义在 `src/styles/vibrancy.css` 的 `@layer vibrancy`；不要让 Windows 或普通浏览器跟随透明化。CSS 模糊不能代替原生窗口对桌面背景的模糊。
+- 整体亮度在 `src/styles/vibrancy.css` 中通过 `--surface-canvas` 等语义 token 统一控制（浅色模式以 `rgb(255 255 255 / 38%)` 为基准，深色模式以 `rgb(18 20 26 / 46%)` 为基准），由 `.macos-vibrancy .app-shell` 承担单一提亮/压暗底色：`html`、`body`、`#root` 和 `.main-content` 保持透明，后续页面继承此亮度；不要把 `.app-shell` 又改成全透明，也不要为每页重复添加提亮层或多余的 `backdrop-filter`。
+- 每个主面板只承担一层半透明底色，内部内容尽量透明，避免多层透明色叠加造成割裂。沿用现有圆角、细边框和透明度；调整局部材质时同时检查浅色与深色模式下的可读性。
+- 红黄绿按钮所在的原生标题栏使用 `titleBarStyle: Overlay`，让 Vibrancy 覆盖到顶部。不要改为 `Transparent`：它只移除标题栏底色，会直接透出未经模糊的桌面。保留原生按钮和标题，并沿用 `.native-titlebar` 的 28px 预留区、`data-tauri-drag-region` 和主窗口拖拽权限；标题栏高度计入 `--native-titlebar-height` 与 `--sticky-header-height`，避免遮挡导航或挤压滚动区域。
+- 左侧边栏与右侧主工作区构成连续双栏，用细竖线（`--border-hairline`）区分；总览与映射工作区保持干净背景，不恢复点阵装饰；关于页的介绍、功能卡片和更新区域使用一致的材质层次。
+- 选中块与辅助文字需在浅色与深色模式下都保持清晰对比度；错误、警告、按下与禁用状态仍须可区分。
 - 映射页顶部按键列表使用半透明卡片、柔和边框和低饱和数字徽标；普通按键不要全部使用醒目的蓝色圆点。选中键用蓝色强调，实际按下用绿色反馈，名称与配置数量保持可读。
 - 输入框、操作卡片、按钮保留足够底色支撑阅读与操作，弹窗和帮助浮层优先保证清晰度，不要求所有元素透明。
 
@@ -49,19 +50,20 @@ Axonkey 是本地设备映射工具，使用 React、TypeScript、Tauri 和普�
 - 总览页顶部单击／双击／长按切换区下方保持无线条；macOS 映射页“当前序列”上方的触发选择区底线和序列下方的底线均已移除，后续视觉优化不得重新加回。
 - 面板外边框、输入框和序列卡片边框、必要的左右栏竖向分隔与横线不同；按其实际作用保留，不因去横线而一并清除。
 
-## 设置页：紧凑的桌面偏好表单
+## 设置页：顶栏水平分段导航 + 紧凑桌面偏好表单
 
-- 左侧分类导航、右侧当前分类内容，默认撑满可用高度，两栏等高。当前分类为启动设置、系统权限、遥控器映射、鼠标映射；同类新增项进入相应分类，不重新堆成长页。
-- 设置页内部不再放“设置”总标题或整行工具栏，直接从左右两栏开始。右侧保留当前分类标题；“更改自动保存”等公共提示放在分类级。
-- 表单采用“右对齐标签 + 左对齐控件”的两列布局，标签末尾使用中文冒号。控件紧邻标签，不推到页面最右端；同组的标签、输入起点和单位对齐。
-- 普通设置行不放大图标、说明段落、独立卡片或逐行分隔线。用浅灰底色、适度组间距和原生感控件表达层次。这是设置页约定，不要求映射工作区、主页等页面全部改成表单。
-- 复用 `.settings-form-fields`、`.settings-form-row`、`.settings-form-label`、`.settings-form-control`。当前基准：标签列约 150px，列间距约 12px，行高至少 32px，行间距约 18px，正文 14px；数值框约 94 × 30px，滑条含数值约 240px。尺寸随内容和窗口调整，避免强行压缩文字或让控件溢出。
-- 分类状态由 `AppController` 管理，切换分类不丢失已编辑值。映射页设置入口应指定目标分类，不能只跳到设置页默认分类。
+- 因左侧已有主导航 `AppSidebar`，设置页采用**顶栏清爽的水平分段导航**（`.settings-layout` 纵向排列，`.settings-nav` 水平排列于顶部），不再嵌套第二层左侧边栏。常规设置分类为「启动设置 / 设备与权限 / 页面布局 / 数据备份」；「账号与同步」和「关于」作为独立页面（`.settings-layout.is-standalone`）从 `AppSidebar` 直接进入，顶部不显示分段导航条。同类新增项进入相应分类，不重新堆成长页。
+- 外观主题切换控件（`浅色 / 深色 / 跟随系统`）位于「页面布局」分类内，并与 `AppSidebar` 底部主题按钮共享同一状态；鼠标映射参数位于“系统鼠标”工作区右上角齿轮打开的 `DeviceSettingsDrawer` 中。
+- 设置页顶部不重复放“设置”大标题或第二套总开关（全局总开关已统一在 `AppSidebar` 底部胶囊，调用 `SettingsPage` 时传 `hideNavEnableSwitch`）；内容区保留当前分类标题与分类级“更改自动保存”提示。
+- 表单采用“右对齐标签 + 左对齐控件”的两列分组卡片布局，标签末尾使用中文冒号。控件紧邻标签，不推到页面最右端；同组的标签、输入起点和单位对齐。
+- 普通设置行不放大图标、说明段落或独立重卡片。用统一分组容器、适度组间距和原生感控件表达层次。这是设置页约定，不要求映射工作区、主页等页面全部改成表单。
+- 复用 `.settings-form-fields`、`.settings-form-row`、`.settings-form-label`、`.settings-form-control`（样式位于 `src/styles/settings.css`）。尺寸随内容和窗口调整，避免强行压缩文字或让控件溢出。
+- 分类状态由 `AppController` 管理，切换分类不丢失已编辑值。映射页或首页权限入口应指定目标分类（如 `permissions`），不能只跳到设置页默认分类。
 
 ## 控件与说明
 
-- 沿用现有字体、浅灰背景、细边框、蓝色选中态和 `lucide-react` 图标。新样式限定到页面或组件，优先更新现有规则，避免累积冲突覆盖。
-- 设置表单的布尔选项使用带文字标签的复选框；顶部全局开关和设备状态行仍使用开关，不因表单风格而替换。
+- 沿用 `src/styles/tokens.css` 语义变量（兼顾浅色与深色模式）、细边框、蓝色选中态和 `lucide-react` 图标。新样式按职责归入 `src/styles/*` 对应 `@layer` 模块或组件专属样式，优先更新现有规则，避免累积冲突覆盖。
+- 设置表单的布尔选项使用带文字标签的复选框；`AppSidebar` 底部全局总开关使用状态胶囊，设备状态行仍使用开关，不因表单风格而替换。
 - 连续参数使用滑条并实时显示当前值；精确时长使用数值框，数值右对齐、单位紧邻。范围、默认值和特殊值含义放进该字段的帮助说明，例如“默认 0 毫秒，不限制触发间隔”。
 - 标签与输入关联，复选框和开关有可访问名称；保留键盘操作及 focus-visible。分类导航标记当前项，隐藏分类不进入焦点顺序。
 - 介绍文案统一使用 `SettingsHelp`：控件旁放圆圈问号 `CircleHelp`，不用感叹号或常驻说明段落。悬停、键盘聚焦或点击均可展开；点击不固定展开，光标离开问号与浮层区域后关闭。保留跨越两者间隙的短暂关闭延时，进入浮层取消关闭；失焦、Esc、外部点击、滚动和窗口变化时关闭。
@@ -73,7 +75,7 @@ Axonkey 是本地设备映射工具，使用 React、TypeScript、Tauri 和普�
 - macOS 权限页不显示“系统权限已就绪”汇总卡片。每行左侧为权限名称，右侧紧邻授权状态、操作按钮、问号说明；不要让按钮远离状态。
 - “重新检测”属于系统权限分类，在该分类标题旁使用小圆形刷新图标按钮，带可访问名称和悬停提示。检测中或环境不支持时禁用；不放到设置页右上角全局区域。
 - 保留逐项真实权限状态、授权动作和异常提示；浏览器预览不能显示成已授权，平台差异按实际能力表达。
-- 映射页鼠标状态行顺序为“授权状态 / 功能开关 / 设置齿轮”。齿轮直接进入设置页鼠标映射分类，权限状态与功能开关各自表达独立含义。
+- 映射页鼠标状态行顺序为“授权状态 / 功能开关 / 设置齿轮”。齿轮打开系统鼠标的右侧设备设置抽屉（`DeviceSettingsDrawer`），权限状态与功能开关各自表达独立含义。
 
 ## 新设置项的完整接入
 
