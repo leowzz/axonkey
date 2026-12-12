@@ -986,7 +986,7 @@ var THREE=(()=>{var Ya=Object.defineProperty;var dh=Object.getOwnPropertyDescrip
     }
 
     function rotate(horizontal, vertical) {
-      camera.yaw = clamp(camera.yaw + horizontal, -.65, .65)
+      camera.yaw = clamp(camera.yaw - horizontal, -.65, .65)
       camera.pitch = clamp(camera.pitch + vertical, .19, .65)
       draw()
     }
