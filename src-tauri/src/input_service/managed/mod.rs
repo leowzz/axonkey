@@ -364,6 +364,12 @@ enum RecordingRequest {
     Stop,
 }
 
+#[derive(Default)]
+struct ScanSync {
+    requested: u64,
+    completed: u64,
+}
+
 struct Shared {
     app: Mutex<Option<tauri::AppHandle>>,
     snapshot: Mutex<Snapshot>,
@@ -375,7 +381,7 @@ struct Shared {
     stop: AtomicBool,
     enabled: AtomicBool,
     rescan_requested: AtomicBool,
-    scan_epoch: Mutex<u64>,
+    scan_sync: Mutex<ScanSync>,
     scan_done: Condvar,
     emit: Arc<dyn Fn(InputEvent) + Send + Sync>,
     holds: Arc<hold::ManagedHolds>,
@@ -881,7 +887,7 @@ impl DeviceManager {
             stop: AtomicBool::new(false),
             enabled: AtomicBool::new(false),
             rescan_requested: AtomicBool::new(false),
-            scan_epoch: Mutex::new(0),
+            scan_sync: Mutex::new(ScanSync::default()),
             scan_done: Condvar::new(),
             emit,
             holds: Arc::new(hold::ManagedHolds::default()),
@@ -918,7 +924,7 @@ impl DeviceManager {
             stop: AtomicBool::new(false),
             enabled: AtomicBool::new(false),
             rescan_requested: AtomicBool::new(false),
-            scan_epoch: Mutex::new(0),
+            scan_sync: Mutex::new(ScanSync::default()),
             scan_done: Condvar::new(),
             emit,
             holds: Arc::new(hold::ManagedHolds::default()),
@@ -966,7 +972,7 @@ impl DeviceManager {
         device_info::request(&self.shared, binding)
     }
 
-    fn schedule_descriptor_refresh(&self) {
+    fn schedule_descriptor_refresh(&self) -> u64 {
         {
             let mut snapshot = self.shared.snapshot.lock().unwrap();
             if snapshot.error.is_some() {
@@ -986,25 +992,30 @@ impl DeviceManager {
             }
             snapshot.scanning = true;
         }
+        let target = {
+            let mut sync = self.shared.scan_sync.lock().unwrap();
+            sync.requested = sync.requested.saturating_add(1);
+            sync.requested
+        };
         self.shared.rescan_requested.store(true, Ordering::Release);
+        target
     }
 
     pub fn refresh_descriptors(&self) -> Snapshot {
-        self.schedule_descriptor_refresh();
+        let _ = self.schedule_descriptor_refresh();
         self.snapshot()
     }
 
     #[allow(dead_code)]
     pub fn refresh_descriptors_and_wait(&self, timeout: Duration) -> Snapshot {
-        let before_epoch = *self.shared.scan_epoch.lock().unwrap();
-        self.schedule_descriptor_refresh();
+        let target = self.schedule_descriptor_refresh();
         if !timeout.is_zero() {
-            let guard = self.shared.scan_epoch.lock().unwrap();
+            let guard = self.shared.scan_sync.lock().unwrap();
             let _ = self
                 .shared
                 .scan_done
-                .wait_timeout_while(guard, timeout, |epoch| {
-                    *epoch == before_epoch && !self.shared.stop.load(Ordering::Acquire)
+                .wait_timeout_while(guard, timeout, |sync| {
+                    sync.completed < target && !self.shared.stop.load(Ordering::Acquire)
                 });
         }
         self.snapshot()
@@ -1073,7 +1084,10 @@ impl DeviceManager {
     }
     pub fn shutdown(&self) {
         self.shared.stop.store(true, Ordering::Release);
-        self.shared.scan_done.notify_all();
+        {
+            let _guard = self.shared.scan_sync.lock().unwrap();
+            self.shared.scan_done.notify_all();
+        }
         if let Some(worker) = self.worker.lock().unwrap().take() {
             let _ = worker.join();
         }
@@ -2297,9 +2311,10 @@ fn run(shared: Arc<Shared>) {
             }
             next_scan = Instant::now();
         }
-        let scanning =
-            Instant::now() >= next_scan || shared.rescan_requested.swap(false, Ordering::AcqRel);
+        let rescan = shared.rescan_requested.swap(false, Ordering::AcqRel);
+        let scanning = rescan || Instant::now() >= next_scan;
         if scanning {
+            let scan_target_seq = shared.scan_sync.lock().unwrap().requested;
             next_scan = Instant::now() + Duration::from_secs(2);
             #[cfg(all(windows, not(test)))]
             let driver_error = match crate::windows_driver_devices::list_present() {
@@ -2447,8 +2462,10 @@ fn run(shared: Arc<Shared>) {
             }
             drop(snapshot);
             {
-                let mut epoch = shared.scan_epoch.lock().unwrap();
-                *epoch = epoch.wrapping_add(1);
+                let mut sync = shared.scan_sync.lock().unwrap();
+                if sync.completed < scan_target_seq {
+                    sync.completed = scan_target_seq;
+                }
                 shared.scan_done.notify_all();
             }
         }
@@ -3825,7 +3842,7 @@ mod tests {
                 stop: AtomicBool::new(false),
                 enabled: AtomicBool::new(true),
                 rescan_requested: AtomicBool::new(false),
-                scan_epoch: Mutex::new(0),
+                scan_sync: Mutex::new(ScanSync::default()),
                 scan_done: Condvar::new(),
                 emit: Arc::new(|_| {}),
                 holds: Arc::new(hold::ManagedHolds::default()),
@@ -6281,15 +6298,49 @@ mod tests {
     fn refresh_descriptors_and_wait_wakes_when_scan_completes() {
         let manager = offline_manager(vec![]);
         let shared = Arc::clone(&manager.shared);
+        let stale_scan_target = shared.scan_sync.lock().unwrap().requested;
         let notifier = thread::spawn(move || {
+            // Wait until refresh_descriptors_and_wait posts rescan_requested.
+            while !shared.rescan_requested.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(2));
+            }
+            // 1) Simulate an in-flight old scan finishing BEFORE seeing the new request:
+            //    completed stays at stale_scan_target (< requested), so waiter must NOT wake early.
+            {
+                let mut sync = shared.scan_sync.lock().unwrap();
+                if sync.completed < stale_scan_target {
+                    sync.completed = stale_scan_target;
+                }
+                shared.scan_done.notify_all();
+            }
             thread::sleep(Duration::from_millis(25));
-            assert!(shared.rescan_requested.load(Ordering::Acquire));
+
+            // 2) Simulate the new scan consuming rescan_requested, reading target seq, and completing.
+            assert!(shared.rescan_requested.swap(false, Ordering::AcqRel));
+            let new_target = shared.scan_sync.lock().unwrap().requested;
             {
                 let mut snap = shared.snapshot.lock().unwrap();
                 snap.scanning = false;
+                snap.discovered.push(Discovered {
+                    id: "fresh-device".into(),
+                    kind: "rc003".into(),
+                    name: "Fresh Device".into(),
+                    transport: "Usb".into(),
+                    identity_quality: "serial".into(),
+                    vendor_id: 0x1189,
+                    product_id: 0x8890,
+                    connected: true,
+                    paired: false,
+                    device_info: Default::default(),
+                    pairing_id: None,
+                    bluetooth_address: None,
+                    hid_instance_id: None,
+                });
             }
-            let mut epoch = shared.scan_epoch.lock().unwrap();
-            *epoch = epoch.wrapping_add(1);
+            let mut sync = shared.scan_sync.lock().unwrap();
+            if sync.completed < new_target {
+                sync.completed = new_target;
+            }
             shared.scan_done.notify_all();
         });
 
@@ -6297,13 +6348,33 @@ mod tests {
         let snapshot = manager.refresh_descriptors_and_wait(Duration::from_secs(2));
         notifier.join().unwrap();
         assert!(!snapshot.scanning);
+        assert_eq!(snapshot.discovered.len(), 1);
+        assert_eq!(snapshot.discovered[0].id, "fresh-device");
+        assert!(started.elapsed() >= Duration::from_millis(20));
         assert!(started.elapsed() < Duration::from_secs(1));
 
         // Without any worker notifying, timeout returns promptly rather than hanging.
         let timed_out = manager.refresh_descriptors_and_wait(Duration::from_millis(15));
         assert!(timed_out.scanning);
 
+        // shutdown() acquires scan_sync lock before notifying, waking a waiter immediately.
+        let manager_for_stop = Arc::new(offline_manager(vec![]));
+        let stop_handle = Arc::clone(&manager_for_stop);
+        let stopper = thread::spawn(move || {
+            while !stop_handle.shared.rescan_requested.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(2));
+            }
+            thread::sleep(Duration::from_millis(10));
+            stop_handle.shutdown();
+        });
+        let stop_started = Instant::now();
+        let _ = manager_for_stop.refresh_descriptors_and_wait(Duration::from_secs(5));
+        stopper.join().unwrap();
+        assert!(stop_started.elapsed() < Duration::from_secs(1));
+
         let _ = std::fs::remove_file(&manager.shared.path);
         let _ = std::fs::remove_file(manager.shared.path.with_extension("bak"));
+        let _ = std::fs::remove_file(&manager_for_stop.shared.path);
+        let _ = std::fs::remove_file(manager_for_stop.shared.path.with_extension("bak"));
     }
 }
