@@ -14,7 +14,9 @@ Axonkey 的本地映射、设备管理、配置编辑和保存不依赖账号或
 
 ## 云端行为库
 
-新版行为库默认打开“推荐”，按云端顺序展示；“社区”只展示审核通过的分享。浏览、搜索和添加不要求登录，添加后保存为本地副本。云端不可用时仍可使用“基础”、本地常用行为和“我的”序列。
+行为库默认打开本地完整的「内置」Tab，来源 Tab 顺序为「内置 | 推荐 | 社区 | 我的」（未接入云端账号上下文时为「内置 | 我的」）。「推荐」按云端顺序展示官方推荐条目，「社区」仅展示审核通过的分享；浏览、搜索和添加不要求登录，添加后保存为本地副本。云端不可用时仍可使用「内置」、本地常用行为和「我的」序列。
+
+`runCommand`、`httpRequest`、`quickOverlay` 与 `clipboardOverlay` 仅限本地配置与个人私有云同步，前后端均禁止提交到公开「社区」或「推荐」池（见 [ADR 0007](adr/0007-command-http-clipboard-behaviors-and-library-ia.md) 与 [ADR 0008](adr/0008-clipboard-history-quick-overlay.md)）。
 
 在“我的”中点击分享图标，检查完整步骤后确认提交，备注可留空。分享使用当前登录账号，不要求开启自动同步；审核通过后公开。分享窗口可查看状态、撤回申请或取消公开。删除本地序列不会撤下社区分享，其他人已经采用的副本也不受撤回影响。
 
@@ -38,17 +40,17 @@ Axonkey 的本地映射、设备管理、配置编辑和保存不依赖账号或
 
 ## 开发与服务端准备
 
-行为库接入 `/v2/behavior-library` 的公开列表、分享与撤回接口，需要 Relay 行为库迁移 00006。客户端变更仍待打包发布；公开列表已做线上只读验证，分享写入仅做本地接口桩验收。
+行为库接入 `/v2/behavior-library` 的公开列表、分享与撤回接口，需要 Relay 行为库迁移 `00006`；设备预制配置接入 `/api/v2/device-models?app_id=axonkey&include_presets=1` 与 `/api/v2/device-presets`（见 [ADR 0006](adr/0006-cloud-device-preset-profiles.md)）。
 
 桌面版通过原生 HTTP 连接 `https://relay.wleo.cn/api`，浏览器开发预览通过 Vite `/api` 代理连接同一服务。预览也使用真实认证接口，不内置测试登录；浏览器预览的登录仅保持在当前页面内存中。
 
-新版登录使用 `/auth/captcha` 获取公开配置，再自动完成 Cap HashWX 验证，向 `/auth/v2/code` 提交一次性 `captcha_token`，通过 `/auth/v2/verify` 登录。不回退旧路由，Cap 不可用时保留输入并提示重试。已发布版本继续使用原登录接口，已有会话的刷新与云端同步协议不变；本次源码变更将在后续新版本引入，不修改当前已发布安装包。
+登录使用 `/auth/captcha` 获取公开配置，自动完成 Cap HashWX 验证后，向 `/auth/v2/code` 提交一次性 `captcha_token`，再通过 `/auth/v2/verify` 完成登录。不回退旧路由，Cap 不可用时保留输入并提示重试。
 
-Cap 组件 0.1.58、WASM 0.0.8 和 pako 2.1.0 均从 `cap.wleo.cn/assets/` 加载；覆盖组件的两个 WASM URL 与 pako 回退 URL，不使用默认海外 CDN。应用样式不再远程加载 Google Fonts，使用现有字体回退。当前站点使用 HashWX，不启用 instrumentation。原生 WebView 仍需随新版包分别验证 macOS 与 Windows。
+Cap 组件 0.1.58、WASM 0.0.8 和 pako 2.1.0 均由服务端下发的 `assets_url`（默认 `cap.wleo.cn/assets/`）加载，覆盖组件的两个 WASM URL 与 pako 回退 URL，不使用默认海外 CDN。应用样式不再远程加载 Google Fonts，使用本地字体回退。
 
-按项目约定，桌面版刷新令牌、账号信息和刷新重试 ID 保存在软件数据目录的 `relay-session.json`，access token 仅保留内存。会话文件不进入配置导出与云端同步。重启后只在需要云端操作时刷新会话；刷新请求串行执行，超时重试复用原 UUID。会话文件先写临时文件再替换，保存失败不会发出后续刷新请求，退出登录删除会话文件。
+按项目约定，桌面版刷新令牌、账号信息和刷新重试 ID 保存在软件数据目录的 `relay-session.json`，access token 仅保留内存；其余本地配置与云端同步元数据统一保存在 `app-config.json`（见 [ADR 0005](adr/0005-native-app-config-storage.md)）。会话文件不进入配置导出与云端同步。重启后只在需要云端操作时刷新会话；刷新请求串行执行，超时重试复用原 UUID。会话文件先写临时文件再替换，保存失败不会发出后续刷新请求，退出登录删除会话文件。
 
-Relay 须具备设备文档 schema 1、软件设置 schema 1 和 `mouse` 型号目录。配套迁移位于 Relay 项目的 `migrations/00004_axonkey_system_mouse.sql`；发布前按 Relay 原有流程执行 `make migrate-up`，或者由管理员在目录中补齐 `axonkey / mouse`。缺少型号时客户端会在写入前报错，不会声称全部同步成功。本次源码变更不代表已迁移共享数据库或部署服务。
+Relay 须具备设备文档 schema 1、软件设置 schema 1 和 `mouse` 型号目录（对应 Relay 迁移 `migrations/00004_axonkey_system_mouse.sql`）。缺少型号时客户端会在写入前报错，不会声称全部同步成功。
 
 设备实例使用原本的实例 ID 作为 `instance_key`；鼠标使用 `system-mouse`，旧型号映射使用 `legacy-rc003`、`legacy-cmiotA15`。客户端云端修订记录按账号隔离，服务端 `revision` 与本地设备 Store 修订号互不替代。
 

@@ -1,141 +1,122 @@
 # 设备目录与扩展边界
 
-设备实现按型号聚合，已有型号级工作区继续兼容。新的设备首页通过独立实例层处理扫描、绑定和后台监听，允许同型号多实例。概念、平台差异和后续接入要求见 [设备集成约定](DEVICE_INTEGRATION.md)。
+设备实现按型号聚合，所有物理设备与手机端均通过独立实例层（`DeviceHub` / `InstanceWorkspace`）管理扫描、绑定、多配置文件、应用专属配置和后台监听，允许同型号多实例；系统鼠标保留独立的系统级配置入口。概念、平台差异和接入步骤见 [设备集成约定](DEVICE_INTEGRATION.md)。
 
-## 前端
+## 内置设备清单（16 款 SVG 描述符 + 系统鼠标）
+
+运行时内置描述符位于 `public/device-descriptors/`，同时支持云端同步描述符（`cloud-device-descriptors.json`）与本机自定义热加载（`app_data_dir()/custom-devices/`），加载优先级为 **本机自定义 > 云端同步 > 内置兜底**。
+
+| `DeviceKind` | SVG 描述符 | 前端目录 | Rust 入口 | 传输 / 语音与特性 |
+| --- | --- | --- | --- | --- |
+| `rc003` | `rc003.svg` | `src/devices/xiaomi-remote/` | `src-tauri/src/devices/xiaomi_remote/` | 蓝牙 HID + ATVV BLE GATT 语音（ADPCM） |
+| `cmiotA15` | `cmiot-a15.svg` | `src/devices/cmiot-a15-remote/` | `src-tauri/src/devices/cmiot_a15/` | 蓝牙 HID + `0xF8`/`0xFC` G.722.1 语音（支持按住/点按） |
+| `xmBt29` | `xm-bt-29.svg` | `src/devices/xm-bt-29-remote/` | `src-tauri/src/devices/xm_bt_29/`（回归测试） | 蓝牙 HID（复用 A15 语音链路，含数字键） |
+| `rc313` | `rc313.svg` | `src/devices/rc-313-remote/` | 由 `descriptor_registry.rs` 加载 | 蓝牙 HID（复用 A15 语音链路） |
+| `obeRcuR5` | `obe-rcu-r5.svg` | `src/devices/obe-rcu-r5-remote/` | `src-tauri/src/devices/obe_rcu_r5/` | 蓝牙 HID + `0x1E` 加密 SBC 语音 |
+| `tclRc802a` | `tcl-rc802a.svg` | `src/devices/tcl-rc802a-remote/` | `src-tauri/src/devices/tcl_rc802a/` | 蓝牙 HID（22 键，联合 GATT 条件）+ EB/EC ICO 按住语音 |
+| `tclRc902n` | `tcl-rc902n.svg` | `src/devices/tcl-rc902n-remote/` | `src-tauri/src/devices/tcl_rc902n/` | 蓝牙 HID（22 键，联合 GATT 条件）+ ATVV BLE HTT 语音 |
+| `tclRc902v` | `tcl-rc902v.svg` | `src/devices/tcl-rc902v-remote/` | `src-tauri/src/devices/tcl_rc902v/` | 蓝牙 HID（27 键，联合 GATT 条件）+ ATVV BLE HTT 语音 |
+| `rmfTx800c` | `rmf-tx800c.svg` | `src/devices/rmf-tx800c-remote/` | 由 `descriptor_registry.rs` 加载 | 蓝牙 HID（Sony TV VRC 001）+ ATVV 控制事件麦克风 |
+| `hisenseRcf3b65` | `hisense-rcf3b65.svg` | `src/devices/hisense-rcf3b65-remote/` | `src-tauri/src/devices/hisense_rcf3b65/` | 蓝牙 HID（18 键，音频待接入） |
+| `phicommDb1R` | `phicomm-db1-r.svg` | `src/devices/phicomm-db1-r-remote/` | `src-tauri/src/devices/phicomm_db1_r/` | 蓝牙 HID（12 键，音频待接入） |
+| `oneplusRc001a` | `oneplus-rc-001a-remote/` | `src/devices/oneplus-rc-001a-remote/` | `src-tauri/src/devices/oneplus_rc_001a/` | 蓝牙 HID（13 键，音频待接入） |
+| `xboxBluetooth` | `xbox.svg` | `src/devices/xbox-controller/` | `src-tauri/src/devices/xbox/`（回归测试） | 蓝牙 HID 手柄（按键 + 扳机/摇杆阈值 + 帽开关） |
+| `kivoK18Lite` | `kivo-k18-lite.svg` | `src/devices/kivo-k18-lite/` | `src-tauri/src/devices/kivo_k18_lite/` | USB Raw HID（免驱，18 键 + OLED 屏幕配置） |
+| `g17Touch` | `g17-touch.svg` | `src/devices/g17-touch/` | 由 `descriptor_registry.rs` 加载 | USB Raw HID（免驱，17 机械键 + 4 段电容滑条） |
+| `axonkeyMobile` | `axonkey-mobile.svg` | `src/devices/axonkey-mobile/` | `src-tauri/src/mobile_host/` | 局域网 TLS WebSocket 手机端（`axonkey.mobile/1`） |
+| `mouse`（系统鼠标） | 无固定 SVG | `src/devices/system-mouse/` | `src-tauri/src/input_service/mouse*.rs` | 系统级鼠标按键、四向滚轮与屏幕边缘 |
+
+## 前端目录结构
 
 ```text
 src/devices/
-  types.ts                  公共设备、按键视图、设置页契约
-  registry.ts               型号元数据注册，不加载 React 页面
-  pages.ts                  型号到设置页组件的注册
+  types.ts                      公共设备、按键视图、设置页契约
+  index.ts                      跨型号公共出口
+  registry.ts                   旧型号级元数据注册（系统鼠标与历史迁移兼容）
+  pages.ts                      旧型号级设置页注册
+  generatedDescriptors.ts       由 scripts/generate-device-descriptors.mjs 自动生成，勿手改
+  bundledModelCatalog.json      内置设备型号目录兜底数据
+  bundledPresets.ts             内置设备预制配置兜底数据
   shared/
-    DeviceWorkspaceHeader.tsx
-    RemoteControl.tsx         协议 SVG 共用的按键交互图
-    descriptorSvg.ts         生成索引到设备视图的通用适配
-  generatedDescriptors.ts   从协议 SVG 生成，不手工编辑
-  xiaomi-remote/
-    definition.ts           RC003 型号与实例支持包定义
-    view.ts                 按键视图、区域与图片地址
-    buttons.ts              从协议索引导出兼容按键 ID 与标签
-    XiaomiRemoteSettingsPage.tsx
-  cmiot-a15-remote/
-    definition.ts
-    view.ts
-    buttons.ts
-    CmiotA15SettingsPage.tsx
-  system-mouse/
-    definition.ts
-    inputs.ts               鼠标区域、输入 ID、输入辅助函数
-    SystemMouseSettingsPage.tsx
-  xbox-controller/
-    definition.ts           蓝牙手柄实例支持包定义
-    inputs.ts               从协议索引导出手柄输入
-    xbox-controller.svg     首页卡片图标
-  integration/              跨型号的发现、绑定、实例配置与工作区
+    descriptorSvg.ts            生成索引与运行时自定义/云端 SVG 到设备视图的统一适配
+    RemoteControl.tsx           协议 SVG 共用的按键交互图渲染器
+    DeviceWorkspaceHeader.tsx   设备工作区顶栏
+    DeviceSettingsDrawer.tsx    设备设置与设备信息侧抽屉
+  integration/
+    model.ts                    聚合 16 款内置支持包与实例契约
+    useDeviceInstances.ts       原生快照查询、串行保存与浏览器预览存储
+    DeviceHub.tsx               设备首页、发现列表、集成绑定与故障排查入口
+    InstanceWorkspace.tsx       设备实例映射工作区
+    ConnectionTroubleshootPage.tsx  连接排查向导
+    applicationProfiles.ts      实例级按应用自动切换配置辅助
+    instanceProfiles.ts         实例配置管理逻辑
+    instanceCli.ts              实例侧 CLI 辅助
+    ModelMarkdown.tsx           设备型号说明 Markdown 渲染
+  capture/
+    DeviceCaptureWorkbench.tsx  应用内「适配新设备」采集工作台
+    CaptureDeviceList.tsx       候选设备列表与安全分级展示
+    CaptureSafetyConfirmDialog.tsx  驱动挂载安全确认与 Keep-Alive 弹窗
+    CaptureSvgStage.tsx         SVG 选键与实时试按舞台
+    model.ts                    采集工作台状态与 Tauri 调用封装
+  <model-dir>/                  各型号薄支持包（definition.ts / view.ts，按需含专属组件如 KivoScreenEditor、MobileDeviceConnectionCard）
+  system-mouse/                 系统鼠标定义、区域与输入 ID（inputs.ts）及设置页
+  xbox-controller/              手柄定义、输入导出（inputs.ts）与资源说明
 ```
 
-每个型号的 `index.ts` 是公开出口；跨型号的设备元数据、输入和公共类型从
-`src/devices/index.ts` 导入。旧 `deviceModel.ts`、`remoteControlGeometry.ts` 和
-`devices/remoteTypes.ts` 转发入口已移除，调用方已迁移。
-`integration/model.ts` 只聚合各型号的支持包并定义实例契约，不再内嵌型号按键或图片定义；
-实例工作区从支持包读取遥控器视图。型号级注册仍用于旧配置迁移和鼠标工作区，不能当作废弃代码删除。
-协议图形统一放在 `public/device-descriptors/`；旧的四套 keymap SVG 与 TS 区域表已移除。`scripts/generate-device-descriptors.mjs` 在开发/构建前生成前端输入索引，图形和热区以同一 SVG 为来源。
-全局配置和跨设备映射编辑仍在现有位置；它们不属于单一设备型号。
+- 协议图形统一放在 `public/device-descriptors/`，`scripts/generate-device-descriptors.mjs` 在开发/构建前生成 `src/devices/generatedDescriptors.ts`；运行时云端与本机自定义 SVG 通过 `shared/descriptorSvg.ts` 的 `parseRuntimeDescriptorSvg` 动态解析为相同视图结构。
+- `registry.ts` / `pages.ts` 仅保留给系统鼠标和历史配置迁移，新增设备型号只需接入 `descriptor_registry.rs` 与 `integration/model.ts`。
 
-TCL RC802A 和 RC902N 的初始支持包分别位于 `tcl-rc802a-remote/`、
-`tcl-rc902n-remote/`，各自拥有按键、区域、视图、定义和 SVG。当前按用户要求复制
-CMIOT-A15 布局和 `cmiotA15.*` 输入 ID，默认单击录音；实际按键 HID 与语音协议仍待实机适配。
-Rust 入口为 `devices/tcl_rc802a/mod.rs` 和 `devices/tcl_rc902n/mod.rs`，各自维护按键表，
-复用 A15 报告解析与语音链路。
-
-两款设备均要求硬件标识和 GATT 信息同时匹配后才能绑定或启动输入：
-
-| 型号 | Windows HID 标识 | Device Information Service 附加条件 |
-| --- | --- | --- |
-| TCL RC802A | `DEV_VID&010416_PID&0301` | 2A24 包含 `BT_RC802A`，且 2A29 包含 `TCL` |
-| TCL RC902N | `DEV_VID&010417_PID&0304` | 2A28 包含 `RC902N` |
-
-字段缺失或不符时不按设备名称、单独 VID/PID 或 `detectedKind` 回退匹配。
-
-## Rust 与 macOS 桥接
+## Rust 与原生桥接目录
 
 ```text
 src-tauri/src/devices/
-  mod.rs                    仅声明型号与共享模块
-  shared.rs                 蓝牙 HID 服务标识解析
-  cmiot_a15/
-    mod.rs                  通用描述器引擎的 HID 音频会话适配
-    recording.rs            按住/点击录音控制
-    voice.rs                FC 分片重组、解扰与 PCM 帧
-    siren.rs                A15 使用的 G.722.1 解码封装
-    README.md               音频协议与平台实现说明
-  device_descriptor.rs     SVG 元数据入口解析和校验
-  descriptor_registry.rs    内置设备、身份和配置兼容键
-  engine.rs                 通用报告解码、状态分组和阈值
-  xbox/
-    mod.rs                  使用真实 Xbox 报告的引擎回归测试
-  xiaomi_remote/
-    mod.rs
-    voice/
-      mod.rs
-      atvv.rs               RC003 ADPCM 解码
-      windows.rs            Windows RC003 蓝牙与语音输出后端
-      macos.rs              macOS RC003 Rust/Objective-C 桥接
+  mod.rs                        声明型号与共享模块
+  shared.rs                     蓝牙 HID 服务标识解析
+  device_descriptor.rs          SVG 元数据入口解析和校验
+  descriptor_registry.rs        16 款内置描述符 + 云端同步 + 本机 custom-devices/ 注册表
+  engine.rs                     通用报告解码、状态分组与轴/扳机滞回阈值
+  xiaomi_remote/                RC003 入口与 voice/{mod,atvv,windows,macos}.rs
+  cmiot_a15/                    CMIOT-A15 音频会话、录音控制、FC 分片重组、G.722.1（siren.rs）与 README.md
+  obe_rcu_r5/                   OBE-RCU-R5 描述符与加密 SBC 语音解码（voice.rs）
+  tcl_rc802a/                   TCL RC802A 描述符、ICO 语音与回归测试（README.md / tests.rs）
+  tcl_rc902n/                   TCL RC902N 描述符与说明（README.md）
+  tcl_rc902v/                   TCL RC902V 描述符、ATVV HTT 语音（atvv.rs）与说明（README.md）
+  hisense_rcf3b65/              Hisense RCF3B65 描述符与回归测试
+  phicomm_db1_r/                斐讯 DB1-R 描述符与回归测试
+  oneplus_rc_001a/              OnePlus RC-001A 描述符与回归测试
+  kivo_k18_lite/                Kivo K18 Lite 描述符与 OLED 点阵字体/绘制（font.rs）
+  xbox/                         Xbox 真实报告回归测试（#[cfg(test)]）
+  xm_bt_29/                     XM-BT-29 回归测试（#[cfg(test)]）
 
-src-tauri/native/devices/xiaomi_remote/
-  macos_audio.m             CoreBluetooth、会话与 AVAudioEngine
-  macos_audio_trace.h       RC003 蓝牙事件追踪
+src-tauri/src/device_capture/
+  mod.rs                        采集引擎入口与公共类型
+  candidates.rs                 Windows PnP / hidapi / BLE GATT 候选枚举与三级安全分级
+  session.rs                    Quarbor / hidapi 原始报文采集会话与高频噪声隔离
+  compiler.rs                   草稿合并、碰撞检测与 axonkey.device/1 描述符编译校验
+
+src-tauri/src/mobile_host/
+  mod.rs / protocol.rs / session.rs / deck.rs / pairing.rs / tls.rs / transport.rs / discovery.rs / windows_vhid.rs
+
+src-tauri/native/
+  macos_input.m                 macOS HID 捕获、事件过滤与键鼠输出桥接
+  macos_pcm_queue.h             macOS 实例级有界 PCM 环形队列
+  devices/xiaomi_remote/
+    macos_audio.m               CoreBluetooth、ATVV 会话与 AVAudioEngine
+    macos_audio_trace.h         RC003 蓝牙事件追踪
 ```
 
-`audio_service` 保留统一入口、公共状态、增益约束、诊断和监测；
-`AudioServiceManager` 按 `instanceId` 管理 RC003 的独立语音服务，每个服务
-拥有自己的蓝牙会话、解码器、PCM 队列和增益。输出固定为 Windows 的 Quarbor Virtual Microphone
-或 macOS 的 MiRemoteV 2ch，不保留每设备输出选择。`native/macos_pcm_queue.h`
-是每个 macOS 音频实例使用的 PCM 缓冲实现。
-`input_service` 和 `native/macos_input.m` 仍承载共享输入捕获与映射执行，不能
-整块移入某个型号目录。报告输入统一通过 `devices/engine.rs` 读取 SVG 布局，旧的各型号按键表和解析分支已删除；平台连接、系统输出和手势调度仍留在输入服务。
-A15 的 `HidSession` 供 macOS 与单元测试使用，Windows 的驱动通道直接组合共享的
-按键状态、录音控制和音频流模块；不能因 Windows 生产构建未使用会话封装就删除它。
-macOS 原生构建入口和直接引用桥接源码的测试已更新到新路径。
+- `audio_service` 保留统一入口、公共状态、增益约束、诊断和监测；`AudioServiceManager` 按 `instanceId` 管理实例级语音服务，输出固定为 Windows `Quarbor Virtual Microphone` 或 macOS `MiRemoteV 2ch`。
+- `input_service` 承载跨平台输入捕获、手势状态机（`managed/gesture.rs`）、快捷/剪贴板浮窗状态机（`quick_mode.rs`）、按应用切换（`managed/app_profiles.rs`）与动作调度。报告统一经 `devices/engine.rs` 解码。
+- `cmiot_a15::HidSession` 供 macOS 与单元测试使用，Windows 通道直接组合共享按键状态、录音控制和音频流模块。
 
-## 设备实例与手柄
+## TCL 联合身份匹配与语音说明
 
-- `src/devices/integration/model.ts`：内置支持包、发现结果和实例契约。
-- `src/devices/integration/useDeviceInstances.ts`：原生查询、串行保存与浏览器预览存储。
-- `src/devices/integration/DeviceHub.tsx`：首页、集成绑定、实例配置与状态。
-- `src/devices/xbox-controller/`：手柄输入、实例支持包、无品牌图标的 SVG 资源与交互图。
-- `src-tauri/src/input_service/managed/`：HID 发现、物理身份、原生持久化、独立输入会话、协议解码与手势调度。
+关联 [Issue #67](https://github.com/leowzz/axonkey/issues/67)。三款 TCL 遥控器均要求硬件标识和 GATT Device Information Service 特征同时匹配后才能绑定、安装驱动或启动输入（字段缺失或不符时不按名称或 `detectedKind` 回退）：
 
-新的实例存储独立于旧型号级配置。macOS RC003 与已验证蓝牙手柄可使用实例监听；
-A15 已接入 macOS 独占 HID、共享按键/录音协议和 MiRemoteV 输出，仍待 macOS 实机验证。
-A15 的 macOS 输入适配位于 `input_service/managed/a15.rs`，平台按键输出位于
-`input_service/macos/remote_output.rs`，音频桥以 external-input 模式复用现有 PCM 播放器。
-Windows RC003 输入和语音服务都按实例维护；每个实例注册自己的 Quarbor pipe 和蓝牙会话，Windows GATT 会话按绑定的
-蓝牙地址筛选。具体支持边界不能仅凭目录是否存在判断，参见集成约定中的平台支持说明。
+| 型号 | 联合身份条件 | 已采集按键 | 语音协议 | 详细说明 |
+| --- | --- | --- | --- | --- |
+| RC802A | `DEV_VID&010416_PID&0301` + `0x2A24` 含 `BT_RC802A` + `0x2A29` 含 `TCL` | 22 | `0xEB` 启停 / `0xEC` ICO 按住语音（G.722.1） | [RC802A 说明](../src-tauri/src/devices/tcl_rc802a/README.md) |
+| RC902N | `DEV_VID&010417_PID&0304` + `0x2A28` 含 `RC902N` | 22 | ATVV BLE HTT 按住语音（`A` 键） | [RC902N 说明](../src-tauri/src/devices/tcl_rc902n/README.md) |
+| RC902V | `DEV_VID&010417_PID&0304` + `0x2A28` 含 `RC902V`，或 BLE `045E:0040` | 27 | ATVV BLE HTT 按住语音（`A` 键） | [RC902V 说明](../src-tauri/src/devices/tcl_rc902v/README.md) |
 
-## TCL 遥控器
-
-关联 [Issue #67](https://github.com/leowzz/axonkey/issues/67)。图稿和 HID 采集来自 `feat/leo/proto` 的三个 `docs/device-drafts/tcl-*.svg`；运行时资源是 `public/device-descriptors/tcl-*.svg`。
-
-| 型号   | 前端目录                         | Rust 入口                           | 联合身份条件                                                    | 已采集按键 | 语音                                       |
-| ------ | -------------------------------- | ----------------------------------- | --------------------------------------------------------------- | ---------- | ------------------------------------------ |
-| RC802A | `src/devices/tcl-rc802a-remote/` | `src-tauri/src/devices/tcl_rc802a/` | `DEV_VID&010416_PID&0301` + 2A24 含 `BT_RC802A` + 2A29 含 `TCL` | 22         | EB 启停 / EC ICO 按住语音                  |
-| RC902N | `src/devices/tcl-rc902n-remote/` | `src-tauri/src/devices/tcl_rc902n/` | `DEV_VID&010417_PID&0304` + 2A28 含 `RC902N`                    | 22         | ATVV BLE HTT 语音（A 键，按住说话、松手停止） |
-| RC902V | `src/devices/tcl-rc902v-remote/` | `src-tauri/src/devices/tcl_rc902v/` | `DEV_VID&010417_PID&0304` + 2A28 含 `RC902V`，或 BLE `045E:0040` | 27         | ATVV BLE HTT 语音（A 键，按住说话、松手停止） |
-
-型号匹配声明来自 SVG。Windows/macOS 读取 Device Information 的 `2A24/modelNumber`、`2A29/manufacturer` 和 `2A28/softwareRevision`，发现候选不代表已确认型号。绑定、驱动目标和输入启动都要求真实信息字段匹配，不能仅凭名称或 `detectedKind` 回退。RC902N/V 共用硬件候选身份，识别后只更新型号，不重算已发现实物 ID。
-
-按键通过现有描述引擎处理原始字段，未知 Usage Page 不补写成标准键盘或 Consumer usage，未配置输入不承诺原始按键转发。
-
-RC802A 仅支持按住录音、松开停止（`hold`），复用现有 CMIOT-A15 的按住录音控制、G.722.1 解码和每实例 PCM 输出。协议细节及验证边界见 [RC802A 音频说明](../src-tauri/src/devices/tcl_rc802a/README.md)。
-
-RC902N 与 RC902V 通过 `AB5E0001` Google ATVV BLE GATT 服务以 HTT (`0x03`) 模式接入各自 `A` 键（`tcl-rc902n.assistant` / `tcl-rc902v.assistant`）语音，仅支持按住说话、松手停止，复用 `xiaomi_remote::voice` 的实例级蓝牙工作线程与虚拟麦克风输出。协议细节及验证边界见 [RC902N 音频说明](../src-tauri/src/devices/tcl_rc902n/README.md) 与 [RC902V 音频说明](../src-tauri/src/devices/tcl_rc902v/README.md)。
-
-## 投影仪语音遥控器（按键 HID 已采集，音频待接入）
-
-| 品牌 / 型号     | 前端目录                              | Rust 入口                                | 硬件匹配条件              | 输入状态                                                               | 语音   |
-| --------------- | ------------------------------------- | ---------------------------------------- | ------------------------- | ---------------------------------------------------------------------- | ------ |
-| Hisense RCF3B65 | `src/devices/hisense-rcf3b65-remote/` | `src-tauri/src/devices/hisense_rcf3b65/` | `DEV_VID&01109B_PID&3837` | 18 个正面按键已采集（`0x01` / `0x6F` 九字节）                          | 待接入 |
-| 斐讯 DB1-R      | `src/devices/phicomm-db1-r-remote/`   | `src-tauri/src/devices/phicomm_db1_r/`   | `DEV_VID&01005D_PID&0001` | 12 个正面按键已采集（`0x01` 九字节 / `0x02` 三字节，红外 TV 键已移除） | 待接入 |
-| OnePlus RC-001A | `src/devices/oneplus-rc-001a-remote/` | `src-tauri/src/devices/oneplus_rc_001a/` | `DEV_VID&012B31_PID&4858` | 13 个正侧按键已采集（`0x01` 九字节 / `0x03` 三字节）                   | 待接入 |
+RC902N/V 共用硬件候选身份，读取 GATT 识别后只更新型号，不重算已发现实物 ID。

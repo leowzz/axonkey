@@ -1,6 +1,8 @@
 # TCL RC902V 图稿交接
 
-状态：外观与精确热区草稿，全部输入待采集；尚未启用运行时设备支持。
+> **已转正归档**：运行时以 [`public/device-descriptors/tcl-rc902v.svg`](../../public/device-descriptors/tcl-rc902v.svg) 为准（已接入 27 键 HID 与 ATVV HTT 语音，见 [RC902V 说明](../../src-tauri/src/devices/tcl_rc902v/README.md)）；同目录 [tcl-rc902v.svg](tcl-rc902v.svg) 保留作为草稿回归夹具。
+
+历史状态（2026-11 草稿阶段）：外观与精确热区草稿，全部输入待采集；尚未启用运行时设备支持。
 
 图稿：[tcl-rc902v.svg](tcl-rc902v.svg)。品牌 TCL、型号 RC902V 和匹配条件均由用户提供，外观依据 2026-11-11 本轮正面实拍。
 

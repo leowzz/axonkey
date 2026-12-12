@@ -5,16 +5,11 @@
 See the [architecture decision records](adr/README.md) for the trade-offs behind
 long-lived design choices.
 
-Axonkey uses device integrations to manage supported models and independent
-physical-device instances. See [device integration](DEVICE_INTEGRATION.md) for
-discovery, binding, and runtime contracts. The detailed input and voice paths
-below describe the RC003 integration.
+Axonkey uses device integrations to manage 16 bundled SVG device models (plus cloud-synced and local `custom-devices/` descriptors) and independent physical-device instances. See [device integration](DEVICE_INTEGRATION.md) for discovery, binding, and runtime contracts, and [device directory](DEVICE_DIRECTORY.md) for the full module map. The detailed input and voice paths below use the RC003 integration as a concrete example.
 
-Issue #58 的内置设备描述实现见 [SVG 设备描述协议](DEVICE_DESCRIPTOR_SVG.md)。SVG
-描述设备类型、报告布局和能力；实例绑定、平台权限、驱动句柄、用户映射及语音后端仍由应用管理。
+内置与动态扩展设备描述实现见 [SVG 设备描述协议](DEVICE_DESCRIPTOR_SVG.md)（`axonkey.device/1`）。SVG 描述设备类型、报告布局和能力；实例绑定、平台权限、驱动句柄、用户映射及语音后端仍由应用管理。
 
-手机端已通过 [Mobile Host](../src-tauri/src/mobile_host/mod.rs) 接入，见[手机协议](MOBILE_PROTOCOL_V1.md)。
-统一输入源抽象仍是[设计提案](adr/0003-transport-independent-device-input.md)；下面以 RC003 为例。
+手机端已通过 [Mobile Host](../src-tauri/src/mobile_host/mod.rs) 接入，见 [手机协议 v1](MOBILE_PROTOCOL_V1.md)（`axonkey.mobile/1`）。统一输入源抽象仍是 [设计提案](adr/0003-transport-independent-device-input.md)；下面以 RC003 为例说明核心输入与语音链路，并补充其余平台子系统。
 
 ```text
 Windows
@@ -139,3 +134,36 @@ Platform resources remain split between `tauri.windows.conf.json` and
 from the pinned source before Tauri embeds them; the app invokes the macOS
 Installer engine with explicit administrator authorization and refreshes the
 audio service afterward.
+
+## Additional Core Subsystems
+
+### Unified Native Storage (`app_data_dir`)
+
+Desktop persistence is consolidated in Tauri's `app_data_dir` rather than relying on WebView `localStorage` (see [ADR 0005](adr/0005-native-app-config-storage.md)):
+
+- `app-config.json` (`src-tauri/src/app_storage.rs`, `src/appStorage.ts`): unified key-value snapshot for system mouse profiles, global settings, saved behavior sequences, cloud sync metadata, and UI preferences; written atomically via `.tmp` + `sync_all` + `.bak` with `0600` permissions on Unix.
+- `device-instances.json`: managed device instances, physical bindings, per-instance profiles (including `quick` / `promptMode` profiles and per-application bindings), audio gain, and OLED display settings.
+- `custom-devices/`: locally captured and validated `axonkey.device/1` `.svg` descriptors (and optional `.md` notes), hot-loaded with highest priority over cloud and bundled descriptors (`src-tauri/src/devices/descriptor_registry.rs`).
+- `cloud-device-descriptors.json`: persisted cloud-synced SVG descriptors.
+- `relay-session.json` (`src-tauri/src/relay.rs`): Relay refresh token and account metadata (access token stays in memory only).
+- `usage.sqlite3` (`src-tauri/src/library_usage.rs`): local behavior-library usage telemetry queue and audio session duration log.
+
+### Overlay Windows & Quick Mode
+
+Axonkey hosts pre-warmed, non-activating top-most overlay windows that never steal focus from the foreground application:
+
+- **Quick Interaction Overlay & Configurator** (`src-tauri/src/quick_overlay.rs`, `src-tauri/src/input_service/quick_mode.rs`, `src/components/QuickOverlay.tsx`, `src/components/QuickOverlayConfigurator.tsx`): one-shot modal profile execution (see [ADR 0004](adr/0004-quick-interaction-overlay-profiles.md)). Both the runtime overlay and the standalone configurator compute layouts (`panel`, `matrix`, `controller`, `mouse`) via `buildQuickOverlayView()` in `src/components/quickOverlayModel.ts` and share `QuickOverlaySurface.tsx`; the configurator edits only `TriggerBehaviors.click` while preserving double-click/long-press data.
+- **Clipboard History HUD** (`src-tauri/src/clipboard_history.rs`, `src/components/ClipboardHud.tsx`): reuses the `quick-overlay` non-activating native window (`420×460`) for in-memory MRU clipboard history browsing and password-manager-filtered paste/copy (see [ADR 0008](adr/0008-clipboard-history-quick-overlay.md)).
+- **Profile Switch & Recording Overlays** (`src-tauri/src/profile_switch_overlay.rs`, `src-tauri/src/recording_overlay.rs`): transient HUD indicators for profile switches and active voice recording.
+
+### New-Device Capture Engine & Local Custom Descriptors
+
+`src-tauri/src/device_capture/{mod,candidates,session,compiler}.rs` and `src/devices/capture/` implement candidate HID/PnP/GATT enumeration, 3-tier safety classification (`safe` / `caution` / `blocked`), Windows Quarbor attach/detach with safe restoration, idle-baseline & high-frequency stream noise isolation, raw press/release sampling, collision detection, `axonkey.device/1` compilation, and hot-reload into `descriptor_registry.rs`. The same engine powers both the desktop "Adapt New Device" workbench and `axonkey-cli capture`.
+
+### Agent CLI IPC (`cli_ipc` & `axonkey-cli`)
+
+`src-tauri/src/bin/axonkey-cli.rs` communicates with the running desktop app over local IPC (`src-tauri/src/cli_ipc.rs`), launching a background instance on demand when the app is closed. The UI owns config validation, persistence, and native snapshot application; `axonkey-cli capture` runs directly in the CLI process without requiring the desktop UI.
+
+### Relay Cloud Sync, Presets & Library Usage
+
+`src-tauri/src/relay.rs` and `src/cloud/` connect to Relay (`https://relay.wleo.cn/api`) for optional account auth (Cap HashWX + email/SMS OTP), manual/auto config sync, cloud behavior library & community sharing (with strict filtering against `runCommand`/`httpRequest`/`quickOverlay`/`clipboardOverlay`), and cloud device preset profiles materialized as independent local copies (see [ADR 0006](adr/0006-cloud-device-preset-profiles.md), [ADR 0007](adr/0007-command-http-clipboard-behaviors-and-library-ia.md), and [Cloud Sync](CLOUD_SYNC.md)).

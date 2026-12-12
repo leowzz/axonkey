@@ -1,5 +1,7 @@
 # G17 Touch (`最丐17+4TPRO机械键盘`) 图稿与设备描述交接
 
+> **已转正归档**：运行时以 [`public/device-descriptors/g17-touch.svg`](../../public/device-descriptors/g17-touch.svg) 为准，本文保留作为图稿与硬件契约历史交接记录。
+
 状态：正式描述符已内置（[`public/device-descriptors/g17-touch.svg`](../../public/device-descriptors/g17-touch.svg)），配套 CH552G Raw HID 固件源码位于 [`tools/ch552-g17touch/`](../../tools/ch552-g17touch/README.md)。
 
 ## 身份匹配

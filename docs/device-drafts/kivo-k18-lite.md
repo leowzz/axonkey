@@ -1,5 +1,7 @@
 # Kivo K18 Lite 图稿与设备描述交接
 
+> **已转正归档**：运行时以 [`public/device-descriptors/kivo-k18-lite.svg`](../../public/device-descriptors/kivo-k18-lite.svg) 为准，本文保留作为图稿与硬件契约历史交接记录。
+
 状态：正式描述符已内置（运行时资源为 [`public/device-descriptors/kivo-k18-lite.svg`](../../public/device-descriptors/kivo-k18-lite.svg)）。品牌 `Kivo`、型号 `K18 Lite`（基于 YD-RP2040 定制固件）及协议规范由仓库 `tools/rp2040-k18` 固件契约冻结；俯视几何依据实拍照片校正透视制作，不带键帽手写贴纸文案，统一按行从左至右编号为 `K01` 至 `K18`。
 
 ## 身份匹配

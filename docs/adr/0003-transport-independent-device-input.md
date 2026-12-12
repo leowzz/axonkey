@@ -1,8 +1,10 @@
 # 传输无关的设备输入与会话
 
-状态 `proposed`（仅设计，尚未实施）
+状态 `proposed`（远期统一输入源提案，尚未实施；手机端已另行通过 `axonkey.mobile/1` 落地，见下方说明）
 
 对应 [Issue #58](https://github.com/leowzz/axonkey/issues/58)，详见[设备输入源设计](../DEVICE_INPUT_SOURCES.md)。
+
+> **进展补注**：手机动态触控面板与触控板需求已先行通过独立的局域网 TLS WebSocket 协议 **`axonkey.mobile/1`** 实现（见 [手机协议 v1](../MOBILE_PROTOCOL_V1.md) 与 `src-tauri/src/mobile_host/`），不要求升级到 `axonkey.device/2` 或改写现有物理设备描述符。本 ADR 继续保持 `proposed`，用于记录未来跨传输统一抽象的设计取舍。
 
 ## 背景
 
@@ -23,7 +25,7 @@
 
 新草案使用 `axonkey.device/2` 与 `urn:axonkey:device:2`。输入 source 的 union 和独立音频能力扩大了解析契约，采用新主版本使旧应用明确拒绝启用，而非静默忽略必需能力。
 
-v1 与 v2 解析到相同内部模型。六份现有 v1 SVG、稳定 ID、`legacy-key` 和已有配置保持兼容，不要求立即重写设备文件或报告引擎。旧语音描述适配到内部音频能力，新的音频输入允许没有触发键。
+v1 与 v2 解析到相同内部模型。现有全部内置 v1 SVG（当前已扩展至 16 份）、稳定 ID、`legacy-key` 和已有配置保持兼容，不要求立即重写设备文件或报告引擎。旧语音描述适配到内部音频能力，新的音频输入允许没有触发键。
 
 ### 网络首版
 

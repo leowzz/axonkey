@@ -94,7 +94,7 @@ Windows 安装包使用 `src-tauri/windows/installer.nsi` 自定义模板：已�
 升级或同版本重装时不再显示“先卸载 / 不卸载”选择页，也不会调用旧版卸载程序。
 安装目录恢复、运行中程序检查和独立卸载入口仍由 Tauri 模板处理；WiX/MSI 迁移保留原有流程。
 卸载 Axonkey 时，会先调用随包驱动安装器的 `--uninstall-all` 并等待结束，再继续删除软件；无论驱动卸载成功、失败或取消授权，均不阻止软件卸载。
-模板基于 `tauri-cli-v2.11.4`，升级 Tauri CLI 时需同步检查上游模板变更。
+模板最初基于 `tauri-cli-v2.11.4` 并已合入 `tauri-cli-v2.12.4` 的 Restart Manager 运行中程序检测逻辑，升级 Tauri CLI 时需同步检查上游模板变更。
 
 `make build-macos` 使用同一版本校验，并生成当前架构的 `.app` 与 `.dmg`：
 

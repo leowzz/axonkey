@@ -2,7 +2,7 @@
 
 本约定面向后续遥控器、手柄、旋钮和自定义固件设备。设备首页是统一入口；每个实物设备拥有独立身份、配置和运行状态。编辑页面选中哪个设备，不决定后台监听哪个设备。
 
-新接入型号从[新设备接入流程](#新设备接入流程)开始。当前正式设备使用内置 `axonkey.device/1` SVG；网络设备、连续触摸和独立音频输入仍是[后续设计](DEVICE_INPUT_SOURCES.md)，不是已经可用的接入方式。协议字段见 [SVG 设备描述协议](DEVICE_DESCRIPTOR_SVG.md)，代码职责见[设备目录](DEVICE_DIRECTORY.md)。
+新接入型号从[新设备接入流程](#新设备接入流程)开始。当前正式设备使用 `axonkey.device/1` SVG（16 款内置描述符 + 云端同步 + 本机 `custom-devices/` 热加载）；手机端通过独立的 [手机协议 v1](MOBILE_PROTOCOL_V1.md)（`axonkey.mobile/1`）接入；通用网络设备、连续触摸和独立音频输入统一抽象仍是 [后续设计](DEVICE_INPUT_SOURCES.md)。协议字段见 [SVG 设备描述协议](DEVICE_DESCRIPTOR_SVG.md)，代码职责见 [设备目录](DEVICE_DIRECTORY.md)。
 
 ## 用户流程
 
@@ -27,10 +27,9 @@
 | 配置文件 | 某实例的映射与当前激活配置 | 不能按型号共享 activeProfileId |
 | 后台会话 | 打开句柄、协议状态、手势状态、动作队列、取消信号 | 不能由页面组件拥有 |
 
-系统鼠标仍是现有的系统级输入源，当前不按物理鼠标区分。RC003 语音由
-`AudioServiceManager` 按实例维护，实例配置保存自己的增益和启用状态；Windows 固定输出到
-Quarbor Virtual Microphone，macOS 固定输出到 MiRemoteV 2ch，不提供输出设备选择。旧设置页和
-Windows A15 录音保留兼容服务。Windows 和 macOS 的实例语音连接均按绑定蓝牙地址筛选。
+系统鼠标仍是现有的系统级输入源，当前不按物理鼠标区分。遥控器语音由
+`AudioServiceManager` 按实例维护，实例配置保存自己的增益和启用状态（CMIOT-A15 在 Windows/macOS 亦按实例通道维护录音控制与解码）；Windows 固定输出到
+Quarbor Virtual Microphone，macOS 固定输出到 MiRemoteV 2ch，不提供输出设备选择。旧设置页保留全局兼容语音入口。Windows 和 macOS 的实例语音连接均按绑定蓝牙地址筛选。
 macOS 在已连接外设列表、扫描发现和断线重连中使用同一地址检查，不按名称或列表顺序代替实物身份；
 实例缺少有效地址时要求重新绑定。CoreBluetooth 的公开 UUID 不等于蓝牙地址，当前通过运行时检查的
 `retrieveAddressForPeripheral:` 查询实际地址（未公开接口，[Bleak 的 `use_bdaddr`](https://github.com/hbldh/bleak/blob/develop/bleak/backends/corebluetooth/scanner.py) 也采用此方式）；
@@ -256,23 +255,24 @@ python -m http.server 8766 --bind 127.0.0.1
 
 人工核对与特殊协议补充仍需满足以下要求：样本覆盖按下、释放、中立、组合、长按/重复、轴或摇杆边界，以及断连时的状态释放（退出采集会话或关闭管道前必须发送 `ResetInput` 清空按下状态）。
 
-身份规则保留所有 AND/OR 条件，并验证能命中目标和排除相近型号。以 RC802A 为例，用户给出的 VID/PID、`0x2A24` 包含 `BT_RC802A`、`0x2A29` 包含 `TCL` 必须同时满足；当前运行时尚未实现该组 GATT 联合匹配，不能只填 VID/PID 就启用，也不能把 `ak:pending-identity` 当作可执行规则。
+身份规则保留所有 AND/OR 条件，并验证能命中目标和排除相近型号。运行时已支持通过 `ak:match` 的 `information-required="true"`、`model-contains`（`0x2A24`）、`manufacturer-contains`（`0x2A29`）与 `software-contains`（`0x2A28`）执行联合 GATT 匹配（例如已正式接入的 TCL RC802A / RC902N / RC902V）；草稿阶段的 `ak:pending-identity` 仅作待接入记录，不能当作可执行规则。
 
 按 [v1 协议](DEVICE_DESCRIPTOR_SVG.md)补全 `ak:identity`、`ak:reports`、每个输入的 source、原始转发策略及已验证的平台要求。只有确实存在旧配置时才填写 `legacy-key`；没有旧配置的新设备直接使用稳定 ID。
 
 麦克风图标只表示有一个按键。语音须另采集触发、控制与音频报告，确认格式、分片、采样率和平台链路后才声明 `ak:voice`。标准报告使用通用引擎现有编码；确需新厂商解码时扩展共享编码或内置白名单 engine，并用真实样本测试，不新建型号专用按键表或回退到相似设备。平台传输、权限、驱动和音频输出仍由应用实现。
 
-### 4. 转为正式描述符并注册
+### 4. 本机热加载试用与转为内置描述符
 
-完成实际协议与匹配规则后，把草稿整理成完整 v1 描述符，移入 `public/device-descriptors/<name>.svg`；清除制作状态和待接入记录，保留稳定 ID、图形与区域。草稿校验器不用于正式描述符，且当前运行时不是依靠 `draft` 标记隔离草稿；仅删除标记不能完成接入。
+完成采样并编译出通过校验的正式 `axonkey.device/1` SVG 后，有两条使用路径：
 
-当前内置流程仍需以下登记，不支持用户随意放入 SVG 后自动启用：
+- **本机自定义热加载（无需改代码）**：通过桌面端「适配新设备」工作台“放入本机并测试”，或将通过校验的非草稿 SVG 放入 `app_data_dir()/custom-devices/`，后端 `descriptor_registry.rs` 会立即校验并热加载（优先级：**本机自定义 > 云端同步 > 内置兜底**），直接出现在设备首页进行绑定与映射；也可上传至云端控制台供其他客户端动态同步（缓存于 `cloud-device-descriptors.json`）。
+- **合入仓库成为内置支持包**：把完整 v1 描述符移入 `public/device-descriptors/<name>.svg`，清除草稿状态与待接入记录，并完成以下双端登记：
 
 | 入口 | 新型号需要做的事 |
 | --- | --- |
-| `src-tauri/src/devices/descriptor_registry.rs` | 在 `KINDS`、`descriptor_for_kind` 及 `include_str!` 加载入口注册，使通用引擎读取该正式 SVG |
+| `src-tauri/src/devices/descriptor_registry.rs` | 在 `KINDS`、`bundled_descriptor_for_kind` 及 `include_str!` 加载入口注册，使通用引擎内置读取该 SVG |
 | `src/devices/<model>/` | 参考 [RC-313 定义](../src/devices/rc-313-remote/definition.ts)与[视图](../src/devices/rc-313-remote/view.ts)，通过 `createDescriptorView('<SVG 文件名，不含扩展名>')` 取得图形、输入与热区，提供薄的支持包定义和公开出口 |
-| `src/devices/types.ts`、`src/devices/integration/model.ts` | 增加 `DeviceKind`，把支持包加入 `supportPackages`；实例 `kind`、SVG 内 device ID 和文件名职责不同，明确对应关系 |
+| `src/devices/types.ts`、`src/devices/integration/model.ts` | 增加 `BuiltinDeviceKind`，把支持包加入 `supportPackages`；实例 `kind`、SVG 内 device ID 和文件名职责不同，明确对应关系 |
 | `src-tauri/src/input_service/managed/` 与对应平台入口 | 核对发现、身份细分、绑定、驱动/权限、打开设备、报告传入通用引擎及输出链路；已有路径可覆盖时直接复用 |
 
 前端旧型号级 `registry.ts` / `pages.ts` 用于历史配置与设置页，不是所有新实例型号都要添加的新注册入口。只有对应能力确实需要时才扩展，避免把设备接入重新做成一套专用页面。
@@ -296,11 +296,11 @@ node scripts/generate-device-descriptors.mjs --check
 - 在最小与常用窗口尺寸检查选键、拖入、排序、编辑、删除、长内容滚动和触发方式切换后的独立保存。
 - 按目标系统分别记录驱动、权限、独占、原始转发与语音实测结果；macOS 通过不能代替 Windows 验收。尚未支持或尚未实测的能力如实注明。
 
-保留同名交接记录，更新正式 SVG 地址、已完成项、测试结果和剩余事项。RC802A 当前仍处于图稿与热区阶段，不能因示例图完整而标记为已集成设备。
+保留同名交接记录，在头部标注已转正及正式 SVG 地址，并更新测试结果和剩余事项（例如 [TCL RC802A 交接记录](device-drafts/tcl-rc802a.md) 与 [RC802A 音频说明](../src-tauri/src/devices/tcl_rc802a/README.md)）。
 
 ## 验证命令
 
-以下常规检查在仓库根目录运行；标注硬件的命令针对现有蓝牙手柄，新型号另用自身的协议样本与实机测试验收。
+以下常规检查在仓库根目录运行；标注硬件的命令针对现有蓝牙手柄或 RC003，新型号另用自身的协议样本与实机测试验收。
 
 ```sh
 npm run generate:devices
@@ -314,47 +314,6 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib connected_controller_exclu
 cargo test --manifest-path src-tauri/Cargo.toml --lib connected_controller_binding_lifecycle -- --ignored --nocapture
 # 已配对设备可保持休眠；只读取配对列表，不连接或注入动作。
 cargo test --manifest-path src-tauri/Cargo.toml --lib paired_devices_in_native_snapshot -- --ignored --nocapture
-```
-
-## 本次验证记录（2026-10-25）
-
-- `npm run build` 通过。
-- `cargo test --lib input_service`：87 项通过；2 项硬件测试默认跳过，另行运行。
-- 真实 `045e:02e0` 蓝牙手柄：8 秒读取并解码 1,188 份报告；独立运行的生命周期测试通过绑定、重复绑定拒绝、旧 revision 拒绝、暂停/恢复、服务重建后找回原绑定、移除与关闭。
-- 浏览器：两只同型号预览实例的配置隔离、配置切换、刷新持久化、SVG 选键与键盘操作；980×680 / 1180×820 无横向溢出，实际滚动可到达底部。
-- 旧设备映射与工作流编辑相关测试通过。旧配置/备份测试有 9 项失败；通过临时导出未修改的 HEAD 重跑，确认基线存在相同失败，主要是仍按两个型号编写的测试与已有三个型号注册不一致。本次未改动这些旧模型与测试。
-- Windows 交叉检查受本机缺少 Windows C SDK（`assert.h`）阻断，未做 Windows 实机验证。macOS 完整 app 打包受已有音频安装包资源缺失阻断（`MiRemoteV2ch-Install.pkg`）；原生库与开发版启动、真实 HID 服务验证不依赖该安装包。
-- 新手柄的共享输入读取已验证；独占阻断效果、实际动作注入、主键与摇杆按下等全部控件逐项实机验收仍需后续补充。现有协议样本与手势测试不能替代每个平台的硬件验收。
-
-### 已配对设备离线展示
-
-- 本机系统配对列表读取通过；原生快照中的手柄、RC003 在线 HID 与配对记录各合并为一个设备，读取列表不会自动建立实例或启动监听。
-- Rust 回归覆盖同型号独立身份、断连/重连/取消配对、地址格式兼容、离线绑定、旧实例配对身份补充与保存；React 回归覆盖离线卡片、重连原位更新、离线选择和暂停状态下仍显示未连接。
-- Windows 配对查询模块通过 `x86_64-pc-windows-msvc` 独立类型检查，尚未进行 Windows 实机配对/取消配对验收。系统没有提供 VID/PID 的配对记录不会按名字归类。
-
-Windows API 依据：[已配对设备选择器](https://learn.microsoft.com/en-us/uwp/api/windows.devices.bluetooth.bluetoothdevice.getdeviceselectorfrompairingstate)、[蓝牙设备厂商标识](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-deviceinterface-bluetooth-vendorid)。
-
-### 遥控器重连与工作区恢复
-
-- `npm run build` 通过；原生输入回归 93 项通过，前端与 macOS 适配回归 42 项通过。
-
-- 前一轮重连修复复现 macOS RC003 直接独占打开返回 `0xE00002C1`，共享读取正常。接回原生事件过滤后，实机打开成功；一分钟内收到 55 份真实报告，暂停后恢复监听成功。
-- 本轮进一步让 RC003 实例完整复用原输入服务，已通过 95 项原生输入回归、45 项前端及 macOS 适配回归与前端构建。新增回归覆盖旧共享配置的一次性迁移、原连续触发逻辑、按实例配置切换及过期实例输入停止分发。当前开发应用日志确认硬件映射生效，实例状态为 `exclusive`；完整动作输出及多只 RC003 同时输入仍需单独实机验证。
-- 硬件验证命令现在给全部遥控器按键配置“禁用”，不会更改用户配置或注入映射动作。不能使用空映射验证阻断，因为原实现会透传未配置按键。
-- 遥控器恢复三泳道与原配置菜单，浏览器验证复制配置保留序列、新建配置为空，以及 980×680 无横向溢出。手柄布局保持原状。
-- 同型号实例与配置隔离、配置切换行为的共享增删由 `test/instance-profiles.test.mjs` 验证。
-
-```sh
-node --test test/instance-profiles.test.mjs test/managed-device-discovery.test.mjs test/workflow-persistence.test.mjs test/profile-switch.test.mjs
-# 先退出其他正在监听的 Axonkey，再连接 RC003，检查原生句柄交接与暂停/恢复。
+# 连接 RC003 检查原生句柄交接与暂停/恢复（先退出其他正在监听的 Axonkey）。
 cargo test --manifest-path src-tauri/Cargo.toml --lib connected_remote_legacy_handoff -- --ignored --nocapture
-# 可选：在一分钟窗口内操作遥控器，核对真实输入报告。
-AXONKEY_TEST_INPUT_SECONDS=60 cargo test --manifest-path src-tauri/Cargo.toml --lib connected_remote_legacy_handoff -- --ignored --nocapture
 ```
-
-### 手柄单泳道布局
-
-- `npm run build` 通过；工作流持久化、动作转换与编辑、视口、选择、拖入删除、行为库及实例配置相关测试共 69 项通过。新增回归覆盖切换可见泳道时保留隐藏序列，以及切换前尚未派发的拖放事件仍写入原触发方式。
-- 浏览器验证手柄图选键、三个触发按钮、行为库拖入、泳道内排序、拖入删除、等待时间编辑、按键及配置隔离、新建空配置和刷新恢复。
-- 980×680、1180×820、1440×900 下均为单泳道与常驻行为库，无横向溢出；18 个动作的序列和行为库可滚动至末项，切换触发方式后恢复各泳道的滚动位置。
-- 本轮验证范围为编辑界面与配置持久化，未重新验收真实手柄输入、原生输出或 macOS Vibrancy 材质。

@@ -1,6 +1,6 @@
 # Interception 重连问题说明
 
-> 历史问题记录：v0.4.1 已改用 Quarbor HID，并提供旧驱动与 AxonkeyInterceptionFix 清理流程。当前链路见 [Windows 输入](./WINDOWS_INPUT.md)；下文的修复源码与命令对应[历史版本](https://github.com/leowzz/axonkey/tree/bae31327e3e976d3c22ae9d2b18aacc9fd58b703)。
+> **历史归档记录**：v0.4.1 已改用 Quarbor Universal HID 驱动，并在升级时提供旧 Interception 驱动与 `AxonkeyInterceptionFix` 清理流程；原 `v0.3.24-v0.3.31` 集成的测试指南已随历史分支退役。当前链路见 [Windows 输入](./WINDOWS_INPUT.md)；下文的修复源码与命令对应[历史版本](https://github.com/leowzz/axonkey/tree/bae31327e3e976d3c22ae9d2b18aacc9fd58b703)。
 
 Axonkey v0.3.31 及以前的 Windows 输入后端使用 Interception 1.0.1。该驱动存在断连后重新连接
 可能无法输入的已知问题，本页记录其现象、原因和恢复方法。
@@ -55,13 +55,11 @@ Axonkey 的 VID/PID 过滤、重新创建 context 或退出时清理过滤条件
 
 ## 集成方案
 
-本分支增加固定 v0.5.2 的 `interception-driver-fix` 源码集成，保持 `lockdown=no`。Windows 输入驱动安装流程会一并安装服务；已安装驱动的用户升级后会先看到可选增强提示，选择安装后才会请求授权。其补充系统对象链接的思路来自上游，不能据此认定本文历史问题已经修复。需要 Windows 实机测试并验证重启后的回滚，步骤见[重连兼容修复验证指南](./INTERCEPTION_FIX_TESTING.md)。
+当年的 `feat/interception-reconnect-fix` 分支曾集成固定 v0.5.2 的 `interception-driver-fix` 源码，保持 `lockdown=no`。Windows 输入驱动安装流程曾一并安装服务；已安装驱动的用户升级后会先看到可选增强提示，选择安装后才会请求授权。其补充系统对象链接的思路来自上游，不能据此认定本文历史问题已经修复。该方案已在 v0.4.1 迁移至 Quarbor Universal 后完全退役，相关源码与脚本不再包含在当前仓库中。
 
 ### 修复原理
 
-`interception-driver-fix` 在 Windows 内核对象命名空间中创建类设备名称的符号链接。
-当前集成的具体实现见 [`src/core.hpp`](../third_party/interception-driver-fix/src/core.hpp)，
-默认配置见 [`scripts/interception-fix.ps1`](../scripts/interception-fix.ps1)。
+`interception-driver-fix` 在 Windows 内核对象命名空间中创建类设备名称的符号链接（历史源码曾位于 `third_party/interception-driver-fix/src/core.hpp` 与 `scripts/interception-fix.ps1`，现已从当前分支移除，可在上述历史提交查阅）。
 `keyboard-symlinks=1000` 和 `pointer-symlinks=1000` 对应以下链接：
 
 ```text
@@ -105,5 +103,4 @@ Interception 的 `keyboard.sys`、`mouse.sys` 文件。
 [上游 RC003 用户反馈](https://github.com/hygorostrowskij/interception-driver-fix/issues/1)
 报告了安装后按键恢复、睡眠唤醒后可重连的结果。这提供了个案依据，
 当前 Axonkey 集成仍未完成完整 Windows 实机验收。
-该方案影响系统级键盘和鼠标类设备名称，验收时需同时检查 RC003、普通键盘和鼠标，
-并验证卸载重启后的状态；具体步骤见[验证指南](./INTERCEPTION_FIX_TESTING.md#验收清单)。
+该方案影响系统级键盘和鼠标类设备名称，现已由按实例绑定的 Quarbor Universal 驱动替代（参见 [ADR 0001](adr/0001-windows-rc003-input-by-device-instance.md)）。
