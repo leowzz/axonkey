@@ -1,6 +1,6 @@
 # Architecture
 
-[交互式 3D 架构图](architecture-3d.html)（下载后用浏览器打开，基于 v1.9.27 的源码快照）。
+[交互式 3D 架构图](architecture-3d.html)（下载后用浏览器打开，基于 v1.9.27 的源码快照）。Three.js 已内嵌，可离线使用。仅在更新内嵌库时，安装仓库依赖后执行 `npm install --prefix .build/axonkey-3d --no-save --ignore-scripts three@0.180.0` 和 `node scripts/bundle-architecture-three.mjs`；图的内容和交互直接编辑 HTML 中的第二个脚本。
 
 See the [architecture decision records](adr/README.md) for the trade-offs behind
 long-lived design choices.
