@@ -11,13 +11,13 @@
 
     /* Single light wash softens dark desktop wallpaper across all views. */
     --surface-canvas: rgb(255 255 255 / 38%);
-    --surface-sidebar: rgb(255 255 255 / 22%);
-    --surface-panel: rgb(255 255 255 / 56%);
+    --surface-sidebar: rgb(255 255 255 / 44%);
+    --surface-panel: rgb(255 255 255 / 66%);
     --surface-subtle: rgb(15 23 42 / 4.5%);
     --surface-hover: rgb(15 23 42 / 7%);
     --surface-active: rgb(15 23 42 / 10%);
-    --surface-elevated: rgb(255 255 255 / 88%);
-    --surface-chrome: rgb(255 255 255 / 42%);
+    --surface-elevated: rgb(255 255 255 / 90%);
+    --surface-chrome: rgb(255 255 255 / 54%);
     --surface-slot: rgb(15 23 42 / 8%);
     --surface-track: rgb(15 23 42 / 14%);
 
@@ -26,8 +26,8 @@
     --border-strong: rgb(15 23 42 / 18%);
 
     --text-primary: #111318;
-    --text-secondary: #3f4654;
-    --text-muted: #5f6778;
+    --text-secondary: #2b3240;
+    --text-muted: #3b4455;
 
     --accent-soft: rgb(37 99 235 / 12%);
     --accent-tint: rgb(245 250 255 / 86%);
@@ -131,7 +131,7 @@
 
   .macos-vibrancy .settings-nav {
     border-radius: 0;
-    background: var(--surface-sidebar);
+    background: var(--surface-chrome);
   }
 
   .macos-vibrancy .mapping-active .behavior-current-panel {

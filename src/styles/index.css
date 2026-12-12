@@ -5,6 +5,8 @@
 
 @layer reset, tokens, base, shell, components, pages, vibrancy;
 
+@import 'sequential-workflow-designer/css/designer.css' layer(base.vendor);
+@import 'sequential-workflow-designer/css/designer-light.css' layer(base.vendor);
 @import './tokens.css';
 @import './themes.css';
 @import './base.css';

@@ -49,8 +49,6 @@ import { workflowLaneLayout, workflowUsesTriggerTabs } from './workflowLaneLayou
 import { MappingColumnSplitter } from './MappingColumnSplitter'
 import { WorkflowSplitPane } from './WorkflowSplitPane'
 import { SelectControl } from './SelectControl'
-import 'sequential-workflow-designer/css/designer.css'
-import 'sequential-workflow-designer/css/designer-light.css'
 import './WorkflowAxonkey.css'
 
 const translations: Record<string, string> = {

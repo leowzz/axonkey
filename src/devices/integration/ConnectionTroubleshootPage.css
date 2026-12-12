@@ -40,7 +40,7 @@
     padding: 5px 11px;
     border: 1px solid var(--line-strong);
     border-radius: 7px;
-    background: rgb(255 255 255 / 80%);
+    background: var(--surface-panel);
     color: var(--ink-secondary);
     font-size: 12.5px;
     font-weight: 500;
@@ -87,24 +87,24 @@
     padding: 13px 16px;
     border-radius: 12px;
     border: 1px solid var(--line);
-    background: rgb(255 255 255 / 78%);
+    background: var(--surface-panel);
     box-shadow: var(--shadow-card);
   }
 
   .troubleshoot-summary-card.is-conflict,
   .troubleshoot-summary-card.is-error {
     border-color: var(--state-danger-border);
-    background: rgb(254 242 242 / 92%);
+    background: var(--state-danger-bg);
   }
 
   .troubleshoot-summary-card.is-warning {
-    border-color: rgb(217 119 6 / 30%);
-    background: rgb(255 251 235 / 92%);
+    border-color: var(--state-warn-border);
+    background: var(--state-warn-bg);
   }
 
   .troubleshoot-summary-card.is-ok {
     border-color: var(--state-ok-border);
-    background: rgb(240 253 244 / 88%);
+    background: var(--state-ok-bg);
   }
 
   .troubleshoot-summary-scroll {
@@ -223,7 +223,7 @@
     padding: 4px 12px;
     border-radius: 7px;
     border: 1px solid var(--line-strong);
-    background: rgb(255 255 255 / 92%);
+    background: var(--surface-panel);
     color: var(--ink-secondary);
     font-size: 12.5px;
     font-weight: 500;
@@ -280,7 +280,7 @@
     padding: 13px 14px;
     border-radius: 12px;
     border: 1px solid var(--line);
-    background: rgb(255 255 255 / 76%);
+    background: var(--surface-panel);
     box-shadow: var(--shadow-card);
   }
 
@@ -367,11 +367,11 @@
     min-width: 0;
     padding: 9px 11px;
     border-radius: 8px;
-    background: rgb(24 28 36 / 3.5%);
+    background: var(--surface-subtle);
   }
 
   .troubleshoot-subrow.is-suspect {
-    background: rgb(254 242 242 / 78%);
+    background: var(--state-danger-bg);
     border: 1px solid var(--state-danger-border);
   }
 
@@ -460,11 +460,11 @@
     min-width: 0;
     padding: 10px 12px;
     border-radius: 9px;
-    background: rgb(24 28 36 / 3.2%);
+    background: var(--surface-subtle);
   }
 
   .troubleshoot-device-row.is-suspect {
-    background: rgb(254 242 242 / 82%);
+    background: var(--state-danger-bg);
     border: 1px solid var(--state-danger-border);
   }
 

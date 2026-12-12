@@ -9,7 +9,7 @@ import {
   Mouse,
   PanelLeftClose,
   PanelLeftOpen,
-  Radio,
+  Plus,
   Settings2,
   Sparkles,
   Sun,
@@ -119,7 +119,21 @@ export function AppSidebar({
         </div>
 
         <div className="ax-sidebar-group" role="group" aria-label="已接入设备">
-          {!collapsed && <span className="ax-sidebar-group-label">已接入设备</span>}
+          {!collapsed && (
+            <div className="ax-sidebar-group-head">
+              <span className="ax-sidebar-group-label">已接入设备</span>
+              <button
+                type="button"
+                className="ax-sidebar-group-action"
+                aria-label="适配新设备"
+                aria-current={activeSection === 'capture' ? 'page' : undefined}
+                title="适配新设备"
+                onClick={onOpenCapture}
+              >
+                <Plus size={13} strokeWidth={2} aria-hidden="true" />
+              </button>
+            </div>
+          )}
           {devices.map(device => {
             const isCurrent = activeSection === 'device' && activeDeviceId === device.id
             const DeviceIcon = device.isMouse ? Mouse : Gamepad2
@@ -139,17 +153,18 @@ export function AppSidebar({
               </button>
             )
           })}
-          <button
-            type="button"
-            className="ax-sidebar-item ax-sidebar-add"
-            aria-label="适配新设备"
-            aria-current={activeSection === 'capture' ? 'page' : undefined}
-            title="适配新设备"
-            onClick={onOpenCapture}
-          >
-            <Radio size={14} strokeWidth={1.8} aria-hidden="true" />
-            {!collapsed && <span className="ax-sidebar-item-label">适配新设备</span>}
-          </button>
+          {collapsed && (
+            <button
+              type="button"
+              className="ax-sidebar-item ax-sidebar-add"
+              aria-label="适配新设备"
+              aria-current={activeSection === 'capture' ? 'page' : undefined}
+              title="适配新设备"
+              onClick={onOpenCapture}
+            >
+              <Plus size={15} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+          )}
         </div>
       </nav>
 

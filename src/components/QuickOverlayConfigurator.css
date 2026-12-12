@@ -128,16 +128,16 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 12px;
+    gap: 10px;
     width: 100%;
     min-width: 0;
-    padding: 20px 24px;
+    padding: 14px 20px;
     box-sizing: border-box;
   }
 
   .quick-overlay-config-stage .ceramic-chassis {
     margin-block: 0;
-    padding: 14px 16px;
+    padding: 12px 14px;
   }
 
   .quick-overlay-config-stage .select-control {
@@ -235,7 +235,7 @@
 
   .quick-overlay-editor-key.is-idle:not(:disabled) {
     cursor: pointer;
-    background: rgb(255 255 255 / 60%);
+    background: var(--surface-subtle);
   }
 
   .quick-overlay-editor-key:not(:disabled):hover,
@@ -315,7 +315,7 @@
     padding: 4px 10px;
     border: 1px solid var(--line);
     border-radius: 7px;
-    background: rgb(255 255 255 / 72%);
+    background: var(--surface-panel);
     color: var(--ink-secondary);
     font-size: 12px;
     font-weight: 600;
@@ -393,7 +393,7 @@
   .quick-overlay-step {
     width: 158px;
     padding-inline-end: 24px;
-    background: rgb(255 255 255 / 92%);
+    background: var(--surface-panel);
     text-align: left;
     cursor: pointer;
     touch-action: none;
@@ -562,8 +562,8 @@
   .quick-overlay-prompt-notice {
     padding: 9px 11px;
     border-radius: 9px;
-    border: 1px solid rgb(245 158 11 / 38%);
-    background: rgb(254 243 199 / 68%);
+    border: 1px solid var(--state-warn-border);
+    background: var(--state-warn-bg);
     color: var(--state-warn-strong);
     font-size: 12px;
     line-height: 1.45;
@@ -800,5 +800,51 @@
     border-color: var(--blue-border);
     color: var(--blue);
     background: var(--accent-tint);
+  }
+
+  @media (max-height: 740px) {
+    .quick-overlay-config-body {
+      padding: 8px 12px;
+      gap: 10px;
+    }
+
+    .quick-overlay-config-stage {
+      padding: 8px 14px;
+      gap: 8px;
+    }
+
+    .quick-overlay-config-stage .ceramic-chassis {
+      padding: 8px 12px;
+    }
+
+    .quick-overlay-config-stage .ceramic-panel-main,
+    .quick-overlay-config-stage .ceramic-row {
+      gap: 6px;
+    }
+
+    .quick-overlay-config-stage .ceramic-chassis.is-panel .ceramic-key {
+      min-height: 44px;
+      padding: 5px 9px;
+    }
+
+    .quick-overlay-config-stage .ceramic-chassis.is-panel .ceramic-cross-well {
+      grid-template-rows: repeat(3, minmax(42px, auto));
+      gap: 5px;
+      padding: 6px;
+    }
+
+    .quick-overlay-track {
+      padding: 8px 14px;
+    }
+
+    .quick-overlay-track-scroll {
+      padding-block: 5px 4px;
+    }
+
+    .quick-overlay-step,
+    .quick-overlay-step-add {
+      min-height: 42px;
+      padding: 5px 8px;
+    }
   }
 }

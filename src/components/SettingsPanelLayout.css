@@ -9,13 +9,12 @@
   .settings-side-panel .settings-layout {
     min-width: 0;
     min-height: 0;
-    grid-template-columns: 200px minmax(0, 1fr);
   }
 
   .settings-side-panel .settings-panels {
     min-width: 0;
     min-height: 0;
-    padding: 24px 32px 40px;
+    padding: 20px 28px 36px;
     overflow: auto;
     overscroll-behavior: contain;
   }
@@ -28,7 +27,7 @@
   }
 
   .settings-side-panel .settings-form-row {
-    grid-template-columns: 132px minmax(0, 1fr);
+    grid-template-columns: 124px minmax(0, 1fr);
     gap: 12px;
   }
 

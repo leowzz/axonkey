@@ -344,19 +344,24 @@
     color: var(--muted);
     font-size: 12.5px;
   }
-  @media (max-width: 1140px) {
+  @media (max-width: 1240px) {
     .application-profile-toolbar {
-      gap: 6px 10px;
+      gap: 6px 8px;
     }
     .application-edit-target,
+    .application-edit-profile,
     .application-auto-switch {
-      gap: 6px;
+      gap: 5px;
     }
     .application-select-trigger {
-      width: 140px;
+      width: 132px;
     }
     .application-profile-toolbar .application-profile-select {
-      width: 124px;
+      width: 116px;
+    }
+    .application-preset-button,
+    .application-quick-overlay-button {
+      padding: 0 8px;
     }
   }
 

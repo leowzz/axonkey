@@ -640,29 +640,32 @@
     padding: 0 10px;
   }
 
-  /* Settings categories keep navigation separate from the active content. */
+  /* Settings categories sit in a crisp top segmented bar, avoiding a second sidebar. */
   .settings-layout {
-    display: grid;
-    flex: 1;
-    min-height: 0;
-    grid-template-columns: 204px minmax(0, 1fr);
-    gap: 0;
-    align-items: stretch;
-  }
-  .settings-nav {
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    padding: 14px 10px;
-    border-right: 1px solid var(--border-hairline);
-    background: var(--surface-canvas);
+    flex: 1;
+    min-height: 0;
+    gap: 0;
+  }
+  .settings-layout > .settings-nav {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+    gap: 4px;
+    padding: 8px 24px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-hairline);
+    background: var(--surface-chrome);
   }
   .settings-nav > button {
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    gap: 9px;
-    min-height: 32px;
-    padding: 0 10px;
+    gap: 7px;
+    min-height: 30px;
+    padding: 0 11px;
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
@@ -676,12 +679,12 @@
       background-color 0.14s ease;
   }
   .settings-nav > button:hover {
-    background: var(--surface-subtle);
+    background: var(--surface-hover);
     color: var(--ink);
   }
   .settings-nav > button[aria-current='page'] {
-    background: var(--blue-soft);
-    color: var(--blue);
+    background: var(--accent-soft);
+    color: var(--accent-text);
     font-weight: 600;
     box-shadow: none;
   }
@@ -690,13 +693,14 @@
     outline-offset: 2px;
   }
   .settings-nav-back {
-    margin-bottom: 8px;
+    margin-right: 6px;
     color: var(--muted);
   }
   .settings-nav-back:hover {
     color: var(--ink);
   }
   .settings-panels {
+    flex: 1;
     min-width: 0;
     min-height: 0;
     overflow-y: auto;
@@ -720,20 +724,13 @@
     margin-top: 14px;
     margin-bottom: 0;
   }
-  @media (max-width: 1000px) {
-    .settings-layout {
-      grid-template-columns: 184px minmax(0, 1fr);
-      gap: 0;
-    }
-  }
   @media (max-width: 700px) {
-    .settings-layout {
-      grid-template-columns: 148px minmax(0, 1fr);
-      gap: 0;
+    .settings-layout > .settings-nav {
+      padding: 8px 14px;
     }
     .settings-nav > button {
       gap: 6px;
-      padding: 0 8px;
+      padding: 0 9px;
       font-size: 12.5px;
     }
   }
@@ -816,10 +813,10 @@
   }
   .settings-form-page .settings-panels .settings-form-row,
   .device-settings-drawer-panel .settings-form-row {
-    grid-template-columns: 132px minmax(0, 1fr);
+    grid-template-columns: 124px minmax(0, 1fr);
     align-items: center;
     gap: 12px;
-    min-height: 46px;
+    min-height: 44px;
     padding: 9px 16px;
   }
   .settings-form-page .settings-panels .settings-form-row + .settings-form-row,
@@ -828,10 +825,16 @@
   }
   .settings-form-page .settings-panels .settings-form-label,
   .device-settings-drawer-panel .settings-form-label {
-    text-align: left;
+    text-align: right;
     font-size: 13px;
     font-weight: 500;
-    color: var(--ink);
+    color: var(--ink-secondary);
+  }
+  .settings-control-tail {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: nowrap;
   }
   .settings-device-fields {
     gap: 0;

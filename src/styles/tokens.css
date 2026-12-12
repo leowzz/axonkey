@@ -40,12 +40,13 @@
     /* Text hierarchy (WCAG AA compliant) */
     --text-primary: #111318;
     --text-secondary: #4b5262;
-    --text-muted: #6e7687;
+    --text-muted: #5a6375;
     --text-on-accent: #ffffff;
 
     /* Accent (restrained single electric blue) */
     --accent: #2563eb;
     --accent-hover: #1d4ed8;
+    --accent-text: var(--accent);
     --accent-soft: rgb(37 99 235 / 9%);
     --accent-soft-hover: rgb(37 99 235 / 14%);
     --accent-tint: #f5f9ff;
@@ -53,7 +54,7 @@
     --accent-ring: rgb(37 99 235 / 14%);
 
     /* Semantic states */
-    --state-ok: #15803d;
+    --state-ok: #136f34;
     --state-ok-bright: #16a34a;
     --state-ok-soft: rgb(21 128 61 / 10%);
     --state-ok-bg: #f0fdf4;

@@ -29,8 +29,9 @@
     --text-muted: #767f91;
     --text-on-accent: #ffffff;
 
-    --accent: #3b82f6;
-    --accent-hover: #60a5fa;
+    --accent: #2563eb;
+    --accent-hover: #3b82f6;
+    --accent-text: #60a5fa;
     --accent-soft: rgb(59 130 246 / 15%);
     --accent-soft-hover: rgb(59 130 246 / 22%);
     --accent-tint: rgb(59 130 246 / 12%);
@@ -94,8 +95,9 @@
       --text-muted: #767f91;
       --text-on-accent: #ffffff;
 
-      --accent: #3b82f6;
-      --accent-hover: #60a5fa;
+      --accent: #2563eb;
+      --accent-hover: #3b82f6;
+      --accent-text: #60a5fa;
       --accent-soft: rgb(59 130 246 / 15%);
       --accent-soft-hover: rgb(59 130 246 / 22%);
       --accent-tint: rgb(59 130 246 / 12%);

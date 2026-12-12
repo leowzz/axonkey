@@ -67,7 +67,8 @@ export function DeviceWorkspaceHeader({
 
   const moveOptionFocus = (step: number) => {
     const items = Array.from(
-      switcherRef.current?.querySelectorAll?.<HTMLButtonElement>('.device-workspace-switcher-option:not(:disabled)') ?? [],
+      switcherRef.current?.querySelectorAll?.<HTMLButtonElement>('.device-workspace-switcher-option:not(:disabled)') ??
+        [],
     )
     if (items.length === 0) return
     const active = typeof document !== 'undefined' ? (document.activeElement as HTMLButtonElement) : null
@@ -76,17 +77,22 @@ export function DeviceWorkspaceHeader({
       0,
       items.findIndex(item => item.getAttribute('aria-selected') === 'true'),
     )
-    const nextIndex =
-      activeIndex < 0 ? fallbackIndex : (activeIndex + step + items.length) % items.length
+    const nextIndex = activeIndex < 0 ? fallbackIndex : (activeIndex + step + items.length) % items.length
     items[nextIndex]?.focus()
   }
 
   return (
     <header className="device-workspace-header">
       <div className="device-workspace-title">
-        <button type="button" className="device-workspace-back" aria-label="返回我的设备" onClick={onBackToDevices}>
+        <button
+          type="button"
+          className="device-workspace-back"
+          aria-label="返回我的设备"
+          title="返回我的设备"
+          onClick={onBackToDevices}
+        >
           <ArrowLeft size={15} />
-          我的设备
+          <span className="device-workspace-back-label">我的设备</span>
         </button>
         {canSwitch ? (
           <div

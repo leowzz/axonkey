@@ -280,7 +280,7 @@
     border: 1px solid var(--line);
     border-radius: 999px;
     padding: 5px 12px;
-    background: rgb(255 255 255 / 92%);
+    background: var(--surface-elevated);
     backdrop-filter: blur(8px);
     box-shadow: var(--shadow-card);
     color: var(--ink-secondary);
@@ -444,7 +444,7 @@
     padding: 14px 16px;
     border: 1px solid var(--line);
     border-radius: 10px;
-    background: rgb(248 250 252 / 92%);
+    background: var(--surface-subtle);
   }
   .managed-details-catalog-panel > * {
     flex-shrink: 0;
@@ -625,7 +625,7 @@
     padding: 18px 20px;
     border: 1px solid var(--line);
     border-radius: 12px;
-    background: rgb(248 250 252 / 92%);
+    background: var(--surface-subtle);
   }
   .managed-catalog-detail > * {
     flex-shrink: 0;
@@ -962,7 +962,7 @@
     font-weight: 500;
   }
   .macos-vibrancy .managed-device-grid .my-devices-card {
-    background: rgb(255 255 255 / 54%);
+    background: var(--surface-panel);
   }
   .macos-vibrancy .managed-integration-dialog {
     background: var(--surface-elevated);
@@ -971,13 +971,13 @@
   .macos-vibrancy .managed-catalog-detail,
   .macos-vibrancy .managed-details-catalog-panel {
     border-color: var(--border-hairline);
-    background: rgb(255 255 255 / 66%);
+    background: var(--surface-subtle);
   }
   .macos-vibrancy .managed-catalog-list-pane .managed-package:not([data-selected='true']) {
-    background: rgb(255 255 255 / 78%);
+    background: var(--surface-panel);
   }
   .macos-vibrancy .managed-model-link-card {
-    background: rgb(255 255 255 / 84%);
+    background: var(--surface-panel);
   }
   @media (max-width: 1100px) {
     .managed-hub {
@@ -1089,7 +1089,7 @@
     margin-top: 6px;
     padding: 8px 10px;
     border-radius: 6px;
-    background: rgb(255 255 255 / 80%);
+    background: var(--surface-panel);
     color: var(--state-danger-strong);
     font:
       12px/1.55 ui-monospace,
@@ -1142,7 +1142,7 @@
     border: 1px solid var(--line);
     border-radius: 8px;
     color: var(--blue);
-    background: rgb(255 255 255 / 72%);
+    background: var(--surface-panel);
     font-size: 12.5px;
     font-weight: 500;
     transition:
