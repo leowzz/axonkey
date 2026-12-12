@@ -1283,6 +1283,9 @@ struct Reader {
     local_pressed: HashSet<String>,
     actions: SyncSender<(Arc<ReaderConfig>, Vec<gesture::Execution>)>,
     reports: u64,
+    /// 键盘自带麦克风（咪鼠 MK17）：把厂商集合里的 mSBC 流解成 PCM 推给虚拟麦克风。
+    #[cfg(target_os = "windows")]
+    voice: Option<crate::mimouse_voice::capture::VoiceCapture>,
 }
 impl Reader {
     fn update_config(
@@ -1532,6 +1535,12 @@ impl Drop for Reader {
         self.config.cancel.store(true, Ordering::Release);
         self.holds.release_instance(&self.config.instance.id);
         self.quick_mode.lock().unwrap().reset();
+        #[cfg(target_os = "windows")]
+        if let InputReader::Hid(device) = &self.device {
+            if let Some(voice) = self.voice.as_mut() {
+                voice.close(device);
+            }
+        }
         if let (Some(oled), InputReader::Hid(device)) = (self.oled.take(), &self.device) {
             oled.shutdown_and_release(device);
         }
@@ -2534,6 +2543,22 @@ fn run(shared: Arc<Shared>) {
                                 instance.id.clone(),
                                 Arc::clone(&quick_mode),
                             );
+                            // 咪鼠 MK17 的麦克风不暴露成系统录音设备，音频只走厂商集合
+                            // 的 mSBC 流。这里把它接进虚拟麦克风，系统里就有声音了。
+                            #[cfg(target_os = "windows")]
+                            let voice = if instance.kind == crate::mimouse_voice::KIND {
+                                let mut capture =
+                                    crate::mimouse_voice::capture::VoiceCapture::new();
+                                if let InputReader::Hid(hid) = &device {
+                                    // 先开"应用会话"：校验挑战 + App_Open，之后 tick 里每秒心跳。
+                                    // 语音打字/翻译/截图三颗键只有在会话存活时才转发给主机。
+                                    crate::mimouse_voice::capture::VoiceCapture::begin_session(hid);
+                                    capture.open(hid);
+                                }
+                                Some(capture)
+                            } else {
+                                None
+                            };
                             readers.insert(
                                 instance.id.clone(),
                                 Reader {
@@ -2551,6 +2576,8 @@ fn run(shared: Arc<Shared>) {
                                     local_pressed: HashSet::new(),
                                     actions,
                                     reports: 0,
+                                    #[cfg(target_os = "windows")]
+                                    voice,
                                 },
                             );
                         }
@@ -2596,6 +2623,19 @@ fn run(shared: Arc<Shared>) {
                         Ok(0) => break,
                         Ok(len) => {
                             reader.reports += 1;
+                            // 键盘麦克风的音频帧先截下来：它不是按键，交给 descriptor
+                            // 引擎只会白算一遍。
+                            #[cfg(target_os = "windows")]
+                            if let (InputReader::Hid(hid), Some(voice)) =
+                                (&reader.device, reader.voice.as_mut())
+                            {
+                                if voice.feed(&buffer[..len]) {
+                                    continue;
+                                }
+                                // 语音键按下就立刻开麦：固件启动要 375ms，
+                                // 和输入法开始录音同时进行才不会吃掉第一个字。
+                                voice.note_report(&buffer[..len], hid);
+                            }
                             if accept_direct_pointer_report(&instance.kind, &buffer[..len]) {
                                 continue;
                             }
@@ -2639,6 +2679,13 @@ fn run(shared: Arc<Shared>) {
                     status.recording = device.recording();
                 }
                 status.reports = reader.reports;
+                // 蓝牙链路偶尔静默断流：一段时间没音频就重发开麦命令救回来。
+                #[cfg(target_os = "windows")]
+                if let InputReader::Hid(hid) = &reader.device {
+                    if let Some(voice) = reader.voice.as_mut() {
+                        voice.tick(hid);
+                    }
+                }
                 if !failed {
                     reader.absorb_quick_overlay_triggers(&mut sequence);
                     reader.adopt_held_long_press(&mut sequence);
@@ -5139,6 +5186,8 @@ mod tests {
             local_pressed: HashSet::new(),
             actions,
             reports: 0,
+            #[cfg(target_os = "windows")]
+            voice: None,
         };
 
         // Drain initial lease + idle chunks.
@@ -5273,6 +5322,8 @@ mod tests {
             local_pressed: HashSet::new(),
             actions,
             reports: 0,
+            #[cfg(target_os = "windows")]
+            voice: None,
         };
 
         let drain_frame = |reader: &Reader, skip_initial_lease: bool| -> [u8; 512] {
@@ -5560,6 +5611,8 @@ mod tests {
             local_pressed: HashSet::new(),
             actions: actions_tx,
             reports: 0,
+            #[cfg(target_os = "windows")]
+            voice: None,
         };
 
         let mut sequence = Vec::new();
@@ -5697,6 +5750,8 @@ mod tests {
             local_pressed: HashSet::new(),
             actions: actions_tx,
             reports: 0,
+            #[cfg(target_os = "windows")]
+            voice: None,
         };
 
         let mut sequence = Vec::new();

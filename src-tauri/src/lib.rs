@@ -12,6 +12,7 @@ mod input_service;
 mod legacy_cleanup;
 mod legacy_driver;
 mod library_usage;
+mod mimouse_voice;
 mod onboarding;
 mod profile_switch_overlay;
 #[cfg(target_os = "windows")]
