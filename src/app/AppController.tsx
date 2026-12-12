@@ -1,7 +1,7 @@
 // @refresh reset
 // Authorization callbacks can outlive a dev edit; remount instead of reusing
 // an obsolete hook layout when Fast Refresh updates this stateful root.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Check, Info } from 'lucide-react'
 import { getStoredUiState, saveStoredUiState, type StoredUiState } from '../appConfig'
@@ -21,8 +21,11 @@ import { useAxonkeyMobilePresetSync } from '../devices/axonkey-mobile/presetSync
 import { DeviceHub } from '../devices/integration/DeviceHub'
 import {
   getStoredDeviceCardOrder,
+  getSupportPackages,
   instanceState,
   instanceStatusLabel,
+  packageFor,
+  subscribeSupportPackages,
   systemMouseCardId,
 } from '../devices/integration/model'
 import { useDeviceInstances } from '../devices/integration/useDeviceInstances'
@@ -288,6 +291,7 @@ function AppController({
     instance => instance.id === selectedInstanceId,
   )
 
+  const supportPackages = useSyncExternalStore(subscribeSupportPackages, getSupportPackages, getSupportPackages)
   const sidebarDevices = useMemo<SidebarDeviceItem[]>(() => {
     const { snapshot } = deviceInstances
     const byId = new Map(snapshot.store.instances.map(item => [item.id, item]))
@@ -302,6 +306,7 @@ function AppController({
           {
             id: systemMouseCardId,
             name: '系统鼠标',
+            artwork: '/mouse-device.svg',
             isMouse: true,
             tone: paused ? 'muted' : nativeRuntime ? 'ready' : 'muted',
             statusLabel: !nativeRuntime ? '预览配置' : paused ? '已暂停' : '系统输入源',
@@ -315,12 +320,20 @@ function AppController({
         {
           id: item.id,
           name: item.name,
+          artwork: packageFor(item.kind).artwork,
           tone: nativeRuntime ? sidebarToneForState(state) : 'muted',
           statusLabel: nativeRuntime ? instanceStatusLabel(item, snapshot) : '预览配置',
         },
       ]
     })
-  }, [deviceInstances, deviceOrderRevision, mouseProfiles.enabled, mouseProfiles.mouseEnabled, nativeRuntime])
+  }, [
+    deviceInstances,
+    deviceOrderRevision,
+    mouseProfiles.enabled,
+    mouseProfiles.mouseEnabled,
+    nativeRuntime,
+    supportPackages,
+  ])
 
   const activeSidebarSection: 'home' | 'capture' | 'settings' | 'cloud' | 'about' | 'device' =
     activePage === 'settings'
@@ -481,6 +494,7 @@ function AppController({
         <div className="ax-shell-body">
           <AppSidebar
             collapsed={sidebarCollapsed}
+            hideBrand={nativeRuntime && platform === 'windows'}
             onToggleCollapsed={() => setSidebarCollapsed(current => !current)}
             activeSection={activeSidebarSection}
             activeDeviceId={activeSidebarDeviceId}

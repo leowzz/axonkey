@@ -21,6 +21,7 @@ const appIconUrl = new URL('../../src-tauri/icons/128x128@2x.png', import.meta.u
 export type SidebarDeviceItem = {
   id: string
   name: string
+  artwork?: string
   isMouse?: boolean
   tone: 'ready' | 'connecting' | 'warning' | 'error' | 'muted'
   statusLabel: string
@@ -28,6 +29,7 @@ export type SidebarDeviceItem = {
 
 export type AppSidebarProps = {
   collapsed: boolean
+  hideBrand?: boolean
   onToggleCollapsed: () => void
   activeSection: 'home' | 'capture' | 'settings' | 'cloud' | 'about' | 'device'
   activeDeviceId: string | null
@@ -62,6 +64,7 @@ export function nextThemePreference(current: ThemePreference): ThemePreference {
 
 export function AppSidebar({
   collapsed,
+  hideBrand = false,
   onToggleCollapsed,
   activeSection,
   activeDeviceId,
@@ -84,13 +87,38 @@ export function AppSidebar({
   const currentTheme = themeMeta[theme] ?? themeMeta.light
   const ThemeIcon = theme === 'dark' ? Moon : theme === 'system' ? Monitor : Sun
 
+  const homeItem = (
+    <button
+      type="button"
+      className="ax-sidebar-item"
+      aria-label="设备总览"
+      aria-current={activeSection === 'home' ? 'page' : undefined}
+      title="设备总览"
+      onClick={onOpenHome}
+    >
+      <LayoutGrid size={15} strokeWidth={1.8} aria-hidden="true" />
+      {!collapsed && <span className="ax-sidebar-item-label">设备总览</span>}
+    </button>
+  )
+  const showHomeInHeader = hideBrand && !collapsed
+
   return (
     <aside className={`ax-sidebar${collapsed ? ' is-collapsed' : ''}`} aria-label="主导航">
-      <div className="ax-sidebar-header">
-        <button type="button" className="ax-sidebar-brand" aria-label="Axonkey" title="Axonkey" onClick={onBrandClick}>
-          <img src={appIconUrl} alt="" width={20} height={20} />
-          {!collapsed && <span>Axonkey</span>}
-        </button>
+      <div className={`ax-sidebar-header${showHomeInHeader ? ' is-home-header' : ''}`}>
+        {showHomeInHeader ? (
+          homeItem
+        ) : !hideBrand ? (
+          <button
+            type="button"
+            className="ax-sidebar-brand"
+            aria-label="Axonkey"
+            title="Axonkey"
+            onClick={onBrandClick}
+          >
+            <img src={appIconUrl} alt="" width={20} height={20} />
+            {!collapsed && <span>Axonkey</span>}
+          </button>
+        ) : null}
         <button
           type="button"
           className="ax-sidebar-collapse"
@@ -104,19 +132,7 @@ export function AppSidebar({
       </div>
 
       <nav className="ax-sidebar-scroll" aria-label="工作区与设备">
-        <div className="ax-sidebar-group">
-          <button
-            type="button"
-            className="ax-sidebar-item"
-            aria-label="设备总览"
-            aria-current={activeSection === 'home' ? 'page' : undefined}
-            title="设备总览"
-            onClick={onOpenHome}
-          >
-            <LayoutGrid size={15} strokeWidth={1.8} aria-hidden="true" />
-            {!collapsed && <span className="ax-sidebar-item-label">设备总览</span>}
-          </button>
-        </div>
+        {!showHomeInHeader && <div className="ax-sidebar-group">{homeItem}</div>}
 
         <div className="ax-sidebar-group" role="group" aria-label="已接入设备">
           {!collapsed && (
@@ -147,7 +163,13 @@ export function AppSidebar({
                 title={`${device.name} · ${device.statusLabel}`}
                 onClick={() => onSelectDevice(device.id)}
               >
-                <DeviceIcon size={15} strokeWidth={1.8} aria-hidden="true" />
+                {device.artwork ? (
+                  <span className="ax-sidebar-device-artwork" aria-hidden="true">
+                    <img src={device.artwork} alt="" />
+                  </span>
+                ) : (
+                  <DeviceIcon size={15} strokeWidth={1.8} aria-hidden="true" />
+                )}
                 {!collapsed && <span className="ax-sidebar-item-label">{device.name}</span>}
                 <span className="ax-sidebar-status-dot" data-tone={device.tone} aria-hidden="true" />
               </button>

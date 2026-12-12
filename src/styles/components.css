@@ -43,7 +43,7 @@
 
   .ax-btn-sm {
     height: var(--control-height-sm);
-    padding: 0 9px;
+    padding: 0 11px;
     font-size: var(--text-sm);
   }
 

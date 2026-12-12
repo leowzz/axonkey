@@ -61,18 +61,25 @@
   .my-devices-total {
     display: inline-flex;
     align-items: center;
-    height: 20px;
-    padding: 0 7px;
+    justify-content: center;
+    min-height: 22px;
+    padding: 0 8px;
     border: 1px solid var(--border-hairline);
     border-radius: var(--radius-pill);
     background: var(--surface-subtle);
     color: var(--text-muted);
-    font-family: var(--font-mono);
+    font-family: inherit;
     font-size: var(--text-xs);
     font-weight: 500;
     line-height: 1;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+  }
+
+  .my-devices-heading-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
   }
 
   .my-devices-integrate {
