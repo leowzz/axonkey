@@ -1,161 +1,182 @@
-.device-settings-drawer {
-  inset: 0;
-  width: min(560px, calc(100vw - 48px));
-  height: calc(100dvh - var(--native-titlebar-height));
-  max-height: none;
-  margin: var(--native-titlebar-height) 0 0 auto;
-  padding: 0;
-  border: 0;
-  border-left: 1px solid var(--line-strong);
-  color: var(--ink);
-  background: var(--bg);
-  box-shadow: var(--shadow-dialog);
-  overflow: hidden;
-}
-.device-settings-drawer::backdrop {
-  background: var(--backdrop);
-  backdrop-filter: blur(2px);
-}
-.device-settings-drawer-content {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-}
-.device-settings-drawer-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px 20px 14px;
-  flex-shrink: 0;
-}
-.device-settings-drawer-header h2 {
-  margin: 0;
-  color: var(--ink);
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-.device-settings-drawer-header p {
-  margin: 4px 0 0;
-  color: var(--muted);
-  font-size: 12.5px;
-  overflow-wrap: anywhere;
-}
-.device-settings-drawer nav.device-settings-drawer-nav {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  flex-shrink: 0;
-  gap: 12px;
-  padding: 0 20px;
-  margin-bottom: 16px;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  background: transparent;
-}
-.device-settings-drawer .device-settings-drawer-nav > button:not(.settings-refresh) {
-  position: relative;
-  width: auto;
-  min-height: 34px;
-  padding: 0 2px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--ink-secondary);
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.device-settings-drawer .device-settings-drawer-nav > button:not(.settings-refresh):hover {
-  color: var(--ink);
-  background: transparent;
-}
-.device-settings-drawer .device-settings-drawer-nav > button[aria-current='page']:not(.settings-refresh) {
-  color: var(--blue);
-  background: transparent;
-  box-shadow: none;
-  font-weight: 600;
-}
-.device-settings-drawer .device-settings-drawer-nav > button[aria-current='page']:not(.settings-refresh)::after {
-  content: '';
-  position: absolute;
-  right: 0;
-  bottom: -1px;
-  left: 0;
-  height: 2px;
-  background: var(--blue);
-}
-.device-settings-drawer-nav .settings-refresh {
-  margin-left: auto;
-  flex-shrink: 0;
-  padding: 0;
-}
-.device-settings-drawer-panel {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 0 20px 24px;
-}
-.device-settings-drawer-panel > .managed-driver-status-row {
-  margin: 0 0 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  box-shadow: var(--shadow-card);
-}
-.device-settings-drawer .settings-form-row {
-  grid-template-columns: 104px minmax(0, 1fr);
-  gap: 14px;
-}
-.device-settings-drawer .managed-remove {
-  margin-left: 0;
-  margin-top: 14px;
-  flex-wrap: wrap;
-}
-.device-settings-drawer input:not([type]) {
-  height: var(--control-height-lg);
-  padding: 4px 10px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--ink);
-  min-width: 0;
-}
-.device-settings-drawer input:not([type]):focus {
-  outline: none;
-  border-color: var(--blue);
-  box-shadow: 0 0 0 3px rgb(37 99 235 / 11%);
-}
-.device-settings-drawer .dialog-secondary,
-.device-settings-drawer .managed-remove > button,
-.device-settings-drawer .managed-driver-status-control > button {
-  min-height: var(--control-height);
-  padding: 0 11px;
-  color: var(--ink-secondary);
-  border: 1px solid var(--line-strong);
-  background: var(--surface);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-xs);
-  font-size: 12.5px;
-  font-weight: 500;
-}
-.device-settings-drawer .dialog-secondary:hover:not(:disabled),
-.device-settings-drawer .managed-remove > button:hover:not(:disabled),
-.device-settings-drawer .managed-driver-status-control > button:hover:not(:disabled) {
-  border-color: var(--blue-border);
-  color: var(--blue);
-  background: #f5f9ff;
-}
-.device-settings-drawer .dialog-close {
-  flex-shrink: 0;
-  border-color: transparent;
-  background: transparent;
-}
-.device-settings-drawer-panel > .settings-form-fields {
-  margin-top: 0;
+/* Device Settings Right Drawer — Hairline 480px Sheet */
+
+@layer pages {
+  .device-settings-drawer {
+    inset: 0;
+    width: min(480px, calc(100vw - 48px));
+    height: calc(100dvh - var(--native-titlebar-height));
+    max-height: none;
+    margin: var(--native-titlebar-height) 0 0 auto;
+    padding: 0;
+    border: 0;
+    border-left: 1px solid var(--border-default);
+    color: var(--text-primary);
+    background: var(--surface-canvas);
+    box-shadow: var(--shadow-dialog);
+    overflow: hidden;
+  }
+
+  .device-settings-drawer::backdrop {
+    background: var(--surface-backdrop);
+    backdrop-filter: blur(2px);
+  }
+
+  .device-settings-drawer-content {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+  }
+
+  .device-settings-drawer-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 16px 20px 12px;
+    flex-shrink: 0;
+  }
+
+  .device-settings-drawer-header h2 {
+    margin: 0;
+    color: var(--text-primary);
+    font-size: var(--text-lg);
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+
+  .device-settings-drawer-header p {
+    margin: 3px 0 0;
+    color: var(--text-muted);
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
+  }
+
+  .device-settings-drawer nav.device-settings-drawer-nav {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    gap: 14px;
+    padding: 0 20px;
+    margin-bottom: 14px;
+    border: 0;
+    border-bottom: 1px solid var(--border-hairline);
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .device-settings-drawer .device-settings-drawer-nav > button:not(.settings-refresh) {
+    position: relative;
+    width: auto;
+    min-height: 34px;
+    padding: 0 2px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--text-base);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .device-settings-drawer .device-settings-drawer-nav > button:not(.settings-refresh):hover {
+    color: var(--text-primary);
+    background: transparent;
+  }
+
+  .device-settings-drawer .device-settings-drawer-nav > button[aria-current='page']:not(.settings-refresh) {
+    color: var(--accent);
+    background: transparent;
+    box-shadow: none;
+    font-weight: 600;
+  }
+
+  .device-settings-drawer .device-settings-drawer-nav > button[aria-current='page']:not(.settings-refresh)::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    bottom: -1px;
+    left: 0;
+    height: 2px;
+    background: var(--accent);
+  }
+
+  .device-settings-drawer-nav .settings-refresh {
+    margin-left: auto;
+    flex-shrink: 0;
+    padding: 0;
+  }
+
+  .device-settings-drawer-panel {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 20px 24px;
+  }
+
+  .device-settings-drawer-panel > .managed-driver-status-row {
+    margin: 0 0 12px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--surface-panel);
+  }
+
+  .device-settings-drawer .settings-form-row {
+    grid-template-columns: 104px minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .device-settings-drawer .managed-remove {
+    margin-left: 0;
+    margin-top: 14px;
+    flex-wrap: wrap;
+  }
+
+  .device-settings-drawer input:not([type]) {
+    height: var(--control-height);
+    padding: 4px 10px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    background: var(--surface-elevated);
+    color: var(--text-primary);
+    min-width: 0;
+  }
+
+  .device-settings-drawer input:not([type]):focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-ring);
+  }
+
+  .device-settings-drawer .dialog-secondary,
+  .device-settings-drawer .managed-remove > button,
+  .device-settings-drawer .managed-driver-status-control > button {
+    height: var(--control-height-sm);
+    min-height: var(--control-height-sm);
+    padding: 0 10px;
+    color: var(--text-secondary);
+    border: 1px solid var(--border-default);
+    background: var(--surface-panel);
+    border-radius: var(--radius-sm);
+    box-shadow: var(--shadow-control);
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+
+  .device-settings-drawer .dialog-secondary:hover:not(:disabled),
+  .device-settings-drawer .managed-remove > button:hover:not(:disabled),
+  .device-settings-drawer .managed-driver-status-control > button:hover:not(:disabled) {
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+    background: var(--surface-hover);
+  }
+
+  .device-settings-drawer .managed-device-information .settings-form-control {
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+  }
 }

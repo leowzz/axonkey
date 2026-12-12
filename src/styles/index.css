@@ -1,0 +1,18 @@
+/* ==========================================================================
+   Axonkey Modular Stylesheet Entrypoint
+   Strict cascade layer order prevents specificity wars across pages & themes.
+   ========================================================================== */
+
+@layer reset, tokens, base, shell, components, pages, vibrancy;
+
+@import './tokens.css';
+@import './themes.css';
+@import './base.css';
+@import './shell.css';
+@import './components.css';
+@import './home.css';
+@import './mapping.css';
+@import './workflow.css';
+@import './settings.css';
+@import './overlays.css';
+@import './vibrancy.css';

@@ -1,70 +1,72 @@
-.virtual-audio-checking {
-  margin: 40px;
-  color: var(--muted);
-  font-size: 13px;
-}
-.virtual-audio-upgrade {
-  width: min(540px, calc(100vw - 40px));
-}
-.virtual-audio-upgrade header {
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  margin-bottom: 20px;
-}
-.virtual-audio-upgrade-icon {
-  display: flex;
-  color: var(--blue);
-}
-.virtual-audio-upgrade h2 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  outline: none;
-}
-.virtual-audio-upgrade-progress {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--blue);
-}
-.virtual-audio-upgrade-progress svg {
-  flex-shrink: 0;
-  animation: config-migration-spin 1s linear infinite;
-}
-.virtual-audio-upgrade-reboot {
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--warn-soft);
-  color: var(--warn);
-}
-.virtual-audio-upgrade-logs {
-  color: var(--muted);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.virtual-audio-upgrade-logs summary {
-  cursor: pointer;
-}
-.virtual-audio-upgrade footer {
-  align-items: center;
-}
-.virtual-audio-upgrade .virtual-audio-install-only {
-  background: var(--surface-subtle);
-  border-color: var(--line-strong);
-  color: var(--ink-secondary);
-}
-.virtual-audio-upgrade .virtual-audio-upgrade-skip {
-  min-height: 26px;
-  padding: 4px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12px;
-}
-@media (prefers-reduced-motion: reduce) {
+@layer pages {
+  .virtual-audio-checking {
+    margin: 40px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .virtual-audio-upgrade {
+    width: min(540px, calc(100vw - 40px));
+  }
+  .virtual-audio-upgrade header {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    margin-bottom: 20px;
+  }
+  .virtual-audio-upgrade-icon {
+    display: flex;
+    color: var(--blue);
+  }
+  .virtual-audio-upgrade h2 {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 700;
+    outline: none;
+  }
+  .virtual-audio-upgrade-progress {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--blue);
+  }
   .virtual-audio-upgrade-progress svg {
-    animation: none;
+    flex-shrink: 0;
+    animation: config-migration-spin 1s linear infinite;
+  }
+  .virtual-audio-upgrade-reboot {
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .virtual-audio-upgrade-logs {
+    color: var(--muted);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .virtual-audio-upgrade-logs summary {
+    cursor: pointer;
+  }
+  .virtual-audio-upgrade footer {
+    align-items: center;
+  }
+  .virtual-audio-upgrade .virtual-audio-install-only {
+    background: var(--surface-subtle);
+    border-color: var(--line-strong);
+    color: var(--ink-secondary);
+  }
+  .virtual-audio-upgrade .virtual-audio-upgrade-skip {
+    min-height: 26px;
+    padding: 4px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .virtual-audio-upgrade-progress svg {
+      animation: none;
+    }
   }
 }

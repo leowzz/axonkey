@@ -1,11 +1,79 @@
-html.profile-switch-overlay-window,
-.profile-switch-overlay-window body,
-.profile-switch-overlay-window #root { width: 100%; height: 100%; min-width: 0; min-height: 0; margin: 0; overflow: hidden; background: transparent; }
-.profile-switch-overlay { display: flex; align-items: center; gap: 16px; width: 100%; height: 100%; padding: 20px 24px; border: 1px solid rgb(255 255 255 / 20%); border-radius: 16px; color: #fff; background: rgb(24 29 38 / 36%); pointer-events: none; }
-.profile-switch-overlay-icon { flex: 0 0 auto; color: #c4d9ff; }
-.profile-switch-overlay-content { flex: 1; min-width: 0; }
-.profile-switch-overlay-content p { margin: 0 0 7px; color: rgb(255 255 255 / 72%); font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.profile-switch-overlay-names { display: flex; align-items: center; gap: 12px; min-width: 0; font-size: 17px; line-height: 1.45; }
-.profile-switch-overlay-from, .profile-switch-overlay-names strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.profile-switch-overlay-from { flex: 0 1 auto; color: rgb(255 255 255 / 75%); }
-.profile-switch-overlay-names strong { flex: 0 1 auto; font-weight: 650; }
+@layer pages {
+  html.profile-switch-overlay-window,
+  .profile-switch-overlay-window body,
+  .profile-switch-overlay-window #root {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    overflow: hidden;
+    background: transparent;
+  }
+
+  .profile-switch-overlay {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    height: 100%;
+    padding: 18px 22px;
+    border: 1px solid var(--hud-border);
+    border-radius: var(--radius-xl);
+    color: var(--text-primary);
+    background: var(--hud-surface);
+    backdrop-filter: blur(22px) saturate(140%);
+    box-shadow:
+      var(--hud-shadow),
+      inset 0 1px 0 var(--hud-highlight);
+    pointer-events: none;
+  }
+
+  .profile-switch-overlay-icon {
+    flex: 0 0 auto;
+    color: var(--accent);
+  }
+
+  .profile-switch-overlay-content {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .profile-switch-overlay-content p {
+    margin: 0 0 6px;
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .profile-switch-overlay-names {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    font-size: 16px;
+    line-height: 1.4;
+  }
+
+  .profile-switch-overlay-from,
+  .profile-switch-overlay-names strong {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .profile-switch-overlay-from {
+    flex: 0 1 auto;
+    color: var(--text-secondary);
+  }
+
+  .profile-switch-overlay-names strong {
+    flex: 0 1 auto;
+    color: var(--text-primary);
+    font-weight: 650;
+  }
+}

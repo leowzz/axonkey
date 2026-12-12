@@ -1,144 +1,146 @@
-.device-binding-trigger {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  min-width: 0;
-  min-height: 40px;
-  padding: 6px 10px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--ink);
-  box-shadow: var(--shadow-xs);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    border-color 0.15s ease,
-    background 0.15s ease,
-    box-shadow 0.15s ease;
-}
-.device-binding-trigger:hover {
-  border-color: var(--blue-border);
-  background: #fafcff;
-}
-.device-binding-trigger[aria-expanded='true'] {
-  border-color: var(--blue);
-  box-shadow: 0 0 0 3px rgb(37 99 235 / 11%);
-}
-.device-binding-icon {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  flex-shrink: 0;
-  border-radius: var(--radius-xs);
-  background: var(--surface-subtle);
-  color: var(--ink-secondary);
-}
-.device-binding-copy {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  gap: 3px;
-}
-.device-binding-copy strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-  font-weight: 550;
-  line-height: 1.4;
-}
-.device-binding-copy small {
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.4;
-  font-variant-numeric: tabular-nums;
-}
-.device-binding-status {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  gap: 5px;
-  color: var(--green);
-  font-size: 11px;
-  font-weight: 500;
-}
-.device-binding-status i {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: currentColor;
-}
-.device-binding-status.is-unavailable,
-.device-binding-unavailable {
-  color: var(--warn);
-}
-.device-binding-status.is-offline {
-  color: var(--muted);
-}
-.device-binding-trigger > svg {
-  flex-shrink: 0;
-  color: var(--muted);
-  transition: transform 0.15s ease;
-}
-.device-binding-trigger > svg.is-open {
-  transform: rotate(180deg);
-}
-.device-binding-menu {
-  position: fixed;
-  z-index: 1500;
-  box-sizing: border-box;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 4px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  box-shadow: var(--shadow-popover);
-  color: var(--ink);
-  font-family: inherit;
-}
-.device-binding-option {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 52px;
-  box-sizing: border-box;
-  padding: 9px;
-  border-radius: 7px;
-  cursor: pointer;
-}
-.device-binding-option.is-active {
-  background: var(--surface-subtle);
-}
-.device-binding-option[aria-selected='true'] .device-binding-copy strong {
-  color: var(--blue);
-}
-.device-binding-option[aria-disabled='true'] {
-  opacity: 0.55;
-  cursor: default;
-}
-.device-binding-option.is-later {
-  min-height: 44px;
-}
-.device-binding-option.is-later .device-binding-icon {
-  background: transparent;
-}
-.device-binding-check {
-  flex-shrink: 0;
-  color: var(--blue);
-  margin: 0 3px;
-}
-.device-binding-unavailable {
-  font-size: 11px;
-  white-space: nowrap;
-}
-@media (prefers-reduced-motion: reduce) {
-  .device-binding-trigger,
+@layer pages {
+  .device-binding-trigger {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    min-width: 0;
+    min-height: 40px;
+    padding: 6px 10px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--shadow-xs);
+    text-align: left;
+    cursor: pointer;
+    transition:
+      border-color 0.15s ease,
+      background 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+  .device-binding-trigger:hover {
+    border-color: var(--blue-border);
+    background: var(--accent-tint);
+  }
+  .device-binding-trigger[aria-expanded='true'] {
+    border-color: var(--blue);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .device-binding-icon {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
+    border-radius: var(--radius-xs);
+    background: var(--surface-subtle);
+    color: var(--ink-secondary);
+  }
+  .device-binding-copy {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    gap: 3px;
+  }
+  .device-binding-copy strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    font-weight: 550;
+    line-height: 1.4;
+  }
+  .device-binding-copy small {
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+  }
+  .device-binding-status {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    gap: 5px;
+    color: var(--green);
+    font-size: 11px;
+    font-weight: 500;
+  }
+  .device-binding-status i {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .device-binding-status.is-unavailable,
+  .device-binding-unavailable {
+    color: var(--warn);
+  }
+  .device-binding-status.is-offline {
+    color: var(--muted);
+  }
   .device-binding-trigger > svg {
-    transition: none;
+    flex-shrink: 0;
+    color: var(--muted);
+    transition: transform 0.15s ease;
+  }
+  .device-binding-trigger > svg.is-open {
+    transform: rotate(180deg);
+  }
+  .device-binding-menu {
+    position: fixed;
+    z-index: 1500;
+    box-sizing: border-box;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 4px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    box-shadow: var(--shadow-popover);
+    color: var(--ink);
+    font-family: inherit;
+  }
+  .device-binding-option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 52px;
+    box-sizing: border-box;
+    padding: 9px;
+    border-radius: 7px;
+    cursor: pointer;
+  }
+  .device-binding-option.is-active {
+    background: var(--surface-subtle);
+  }
+  .device-binding-option[aria-selected='true'] .device-binding-copy strong {
+    color: var(--blue);
+  }
+  .device-binding-option[aria-disabled='true'] {
+    opacity: 0.55;
+    cursor: default;
+  }
+  .device-binding-option.is-later {
+    min-height: 44px;
+  }
+  .device-binding-option.is-later .device-binding-icon {
+    background: transparent;
+  }
+  .device-binding-check {
+    flex-shrink: 0;
+    color: var(--blue);
+    margin: 0 3px;
+  }
+  .device-binding-unavailable {
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .device-binding-trigger,
+    .device-binding-trigger > svg {
+      transition: none;
+    }
   }
 }

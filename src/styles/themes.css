@@ -1,0 +1,137 @@
+/* ==========================================================================
+   Axonkey Dark Theme — T3 Code Obsidian Palette
+   Activated explicitly via [data-theme='dark'] or via OS preference when
+   data-theme is not forced to 'light'.
+   ========================================================================== */
+
+@layer tokens {
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+
+    --surface-canvas: #0f1115;
+    --surface-sidebar: #13161c;
+    --surface-panel: #171a21;
+    --surface-subtle: #1d212a;
+    --surface-hover: #242936;
+    --surface-active: #2a3140;
+    --surface-elevated: #1f2430;
+    --surface-chrome: rgb(23 26 33 / 90%);
+    --surface-slot: #242936;
+    --surface-track: #2a303d;
+    --surface-backdrop: rgb(4 6 10 / 60%);
+
+    --border-hairline: rgb(255 255 255 / 7%);
+    --border-default: rgb(255 255 255 / 12%);
+    --border-strong: rgb(255 255 255 / 20%);
+
+    --text-primary: #eceff4;
+    --text-secondary: #9ca3b2;
+    --text-muted: #767f91;
+    --text-on-accent: #ffffff;
+
+    --accent: #3b82f6;
+    --accent-hover: #60a5fa;
+    --accent-soft: rgb(59 130 246 / 15%);
+    --accent-soft-hover: rgb(59 130 246 / 22%);
+    --accent-tint: rgb(59 130 246 / 12%);
+    --accent-border: rgb(59 130 246 / 38%);
+    --accent-ring: rgb(59 130 246 / 22%);
+
+    --state-ok: #22c55e;
+    --state-ok-bright: #4ade80;
+    --state-ok-soft: rgb(34 197 94 / 14%);
+    --state-ok-bg: rgb(20 83 45 / 26%);
+    --state-ok-border: rgb(34 197 94 / 30%);
+
+    --state-warn: #f59e0b;
+    --state-warn-strong: #fbbf24;
+    --state-warn-soft: rgb(245 158 11 / 14%);
+    --state-warn-bg: rgb(120 53 15 / 26%);
+    --state-warn-border: rgb(245 158 11 / 32%);
+
+    --state-danger: #f87171;
+    --state-danger-strong: #fca5a5;
+    --state-danger-soft: rgb(248 113 113 / 14%);
+    --state-danger-bg: rgb(127 29 29 / 28%);
+    --state-danger-border: rgb(248 113 113 / 32%);
+
+    --shadow-control: 0 1px 2px rgb(0 0 0 / 28%);
+    --shadow-popover: 0 14px 36px rgb(0 0 0 / 48%), 0 2px 8px rgb(0 0 0 / 32%);
+    --shadow-dialog: 0 24px 56px rgb(0 0 0 / 60%), 0 4px 16px rgb(0 0 0 / 36%);
+
+    --hud-surface: rgb(24 28 36 / 92%);
+    --hud-surface-subtle: rgb(34 39 50 / 88%);
+    --hud-border: rgb(255 255 255 / 12%);
+    --hud-highlight: rgb(255 255 255 / 8%);
+    --hud-shadow: 0 22px 54px rgb(0 0 0 / 56%), 0 2px 10px rgb(0 0 0 / 32%);
+    --hud-key-bg: #222733;
+    --hud-key-border: rgb(255 255 255 / 11%);
+    --hud-key-edge: rgb(0 0 0 / 45%);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light']) {
+      color-scheme: dark;
+
+      --surface-canvas: #0f1115;
+      --surface-sidebar: #13161c;
+      --surface-panel: #171a21;
+      --surface-subtle: #1d212a;
+      --surface-hover: #242936;
+      --surface-active: #2a3140;
+      --surface-elevated: #1f2430;
+      --surface-chrome: rgb(23 26 33 / 90%);
+      --surface-slot: #242936;
+      --surface-track: #2a303d;
+      --surface-backdrop: rgb(4 6 10 / 60%);
+
+      --border-hairline: rgb(255 255 255 / 7%);
+      --border-default: rgb(255 255 255 / 12%);
+      --border-strong: rgb(255 255 255 / 20%);
+
+      --text-primary: #eceff4;
+      --text-secondary: #9ca3b2;
+      --text-muted: #767f91;
+      --text-on-accent: #ffffff;
+
+      --accent: #3b82f6;
+      --accent-hover: #60a5fa;
+      --accent-soft: rgb(59 130 246 / 15%);
+      --accent-soft-hover: rgb(59 130 246 / 22%);
+      --accent-tint: rgb(59 130 246 / 12%);
+      --accent-border: rgb(59 130 246 / 38%);
+      --accent-ring: rgb(59 130 246 / 22%);
+
+      --state-ok: #22c55e;
+      --state-ok-bright: #4ade80;
+      --state-ok-soft: rgb(34 197 94 / 14%);
+      --state-ok-bg: rgb(20 83 45 / 26%);
+      --state-ok-border: rgb(34 197 94 / 30%);
+
+      --state-warn: #f59e0b;
+      --state-warn-strong: #fbbf24;
+      --state-warn-soft: rgb(245 158 11 / 14%);
+      --state-warn-bg: rgb(120 53 15 / 26%);
+      --state-warn-border: rgb(245 158 11 / 32%);
+
+      --state-danger: #f87171;
+      --state-danger-strong: #fca5a5;
+      --state-danger-soft: rgb(248 113 113 / 14%);
+      --state-danger-bg: rgb(127 29 29 / 28%);
+      --state-danger-border: rgb(248 113 113 / 32%);
+
+      --shadow-control: 0 1px 2px rgb(0 0 0 / 28%);
+      --shadow-popover: 0 14px 36px rgb(0 0 0 / 48%), 0 2px 8px rgb(0 0 0 / 32%);
+      --shadow-dialog: 0 24px 56px rgb(0 0 0 / 60%), 0 4px 16px rgb(0 0 0 / 36%);
+
+      --hud-surface: rgb(24 28 36 / 92%);
+      --hud-surface-subtle: rgb(34 39 50 / 88%);
+      --hud-border: rgb(255 255 255 / 12%);
+      --hud-highlight: rgb(255 255 255 / 8%);
+      --hud-shadow: 0 22px 54px rgb(0 0 0 / 56%), 0 2px 10px rgb(0 0 0 / 32%);
+      --hud-key-bg: #222733;
+      --hud-key-border: rgb(255 255 255 / 11%);
+      --hud-key-edge: rgb(0 0 0 / 45%);
+    }
+  }
+}
