@@ -6,6 +6,22 @@
    ========================================================================== */
 
 @layer pages {
+  .managed-hub.managed-hub-overview {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+  }
+
+  .managed-hub-body {
+    flex: 1 0 auto;
+    min-width: 0;
+    padding: 18px 22px 28px;
+  }
+
+  .device-hub-top-slot {
+    margin-bottom: 14px;
+  }
+
   .ax-home-header {
     display: flex;
     flex-shrink: 0;

@@ -90,6 +90,43 @@
     margin-top: 0;
     flex-wrap: wrap;
   }
+  .about-agent-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    margin-top: 14px;
+    padding: 14px 16px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--surface-panel);
+  }
+  .about-agent-row-copy {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .about-agent-row-copy > svg {
+    flex-shrink: 0;
+    color: var(--accent);
+  }
+  .about-agent-row-copy > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .about-agent-row-copy strong {
+    color: var(--text-primary);
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+  .about-agent-row-copy span {
+    color: var(--text-secondary);
+    font-size: 12px;
+    line-height: 1.45;
+  }
   .about-cli {
     margin-top: 14px;
     padding: 16px 18px;
@@ -616,9 +653,9 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding: 12px 10px;
-    border-right: 1px solid var(--line);
-    background: var(--surface);
+    padding: 14px 10px;
+    border-right: 1px solid var(--border-hairline);
+    background: var(--surface-canvas);
   }
   .settings-nav > button {
     display: flex;

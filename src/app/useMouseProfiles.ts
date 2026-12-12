@@ -85,6 +85,7 @@ import {
   type ProfileSwitchRequest,
 } from '../profileNavigation'
 import { logError, logInfo } from '../runtimeLogging'
+import { applyTheme, storeThemePreference, subscribeSystemTheme, themeStorageKey } from '../theme'
 import type { useForegroundApplications } from '../useForegroundApplications'
 
 export type PendingProfileSwitchState = {
@@ -227,6 +228,7 @@ export function useMouseProfiles({
     () => getStoredSettings().mouseHorizontalScrollIntervalMs,
   )
   const [mouseKeyHoldMs, setMouseKeyHoldMs] = useState(() => getStoredSettings().mouseKeyHoldMs)
+  const [theme, setTheme] = useState(() => getStoredSettings().theme ?? 'light')
   const [showRecordingOverlay, setShowRecordingOverlay] = useState(() => getStoredSettings().showRecordingOverlay)
   const [showRemoteKeyGrid, setShowRemoteKeyGrid] = useState(() => getStoredSettings().showRemoteKeyGrid)
   const [showMouseKeyGrid, setShowMouseKeyGrid] = useState(() => getStoredSettings().showMouseKeyGrid)
@@ -642,6 +644,7 @@ export function useMouseProfiles({
         mouseVerticalScrollIntervalMs,
         mouseHorizontalScrollIntervalMs,
         mouseEdgeWidth,
+        theme,
       }),
     )
     const revision = saveRevisionRef.current + 1
@@ -692,8 +695,20 @@ export function useMouseProfiles({
     mouseVerticalScrollIntervalMs,
     mouseHorizontalScrollIntervalMs,
     mouseEdgeWidth,
+    theme,
     applyRetry,
   ])
+
+  useEffect(() => {
+    applyTheme(theme)
+    storeThemePreference(theme)
+    try {
+      window.localStorage.setItem(themeStorageKey, theme)
+    } catch {
+      // Best-effort mirror for secondary overlay windows.
+    }
+    return subscribeSystemTheme(theme)
+  }, [theme])
 
   useEffect(() => {
     const persistedProfiles = snapshotDeviceProfiles(profiles, activeProfileIds, behaviors)
@@ -1408,6 +1423,8 @@ export function useMouseProfiles({
     setShowRemoteKeyGrid,
     showMouseKeyGrid,
     setShowMouseKeyGrid,
+    theme,
+    setTheme,
     mouseGlobalProfileId,
     setMouseGlobalProfileId,
     mouseApplicationProfileSwitching,

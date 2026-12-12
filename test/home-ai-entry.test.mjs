@@ -133,9 +133,7 @@ test('AgentConfigDialog shows resolved CLI path, copies starter and scenario pro
   }
 })
 
-test('Home DeviceHub renders AI configuration bar and copies prompt in 1 click', async () => {
-  const copied = []
-  const toasts = []
+test('Home DeviceHub keeps overview focused on devices without legacy AI banner and supports ContextBar + topSlot', async () => {
   const model = compile('src/devices/integration/model.ts')
   const controls = compile('src/devices/integration/IntegrationControls.tsx')
   const battery = compile('src/components/BatteryIndicator.tsx')
@@ -146,17 +144,14 @@ test('Home DeviceHub renders AI configuration bar and copies prompt in 1 click',
   const modelMarkdown = compile('src/devices/integration/ModelMarkdown.tsx', {
     '../../openExternalUrl': require('../src/openExternalUrl.ts'),
   })
+  const contextBar = compile('src/app/ContextBar.tsx')
   const { DeviceHub } = compile(
     'src/devices/integration/DeviceHub.tsx',
     {
       'react-dom': { createPortal: node => node },
-      '@tauri-apps/api/core': {
-        invoke: async cmd => {
-          if (cmd === 'cli_executable_path') return '/usr/local/bin/axonkey-cli'
-          return null
-        },
-      },
+      '@tauri-apps/api/core': { invoke: async () => null },
       '@tauri-apps/api/event': { listen: async () => () => {} },
+      '../../app/ContextBar': contextBar,
       '../../appStorage': require('../src/appStorage.ts'),
       '../../cloud/BehaviorLibraryContext': behaviorLibraryContext,
       '../../cloud/useDeviceModelCatalog': useDeviceModelCatalog,
@@ -165,9 +160,6 @@ test('Home DeviceHub renders AI configuration bar and copies prompt in 1 click',
       './ModelMarkdown': modelMarkdown,
       '../../components/BatteryIndicator': battery,
       './model': model,
-      '../../clipboard': {
-        writeClipboardText: async value => copied.push(value),
-      },
     },
     { window: { __TAURI_INTERNALS__: {}, setTimeout, clearTimeout, addEventListener() {}, removeEventListener() {} } },
   )
@@ -179,6 +171,7 @@ test('Home DeviceHub renders AI configuration bar and copies prompt in 1 click',
       React.createElement(DeviceHub, {
         selectedInstanceId: null,
         onSelectInstance() {},
+        topSlot: React.createElement('div', { className: 'test-driver-safety-slot' }, '驱动安全网'),
         controller: { snapshot, error: '', busy: false, refresh: async () => snapshot, reorder: async () => {} },
         native: true,
         platform: 'macos',
@@ -195,24 +188,17 @@ test('Home DeviceHub renders AI configuration bar and copies prompt in 1 click',
         onUnbindDevice: async () => {},
         onRemoveDevice: async () => {},
         mouseProfileName: '默认配置',
-        onToast: msg => toasts.push(msg),
       }),
     )
   })
 
   try {
-    const entry = view.root.findByProps({ className: 'home-ai-entry' })
-    assert.match(text(entry), /AI 配置/)
-    assert.match(text(entry), /快捷交互窗/)
-
-    const copyBtn = view.root.findByProps({ 'aria-label': '复制 Agent 提示词' })
-    await act(async () => {
-      copyBtn.props.onClick()
-    })
-    assert.equal(copied.length, 1)
-    assert.equal(copied[0], '请先了解 axonkey-cli（/usr/local/bin/axonkey-cli），再按我的需求查看和调整设备按键设置。')
-    assert.equal(toasts[0], '已复制 Agent 提示词')
-    assert.match(text(view.root.findByProps({ 'aria-label': '复制 Agent 提示词' })), /已复制提示词/)
+    assert.equal(view.root.findAllByProps({ className: 'home-ai-entry' }).length, 0)
+    const contextHeader = view.root.findByProps({ className: 'ax-context-bar' })
+    assert.match(text(contextHeader), /我的设备/)
+    assert.match(text(contextHeader), /适配新设备/)
+    assert.match(text(contextHeader), /手动添加设备/)
+    assert.equal(text(view.root.findByProps({ className: 'test-driver-safety-slot' })), '驱动安全网')
   } finally {
     act(() => view.unmount())
   }

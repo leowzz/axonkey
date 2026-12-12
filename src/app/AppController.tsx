@@ -1,7 +1,7 @@
 // @refresh reset
 // Authorization callbacks can outlive a dev edit; remount instead of reusing
 // an obsolete hook layout when Fast Refresh updates this stateful root.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Check, Info } from 'lucide-react'
 import { getStoredUiState, saveStoredUiState, type StoredUiState } from '../appConfig'
@@ -11,8 +11,6 @@ import type { ButtonId, InputId } from '../behaviorModel'
 import { BehaviorLibraryContext } from '../cloud/BehaviorLibraryContext'
 import type { CatalogDeviceModel } from '../cloud/deviceModelCatalog'
 import { AboutPage } from '../components/AboutPage'
-import { AppBottomBar, type AppBottomBarProps } from '../components/AppBottomBar'
-import { AppSettingsPanel } from '../components/AppSettingsPanel'
 import { CloudSyncSettings } from '../components/CloudSyncSettings'
 import { HomeDashboard } from '../components/HomeDashboard'
 import { LocalDataResetSettings } from '../components/LocalDataResetSettings'
@@ -21,7 +19,12 @@ import { SettingsPage, type SettingsSection } from '../components/SettingsPage'
 import { getStoredDeviceInput } from '../deviceInputSelection'
 import { useAxonkeyMobilePresetSync } from '../devices/axonkey-mobile/presetSync'
 import { DeviceHub } from '../devices/integration/DeviceHub'
-import { instanceState, instanceStatusLabel } from '../devices/integration/model'
+import {
+  getStoredDeviceCardOrder,
+  instanceState,
+  instanceStatusLabel,
+  systemMouseCardId,
+} from '../devices/integration/model'
 import { useDeviceInstances } from '../devices/integration/useDeviceInstances'
 import { devices } from '../devices/registry'
 import { useReleaseUpdate } from '../hooks/useReleaseUpdate'
@@ -29,11 +32,20 @@ import { useUserGuide } from '../hooks/useUserGuide'
 import { logError } from '../runtimeLogging'
 import { useForegroundApplications } from '../useForegroundApplications'
 import { AppModals } from './AppModals'
+import { AppSidebar, nextThemePreference, type SidebarDeviceItem } from './AppSidebar'
 import { MouseMappingWorkspace } from './MouseMappingWorkspace'
 import { useAppBackup } from './useAppBackup'
 import { useCliDispatcher } from './useCliDispatcher'
 import { useMouseProfiles } from './useMouseProfiles'
 import { useSystemAndDrivers } from './useSystemAndDrivers'
+
+function sidebarToneForState(state?: string): SidebarDeviceItem['tone'] {
+  if (state === 'exclusive') return 'ready'
+  if (state === 'opening') return 'connecting'
+  if (state === 'error') return 'error'
+  if (state === 'needsRebind' || state === 'unbound' || state === 'unsupported') return 'warning'
+  return 'muted'
+}
 
 function AppController({
   initialBindingId = null,
@@ -77,6 +89,8 @@ function AppController({
   const [virtualAudioUpgradeOpen, setVirtualAudioUpgradeOpen] = useState(false)
   const [managedDriverCleanupOpen, setManagedDriverCleanupOpen] = useState(false)
   const [deviceSettingsOpen, setDeviceSettingsOpen] = useState(false)
+  const [agentConfigOpen, setAgentConfigOpen] = useState(false)
+  const [captureOpen, setCaptureOpen] = useState(false)
 
   const [audioTestOpen, setAudioTestOpen] = useState(false)
   const [audioTestInstanceId, setAudioTestInstanceId] = useState<string | null>(null)
@@ -88,7 +102,7 @@ function AppController({
   )
   const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(initialBindingId)
   const [pendingBindingId, setPendingBindingId] = useState(initialBindingId)
-  const [sidebarCollapsed] = useState(initialUiState.sidebarCollapsed)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(initialUiState.sidebarCollapsed)
   const [mappingStyle, setMappingStyle] = useState(initialUiState.mappingStyle)
   const [settingsSection, setSettingsSection] = useState<SettingsSection>(initialUiState.settingsSection)
   const lastSettingsSection = useRef<SettingsSection>('startup')
@@ -130,28 +144,51 @@ function AppController({
   const navigateToPage = (page: AppPage) => {
     setDeviceSettingsOpen(false)
     if (page === 'settings') {
+      setCaptureOpen(false)
       setActivePage(page)
       return
     }
+    setCaptureOpen(false)
     setSelectedInstanceId(null)
     setWorkspacePage(page)
     setActivePage(page)
   }
+
   const closeSettingsPanel = () => setActivePage(workspacePage)
 
-  const activePanel =
-    activePage === 'settings'
-      ? settingsSection === 'cloud' || settingsSection === 'about'
-        ? settingsSection
-        : 'settings'
-      : null
-  const openGlobalPanel = (panel: 'settings' | 'cloud' | 'about') => {
-    if (activePanel === panel) {
-      closeSettingsPanel()
+  const openMouseWorkspace = () => {
+    setCaptureOpen(false)
+    mouseProfiles.setSelectedDeviceId('mouse')
+    const mouseDevice = devices.find(d => d.id === 'mouse')!
+    mouseProfiles.selectBehaviorTarget(getStoredDeviceInput(mouseDevice.id, mouseDevice.inputIds), 'click', false)
+    navigateToPage('mapping')
+  }
+
+  const selectSidebarDevice = (id: string) => {
+    setDeviceSettingsOpen(false)
+    setCaptureOpen(false)
+    if (id === systemMouseCardId) {
+      openMouseWorkspace()
       return
     }
+    setWorkspacePage('home')
+    setActivePage('home')
+    setSelectedInstanceId(id)
+  }
+
+  const openCaptureWorkbench = () => {
+    setDeviceSettingsOpen(false)
+    setSelectedInstanceId(null)
+    setWorkspacePage('home')
+    setActivePage('home')
+    setCaptureOpen(true)
+  }
+
+  const openSettingsTab = (panel: 'settings' | 'cloud' | 'about') => {
+    setDeviceSettingsOpen(false)
+    setCaptureOpen(false)
     setSettingsSection(panel === 'settings' ? lastSettingsSection.current : panel)
-    navigateToPage('settings')
+    setActivePage('settings')
   }
 
   const uiStateRef = useRef<StoredUiState>(initialUiState)
@@ -185,7 +222,7 @@ function AppController({
   useEffect(() => {
     const mainContent = mainContentRef.current
     if (!mainContent) return
-    const page = workspacePage
+    const page: AppPage = activePage === 'settings' ? 'settings' : workspacePage
     const restoreFrame = window.requestAnimationFrame(() => {
       mainContent.scrollTop = pageScrollTopRef.current[page] ?? 0
     })
@@ -206,7 +243,7 @@ function AppController({
       persistUiState()
       mainContent.removeEventListener('scroll', handleScroll)
     }
-  }, [workspacePage, persistUiState])
+  }, [activePage, workspacePage, persistUiState])
 
   useEffect(() => {
     // Discard legacy coordinates so shipped artwork positions always take effect.
@@ -250,22 +287,76 @@ function AppController({
     instance => instance.id === selectedInstanceId,
   )
 
+  const sidebarDevices = useMemo<SidebarDeviceItem[]>(() => {
+    const { snapshot } = deviceInstances
+    const byId = new Map(snapshot.store.instances.map(item => [item.id, item]))
+    const allIds = [...snapshot.store.instances.map(item => item.id), systemMouseCardId]
+    const available = new Set(allIds)
+    const saved = getStoredDeviceCardOrder()
+    const orderedIds = [...saved.filter(id => available.has(id)), ...allIds.filter(id => !saved.includes(id))]
+    return orderedIds.flatMap<SidebarDeviceItem>(id => {
+      if (id === systemMouseCardId) {
+        const paused = nativeRuntime && (!mouseProfiles.enabled || !mouseProfiles.mouseEnabled)
+        return [
+          {
+            id: systemMouseCardId,
+            name: '系统鼠标',
+            isMouse: true,
+            tone: paused ? 'muted' : nativeRuntime ? 'ready' : 'muted',
+            statusLabel: !nativeRuntime ? '预览配置' : paused ? '已暂停' : '系统输入源',
+          },
+        ]
+      }
+      const item = byId.get(id)
+      if (!item) return []
+      const state = nativeRuntime ? instanceState(item, snapshot) : undefined
+      return [
+        {
+          id: item.id,
+          name: item.name,
+          tone: nativeRuntime ? sidebarToneForState(state) : 'muted',
+          statusLabel: nativeRuntime ? instanceStatusLabel(item, snapshot) : '预览配置',
+        },
+      ]
+    })
+  }, [deviceInstances, mouseProfiles.enabled, mouseProfiles.mouseEnabled, nativeRuntime])
+
+  const activeSidebarSection: 'home' | 'settings' | 'cloud' | 'about' | 'device' =
+    activePage === 'settings'
+      ? settingsSection === 'cloud'
+        ? 'cloud'
+        : settingsSection === 'about'
+          ? 'about'
+          : 'settings'
+      : workspacePage === 'mapping' || workspaceInstance
+        ? 'device'
+        : 'home'
+
+  const activeSidebarDeviceId =
+    activeSidebarSection === 'device'
+      ? workspacePage === 'mapping'
+        ? systemMouseCardId
+        : (workspaceInstance?.id ?? null)
+      : null
+
   useEffect(() => {
     if (typeof document === 'undefined') return
     const sectionTitle =
-      activePanel === 'settings'
-        ? '设置'
-        : activePanel === 'cloud'
+      activePage === 'settings'
+        ? settingsSection === 'cloud'
           ? '云同步'
-          : activePanel === 'about'
+          : settingsSection === 'about'
             ? '关于'
-            : workspaceInstance
-              ? workspaceInstance.name
-              : workspacePage === 'mapping'
-                ? mouseProfiles.selectedDevice.name
-                : '我的设备'
+            : '设置'
+        : captureOpen
+          ? '适配新设备'
+          : workspaceInstance
+            ? workspaceInstance.name
+            : workspacePage === 'mapping'
+              ? mouseProfiles.selectedDevice.name
+              : '我的设备'
     document.title = `Axonkey · ${sectionTitle}`
-  }, [activePanel, mouseProfiles.selectedDevice.name, workspaceInstance, workspacePage])
+  }, [activePage, captureOpen, mouseProfiles.selectedDevice.name, settingsSection, workspaceInstance, workspacePage])
 
   const openInstanceAudioCalibration = (instanceId: string) => {
     const instance = deviceInstances.snapshot.store.instances.find(item => item.id === instanceId)
@@ -362,28 +453,7 @@ function AppController({
     )
   }
 
-  const managedState = workspaceInstance ? instanceState(workspaceInstance, deviceInstances.snapshot) : undefined
-  const workspaceStatus: AppBottomBarProps['workspaceStatus'] = workspaceInstance
-    ? {
-        label: nativeRuntime ? instanceStatusLabel(workspaceInstance, deviceInstances.snapshot) : '预览配置',
-        tone: !nativeRuntime
-          ? 'muted'
-          : managedState === 'exclusive'
-            ? 'connected'
-            : managedState === 'error' || managedState === 'needsRebind'
-              ? 'warning'
-              : 'muted',
-      }
-    : workspacePage === 'mapping'
-      ? {
-          label: !nativeRuntime
-            ? '浏览器预览'
-            : !mouseProfiles.enabled || (mouseProfiles.isMouse && !mouseProfiles.mouseEnabled)
-              ? '已暂停'
-              : '系统输入源',
-          tone: 'muted',
-        }
-      : undefined
+  const isMappingCanvasActive = activePage !== 'settings' && (workspacePage === 'mapping' || Boolean(workspaceInstance))
 
   return (
     <BehaviorLibraryContext.Provider
@@ -398,120 +468,64 @@ function AppController({
         },
       }}
     >
-      <div className={`app-shell ${workspacePage === 'mapping' ? 'mapping-active' : ''}`}>
+      <div className={`app-shell ${isMappingCanvasActive ? 'mapping-active' : ''}`}>
         <a className="skip-link" href="#main-content">
           跳至主内容
         </a>
         {nativeRuntime && platform === 'macos' && (
           <div className="native-titlebar" data-tauri-drag-region aria-hidden="true" />
         )}
-        <div className="app-main">
-          <div className="app-workspace">
-            <main ref={mainContentRef} id="main-content" tabIndex={-1} key={workspacePage} className="main-content">
-              {!mouseProfiles.enabled && (
-                <section className="mapping-disabled-notice" aria-labelledby="mapping-disabled-title">
-                  <Info size={20} aria-hidden="true" />
-                  <div className="mapping-disabled-copy">
-                    <strong id="mapping-disabled-title">自定义按键功能未开启</strong>
-                    <p>可以继续编辑和保存配置，开启后自定义按键才会生效。也可在设置中开启软件总开关。</p>
-                  </div>
-                  <button type="button" className="mapping-enable-button" onClick={toggleEnabled}>
-                    立即开启
-                  </button>
-                </section>
-              )}
-
-              {workspacePage === 'mapping' ? (
-                <MouseMappingWorkspace
-                  nativeRuntime={nativeRuntime}
-                  platform={platform}
-                  debugMode={debugMode}
-                  mappingStyle={mappingStyle}
-                  onMappingStyleChange={setMappingStyle}
-                  macPermissions={macPermissions}
-                  systemProbeState={system.systemProbeState}
-                  inputAuthorizationStale={system.inputAuthorizationStale}
-                  deviceInstances={deviceInstances}
-                  foregroundApplications={foregroundApplications}
-                  mouseProfiles={mouseProfiles}
-                  mappingMainRef={mappingMainRef}
-                  behaviorEditorRef={behaviorEditorRef}
-                  rowRefs={rowRefs}
-                  mappingFileInputRef={backup.mappingFileInputRef}
-                  onOpenMappingImport={backup.openMappingImport}
-                  onImportMappings={backup.importMappings}
-                  onExportMappings={backup.exportMappings}
-                  onNavigateToPage={navigateToPage}
-                  onSelectInstance={setSelectedInstanceId}
-                  onOpenDeviceSettings={() => setDeviceSettingsOpen(true)}
-                  showBehaviorToast={showBehaviorToast}
-                />
-              ) : (
-                <HomeDashboard
-                  microphoneDriverAbnormal={system.microphoneDriverAbnormal}
-                  microphoneDriverWarningSuppressed={system.microphoneDriverWarningSuppressed}
-                  onDismissMicrophoneDriverWarning={system.dismissMicrophoneDriverWarning}
-                  onOpenAudioDriver={openAudioDriver}
-                  deviceContent={
-                    <DeviceHub
-                      mappingStyle={mappingStyle}
-                      selectedInstanceId={selectedInstanceId}
-                      bindInstanceId={pendingBindingId}
-                      onBindingOpened={() => setPendingBindingId(null)}
-                      onSelectInstance={setSelectedInstanceId}
-                      onOpenAudioDriver={openAudioDriver}
-                      onOpenBluetoothSettings={() => void system.openSystemSettings('bluetooth')}
-                      onOpenDeviceManager={() => void system.openSystemSettings('deviceManager')}
-                      onOpenLogs={() => void system.openLogDirectory()}
-                      controller={deviceInstances}
-                      onBrandClick={handleBrandClick}
-                      native={nativeRuntime}
-                      platform={platform}
-                      permissions={macPermissions}
-                      mouseProfileName={
-                        mouseProfiles.profiles.find(profile => profile.id === mouseProfiles.runtimeMouseProfileId)
-                          ?.name ?? '默认配置'
-                      }
-                      onToast={showBehaviorToast}
-                      onPermissions={() => {
-                        setSettingsSection('permissions')
-                        navigateToPage('settings')
-                      }}
-                      onOpenAudioCalibration={openInstanceAudioCalibration}
-                      driverAction={system.managedDriverAction}
-                      onInstallDriver={system.installManagedDriver}
-                      onUnbindDevice={system.unbindManagedInstance}
-                      onRemoveDevice={system.removeManagedInstance}
-                      onLegacy={deviceId => {
-                        mouseProfiles.setSelectedDeviceId(deviceId)
-                        const device = devices.find(d => d.id === deviceId)!
-                        mouseProfiles.selectBehaviorTarget(
-                          getStoredDeviceInput(device.id, device.inputIds),
-                          'click',
-                          false,
-                        )
-                        navigateToPage('mapping')
-                      }}
-                    />
-                  }
-                  nativeRuntime={nativeRuntime}
-                  settingsButtonRef={settingsButtonRef}
-                />
-              )}
-            </main>
-            {activePage === 'settings' && (
-              <AppSettingsPanel
-                workspaceRef={mainContentRef}
-                backLabel={
-                  workspaceInstance?.name ??
-                  (workspacePage === 'mapping' ? mouseProfiles.selectedDevice.name : '我的设备')
-                }
-                onClose={closeSettingsPanel}
-              >
+        <div className="ax-shell-body">
+          <AppSidebar
+            collapsed={sidebarCollapsed}
+            onToggleCollapsed={() => setSidebarCollapsed(current => !current)}
+            activeSection={activeSidebarSection}
+            activeDeviceId={activeSidebarDeviceId}
+            devices={sidebarDevices}
+            enabled={mouseProfiles.enabled}
+            onToggleEnabled={toggleEnabled}
+            theme={mouseProfiles.theme}
+            onCycleTheme={() => mouseProfiles.setTheme(current => nextThemePreference(current))}
+            hasUpdate={releaseUpdate.hasUpdate}
+            settingsButtonRef={settingsButtonRef}
+            onBrandClick={handleBrandClick}
+            onOpenHome={() => navigateToPage('home')}
+            onSelectDevice={selectSidebarDevice}
+            onOpenCapture={openCaptureWorkbench}
+            onOpenAgentConfig={() => setAgentConfigOpen(true)}
+            onOpenCloud={() => openSettingsTab('cloud')}
+            onOpenSettings={() => openSettingsTab('settings')}
+            onOpenAbout={() => openSettingsTab('about')}
+          />
+          <div className="app-main">
+            {!mouseProfiles.enabled && (
+              <section className="mapping-disabled-notice ax-disabled-bar" aria-labelledby="mapping-disabled-title">
+                <Info size={15} aria-hidden="true" />
+                <div className="mapping-disabled-copy">
+                  <strong id="mapping-disabled-title">自定义按键功能已暂停</strong>
+                  <p>可以继续编辑和保存配置，开启后立即生效。</p>
+                </div>
+                <button type="button" className="mapping-enable-button" onClick={toggleEnabled}>
+                  立即开启
+                </button>
+              </section>
+            )}
+            <main
+              ref={mainContentRef}
+              id="main-content"
+              tabIndex={-1}
+              key={activePage === 'settings' ? 'settings' : workspacePage}
+              className="main-content"
+            >
+              {activePage === 'settings' ? (
                 <SettingsPage
                   mappingStyle={mappingStyle}
                   onMappingStyleChange={setMappingStyle}
+                  theme={mouseProfiles.theme}
+                  onThemeChange={mouseProfiles.setTheme}
                   presentation="panel"
+                  hideNavEnableSwitch
+                  onOpenLogs={() => void system.openLogDirectory()}
                   cloudContent={
                     <CloudSyncSettings
                       cloud={backup.cloud}
@@ -520,7 +534,7 @@ function AppController({
                     />
                   }
                   localDataResetContent={<LocalDataResetSettings cloud={backup.cloud} />}
-                  aboutContent={<AboutPage update={releaseUpdate} />}
+                  aboutContent={<AboutPage update={releaseUpdate} onOpenAgentConfig={() => setAgentConfigOpen(true)} />}
                   onOpenConfigMigration={onOpenConfigMigration}
                   onOpenUserGuide={userGuide.show}
                   onOpenDevtools={openDevtools}
@@ -568,25 +582,87 @@ function AppController({
                   onOpenSound={() => void system.openSystemSettings('sound')}
                   onOpenManagedDriverCleanup={() => setManagedDriverCleanupOpen(true)}
                 />
-              </AppSettingsPanel>
-            )}
+              ) : workspacePage === 'mapping' ? (
+                <MouseMappingWorkspace
+                  nativeRuntime={nativeRuntime}
+                  platform={platform}
+                  debugMode={debugMode}
+                  mappingStyle={mappingStyle}
+                  onMappingStyleChange={setMappingStyle}
+                  macPermissions={macPermissions}
+                  systemProbeState={system.systemProbeState}
+                  inputAuthorizationStale={system.inputAuthorizationStale}
+                  deviceInstances={deviceInstances}
+                  foregroundApplications={foregroundApplications}
+                  mouseProfiles={mouseProfiles}
+                  mappingMainRef={mappingMainRef}
+                  behaviorEditorRef={behaviorEditorRef}
+                  rowRefs={rowRefs}
+                  mappingFileInputRef={backup.mappingFileInputRef}
+                  onOpenMappingImport={backup.openMappingImport}
+                  onImportMappings={backup.importMappings}
+                  onExportMappings={backup.exportMappings}
+                  onNavigateToPage={navigateToPage}
+                  onSelectInstance={setSelectedInstanceId}
+                  onOpenDeviceSettings={() => setDeviceSettingsOpen(true)}
+                  showBehaviorToast={showBehaviorToast}
+                />
+              ) : (
+                <HomeDashboard
+                  microphoneDriverAbnormal={system.microphoneDriverAbnormal}
+                  microphoneDriverWarningSuppressed={system.microphoneDriverWarningSuppressed}
+                  onDismissMicrophoneDriverWarning={system.dismissMicrophoneDriverWarning}
+                  onOpenAudioDriver={openAudioDriver}
+                  deviceContent={
+                    <DeviceHub
+                      mappingStyle={mappingStyle}
+                      selectedInstanceId={selectedInstanceId}
+                      bindInstanceId={pendingBindingId}
+                      onBindingOpened={() => setPendingBindingId(null)}
+                      onSelectInstance={setSelectedInstanceId}
+                      captureOpen={captureOpen}
+                      onCaptureOpenChange={setCaptureOpen}
+                      onOpenAudioDriver={openAudioDriver}
+                      onOpenBluetoothSettings={() => void system.openSystemSettings('bluetooth')}
+                      onOpenDeviceManager={() => void system.openSystemSettings('deviceManager')}
+                      onOpenLogs={() => void system.openLogDirectory()}
+                      controller={deviceInstances}
+                      onBrandClick={handleBrandClick}
+                      native={nativeRuntime}
+                      platform={platform}
+                      permissions={macPermissions}
+                      mouseProfileName={
+                        mouseProfiles.profiles.find(profile => profile.id === mouseProfiles.runtimeMouseProfileId)
+                          ?.name ?? '默认配置'
+                      }
+                      onToast={showBehaviorToast}
+                      onPermissions={() => {
+                        setSettingsSection('permissions')
+                        navigateToPage('settings')
+                      }}
+                      onOpenAudioCalibration={openInstanceAudioCalibration}
+                      driverAction={system.managedDriverAction}
+                      onInstallDriver={system.installManagedDriver}
+                      onUnbindDevice={system.unbindManagedInstance}
+                      onRemoveDevice={system.removeManagedInstance}
+                      onLegacy={deviceId => {
+                        mouseProfiles.setSelectedDeviceId(deviceId)
+                        const device = devices.find(d => d.id === deviceId)!
+                        mouseProfiles.selectBehaviorTarget(
+                          getStoredDeviceInput(device.id, device.inputIds),
+                          'click',
+                          false,
+                        )
+                        navigateToPage('mapping')
+                      }}
+                    />
+                  }
+                  nativeRuntime={nativeRuntime}
+                  settingsButtonRef={settingsButtonRef}
+                />
+              )}
+            </main>
           </div>
-          <AppBottomBar
-            activePanel={activePanel}
-            workspaceName={
-              workspaceInstance?.name ?? (workspacePage === 'mapping' ? mouseProfiles.selectedDevice.name : undefined)
-            }
-            workspaceStatus={workspaceStatus}
-            nativeRuntime={nativeRuntime}
-            hasUpdate={releaseUpdate.hasUpdate}
-            settingsButtonRef={settingsButtonRef}
-            onOpenDevices={() => navigateToPage('home')}
-            onReturnToWorkspace={closeSettingsPanel}
-            onOpenSettings={() => openGlobalPanel('settings')}
-            onOpenCloud={() => openGlobalPanel('cloud')}
-            onOpenLogs={() => void system.openLogDirectory()}
-            onOpenAbout={() => openGlobalPanel('about')}
-          />
         </div>
         <AppModals
           toast={toast}
@@ -624,6 +700,8 @@ function AppController({
           onCloseManagedDriverCleanup={() => setManagedDriverCleanupOpen(false)}
           legacyCleanupOpen={legacyCleanupOpen}
           onCloseLegacyCleanup={() => setLegacyCleanupOpen(false)}
+          agentConfigOpen={agentConfigOpen}
+          onCloseAgentConfig={() => setAgentConfigOpen(false)}
           onNavigateToPage={navigateToPage}
           onSetSettingsSection={setSettingsSection}
           onSelectInstance={setSelectedInstanceId}

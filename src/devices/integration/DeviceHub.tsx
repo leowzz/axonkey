@@ -8,11 +8,11 @@ import {
   useState,
   useSyncExternalStore,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { invoke } from '@tauri-apps/api/core'
-import { Check, Copy, Plus, Radio, Sparkles } from 'lucide-react'
-import { buildAgentCliPrompt } from '../../agentPrompt.ts'
+import { Plus, Radio } from 'lucide-react'
+import { ContextBar } from '../../app/ContextBar'
 import type {
   MacPermissions,
   ManagedDriverAction,
@@ -20,7 +20,6 @@ import type {
   MappingEditorStyle,
   Platform,
 } from '../../appTypes'
-import { writeClipboardText } from '../../clipboard'
 import { BehaviorLibraryContext } from '../../cloud/BehaviorLibraryContext'
 import { useDeviceModelCatalog } from '../../cloud/useDeviceModelCatalog'
 import type { DeviceId } from '../types.ts'
@@ -56,9 +55,6 @@ const DeviceCaptureWorkbench = lazy(() =>
 const ConnectionTroubleshootPage = lazy(() =>
   import('./ConnectionTroubleshootPage').then(mod => ({ default: mod.ConnectionTroubleshootPage })),
 )
-const AgentConfigDialog = lazy(() =>
-  import('../../components/AgentConfigDialog').then(mod => ({ default: mod.AgentConfigDialog })),
-)
 
 type Props = {
   mappingStyle: MappingEditorStyle
@@ -66,6 +62,9 @@ type Props = {
   onBindingOpened?: () => void
   selectedInstanceId: string | null
   onSelectInstance: (id: string | null) => void
+  captureOpen?: boolean
+  onCaptureOpenChange?: (open: boolean) => void
+  topSlot?: ReactNode
   controller: DeviceController
   native: boolean
   platform: Platform
@@ -101,51 +100,17 @@ export function DeviceHub(props: Props) {
     { native, retainedKinds: hubRetainedKinds },
   )
   const [integration, setIntegration] = useState<Integration | null>(null)
-  const [captureOpen, setCaptureOpen] = useState(false)
+  const [internalCaptureOpen, setInternalCaptureOpen] = useState(false)
+  const captureOpen = props.captureOpen ?? internalCaptureOpen
+  const setCaptureOpen = (next: boolean) => {
+    if (props.onCaptureOpenChange) props.onCaptureOpenChange(next)
+    else setInternalCaptureOpen(next)
+  }
   const [troubleshootOpen, setTroubleshootOpen] = useState(false)
-  const [agentDialogOpen, setAgentDialogOpen] = useState(false)
-  const [agentCliPath, setAgentCliPath] = useState<string | null>(null)
-  const [agentCopyState, setAgentCopyState] = useState<'idle' | 'copied'>('idle')
-  const pendingAgentPathRef = useRef<Promise<string | null> | null>(null)
-  const agentCopyTimerRef = useRef<number | null>(null)
   const [draggingInstanceId, setDraggingInstanceId] = useState<string | null>(null)
   const [dragOverInstanceId, setDragOverInstanceId] = useState<string | null>(null)
   const [savedCardOrder, setSavedCardOrder] = useState<string[]>(getStoredDeviceCardOrder)
   const didDragRef = useRef(false)
-  useEffect(() => {
-    if (!native || typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return
-    let cancelled = false
-    const request = invoke<string>('cli_executable_path').then(
-      value => (typeof value === 'string' && value.trim() ? value.trim() : null),
-      () => null,
-    )
-    pendingAgentPathRef.current = request
-    void request.then(resolved => {
-      if (!cancelled && resolved) setAgentCliPath(resolved)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [native])
-  useEffect(
-    () => () => {
-      if (agentCopyTimerRef.current !== null) window.clearTimeout(agentCopyTimerRef.current)
-    },
-    [],
-  )
-  const handleCopyAgentPrompt = async () => {
-    try {
-      const resolved = agentCliPath ?? (await pendingAgentPathRef.current) ?? null
-      await writeClipboardText(buildAgentCliPrompt(resolved))
-      setAgentCopyState('copied')
-      props.onToast?.('已复制 Agent 提示词')
-      if (agentCopyTimerRef.current !== null) window.clearTimeout(agentCopyTimerRef.current)
-      agentCopyTimerRef.current = window.setTimeout(() => setAgentCopyState('idle'), 2200)
-    } catch {
-      setAgentCopyState('idle')
-      props.onToast?.('复制失败，请点「用法与示例」手动复制')
-    }
-  }
   const pointerDragRef = useRef<{
     id: string
     pointerId: number
@@ -268,26 +233,28 @@ export function DeviceHub(props: Props) {
       {!instance && renderLocalCloudOverrideWarning(localCloudOverrides, native)}
     </>
   )
+  const isWorkspaceView = Boolean(instance || captureOpen || troubleshootOpen)
+
   return (
-    <section
-      className={`managed-hub ${instance || captureOpen || troubleshootOpen ? 'has-workspace mapping-active' : ''}`}
-    >
-      {!captureOpen && !troubleshootOpen && banner}
+    <section className={`managed-hub ${isWorkspaceView ? 'has-workspace mapping-active' : 'managed-hub-overview'}`}>
       {instance ? (
-        <InstanceWorkspace
-          key={instance.id}
-          {...props}
-          instance={instance}
-          catalogModel={hubModelsByCode.get(instance.kind) ?? null}
-          deviceOptions={buildWorkspaceDeviceOptions(snapshot.store.instances, orderedCardIds)}
-          onSelectDevice={id => {
-            if (id === systemMouseCardId) props.onLegacy('mouse')
-            else setSelected(id)
-          }}
-          batteryLevel={batteryForDevice(instance.binding, snapshot.discovered)}
-          onBack={() => setSelected(null)}
-          onBind={() => setIntegration({ kind: instance.kind, instance })}
-        />
+        <>
+          {banner}
+          <InstanceWorkspace
+            key={instance.id}
+            {...props}
+            instance={instance}
+            catalogModel={hubModelsByCode.get(instance.kind) ?? null}
+            deviceOptions={buildWorkspaceDeviceOptions(snapshot.store.instances, orderedCardIds)}
+            onSelectDevice={id => {
+              if (id === systemMouseCardId) props.onLegacy('mouse')
+              else setSelected(id)
+            }}
+            batteryLevel={batteryForDevice(instance.binding, snapshot.discovered)}
+            onBack={() => setSelected(null)}
+            onBind={() => setIntegration({ kind: instance.kind, instance })}
+          />
+        </>
       ) : captureOpen ? (
         <Suspense fallback={null}>
           <DeviceCaptureWorkbench
@@ -321,132 +288,96 @@ export function DeviceHub(props: Props) {
         </Suspense>
       ) : (
         <>
-          <header className="my-devices-heading">
-            <div className="my-devices-heading-main">
-              <button className="my-devices-brand" aria-label="Axonkey" title="Axonkey" onClick={props.onBrandClick}>
-                <img src={new URL('../../../src-tauri/icons/128x128@2x.png', import.meta.url).href} alt="" />
-                Axonkey
-              </button>
-              <h1 id="my-devices-title">我的设备</h1>
-              <span className="my-devices-total">{orderedCardIds.length} 台已接入</span>
-            </div>
-            <div className="my-devices-heading-actions">
-              <button className="my-devices-integrate" onClick={() => setCaptureOpen(true)}>
-                <Radio size={15} />
-                适配新设备
-              </button>
-              <button className="my-devices-integrate" onClick={() => setIntegration({})}>
-                <Plus size={15} />
-                手动添加设备
-              </button>
-            </div>
-          </header>
-          <aside className="home-ai-entry" aria-label="AI 配置入口">
-            <div className="home-ai-entry-main">
-              <span className="home-ai-entry-badge" aria-hidden="true">
-                <Sparkles size={14} />
-              </span>
-              <div className="home-ai-entry-text">
-                <strong className="home-ai-entry-title">AI 配置</strong>
-                <span className="home-ai-entry-desc">
-                  把提示词发给 Claude Code、Codex、Cursor 等 AI，直接代配按键、预制方案与快捷交互窗
-                </span>
+          <ContextBar
+            title="我的设备"
+            titleId="my-devices-title"
+            badge={<span className="my-devices-total">{orderedCardIds.length} 台已接入</span>}
+            actions={
+              <div className="my-devices-heading-actions">
+                <button type="button" className="ax-btn ax-btn-sm" onClick={() => setCaptureOpen(true)}>
+                  <Radio size={14} aria-hidden="true" />
+                  适配新设备
+                </button>
+                <button type="button" className="ax-btn ax-btn-sm ax-btn-primary" onClick={() => setIntegration({})}>
+                  <Plus size={14} aria-hidden="true" />
+                  手动添加设备
+                </button>
               </div>
-            </div>
-            <div className="home-ai-entry-actions">
-              <button
-                type="button"
-                className="home-ai-copy-btn"
-                data-copied={agentCopyState === 'copied' || undefined}
-                aria-label="复制 Agent 提示词"
-                onClick={() => void handleCopyAgentPrompt()}
-              >
-                {agentCopyState === 'copied' ? (
-                  <Check size={14} aria-hidden="true" />
-                ) : (
-                  <Copy size={14} aria-hidden="true" />
-                )}
-                <span role="status">{agentCopyState === 'copied' ? '已复制提示词' : '复制提示词'}</span>
-              </button>
-              <button
-                type="button"
-                className="my-devices-integrate"
-                aria-haspopup="dialog"
-                onClick={() => setAgentDialogOpen(true)}
-              >
-                用法与示例
-              </button>
-            </div>
-          </aside>
-          <div className="managed-device-sections">
-            <section className="managed-device-section" aria-labelledby="my-devices-title">
-              <div className="managed-device-grid">
-                {orderedCardIds.map(cardId => {
-                  const item = instanceById.get(cardId)
-                  if (item) {
+            }
+          />
+          <div className="managed-hub-body">
+            {props.topSlot && <div className="device-hub-top-slot">{props.topSlot}</div>}
+            {banner}
+            <div className="managed-device-sections">
+              <section className="managed-device-section" aria-labelledby="my-devices-title">
+                <div className="managed-device-grid">
+                  {orderedCardIds.map(cardId => {
+                    const item = instanceById.get(cardId)
+                    if (item) {
+                      return (
+                        <DeviceCard
+                          key={item.id}
+                          instanceId={item.id}
+                          kind={item.kind}
+                          title={item.name}
+                          subtitle={`实例 ${item.id.slice(-6)} · ${packageFor(item.kind).model}`}
+                          status={native ? instanceStatusLabel(item, snapshot) : '预览配置'}
+                          state={native ? instanceState(item, snapshot) : undefined}
+                          unbound={!item.binding && !isNetworkManagedKind(item.kind)}
+                          batteryLevel={batteryForDevice(item.binding, snapshot.discovered)}
+                          profile={
+                            item.profiles.find(
+                              p =>
+                                p.id ===
+                                (controller.snapshot.runtime[item.id]?.effectiveProfileId ?? item.activeProfileId),
+                            )?.name
+                          }
+                          applicationProfileCount={item.applicationProfiles?.length ?? 0}
+                          applicationProfileSwitching={item.appProfileSwitching === true}
+                          onClick={() => {
+                            if (didDragRef.current) {
+                              didDragRef.current = false
+                              return
+                            }
+                            setSelected(item.id)
+                          }}
+                          dragging={draggingInstanceId === item.id}
+                          dragOver={dragOverInstanceId === item.id}
+                          onPointerDown={event => handleDevicePointerDown(event, item.id)}
+                        />
+                      )
+                    }
+                    if (cardId !== systemMouseCardId) return null
                     return (
                       <DeviceCard
-                        key={item.id}
-                        instanceId={item.id}
-                        kind={item.kind}
-                        title={item.name}
-                        subtitle={`实例 ${item.id.slice(-6)} · ${packageFor(item.kind).model}`}
-                        status={native ? instanceStatusLabel(item, snapshot) : '预览配置'}
-                        state={native ? instanceState(item, snapshot) : undefined}
-                        unbound={!item.binding && !isNetworkManagedKind(item.kind)}
-                        batteryLevel={batteryForDevice(item.binding, snapshot.discovered)}
-                        profile={
-                          item.profiles.find(
-                            p =>
-                              p.id ===
-                              (controller.snapshot.runtime[item.id]?.effectiveProfileId ?? item.activeProfileId),
-                          )?.name
-                        }
-                        applicationProfileCount={item.applicationProfiles?.length ?? 0}
-                        applicationProfileSwitching={item.appProfileSwitching === true}
+                        key={systemMouseCardId}
+                        instanceId={systemMouseCardId}
+                        kind="mouse"
+                        title="系统鼠标"
+                        subtitle="按键、滚轮和屏幕边缘"
+                        status="系统输入源"
+                        profile={props.mouseProfileName}
+                        dragging={draggingInstanceId === systemMouseCardId}
+                        dragOver={dragOverInstanceId === systemMouseCardId}
+                        onPointerDown={event => handleDevicePointerDown(event, systemMouseCardId)}
                         onClick={() => {
                           if (didDragRef.current) {
                             didDragRef.current = false
                             return
                           }
-                          setSelected(item.id)
+                          props.onLegacy('mouse')
                         }}
-                        dragging={draggingInstanceId === item.id}
-                        dragOver={dragOverInstanceId === item.id}
-                        onPointerDown={event => handleDevicePointerDown(event, item.id)}
                       />
                     )
-                  }
-                  if (cardId !== systemMouseCardId) return null
-                  return (
-                    <DeviceCard
-                      key={systemMouseCardId}
-                      instanceId={systemMouseCardId}
-                      kind="mouse"
-                      title="系统鼠标"
-                      subtitle="按键、滚轮和屏幕边缘"
-                      status="系统输入源"
-                      profile={props.mouseProfileName}
-                      dragging={draggingInstanceId === systemMouseCardId}
-                      dragOver={dragOverInstanceId === systemMouseCardId}
-                      onPointerDown={event => handleDevicePointerDown(event, systemMouseCardId)}
-                      onClick={() => {
-                        if (didDragRef.current) {
-                          didDragRef.current = false
-                          return
-                        }
-                        props.onLegacy('mouse')
-                      }}
-                    />
-                  )
-                })}
-              </div>
-            </section>
-            <DeviceDiscoverySection
-              {...props}
-              onIntegrated={setSelected}
-              onOpenTroubleshoot={() => setTroubleshootOpen(true)}
-            />
+                  })}
+                </div>
+              </section>
+              <DeviceDiscoverySection
+                {...props}
+                onIntegrated={setSelected}
+                onOpenTroubleshoot={() => setTroubleshootOpen(true)}
+              />
+            </div>
           </div>
         </>
       )}
@@ -465,18 +396,6 @@ export function DeviceHub(props: Props) {
               setSelected(id)
             }}
           />,
-          document.body,
-        )}
-      {agentDialogOpen &&
-        createPortal(
-          <Suspense fallback={null}>
-            <AgentConfigDialog
-              native={native}
-              initialCliPath={agentCliPath}
-              onClose={() => setAgentDialogOpen(false)}
-              onToast={props.onToast}
-            />
-          </Suspense>,
           document.body,
         )}
       {busy && (

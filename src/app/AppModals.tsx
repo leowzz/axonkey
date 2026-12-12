@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { createPortal } from 'react-dom'
 import { Check } from 'lucide-react'
 import type { AppPage, MacPermissions, ManagedDriverInstallOutcome, Platform } from '../appTypes'
@@ -23,6 +24,10 @@ import type { useWindowsAudioDriver } from '../hooks/useWindowsAudioDriver'
 import type { PendingProfileImport } from './useAppBackup'
 import type { MouseProfilesController } from './useMouseProfiles'
 import type { SystemSettingsPage } from './useSystemAndDrivers'
+
+const AgentConfigDialog = lazy(() =>
+  import('../components/AgentConfigDialog').then(mod => ({ default: mod.AgentConfigDialog })),
+)
 
 export type AppModalsProps = {
   toast: string
@@ -57,6 +62,8 @@ export type AppModalsProps = {
   onCloseManagedDriverCleanup: () => void
   legacyCleanupOpen: boolean
   onCloseLegacyCleanup: () => void
+  agentConfigOpen: boolean
+  onCloseAgentConfig: () => void
   onNavigateToPage: (page: AppPage) => void
   onSetSettingsSection: (section: SettingsSection) => void
   onSelectInstance: (id: string | null) => void
@@ -101,6 +108,8 @@ export function AppModals({
   onCloseManagedDriverCleanup,
   legacyCleanupOpen,
   onCloseLegacyCleanup,
+  agentConfigOpen,
+  onCloseAgentConfig,
   onNavigateToPage,
   onSetSettingsSection,
   onSelectInstance,
@@ -353,6 +362,13 @@ export function AppModals({
         />
       )}
       {legacyCleanupOpen && platform === 'windows' && <LegacyCleanupFlow onComplete={onCloseLegacyCleanup} />}
+      {agentConfigOpen &&
+        createPortal(
+          <Suspense fallback={null}>
+            <AgentConfigDialog native={nativeRuntime} onClose={onCloseAgentConfig} onToast={showBehaviorToast} />
+          </Suspense>,
+          document.body,
+        )}
     </>
   )
 }

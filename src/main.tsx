@@ -3,7 +3,9 @@ import { createRoot } from 'react-dom/client'
 import { AppErrorBoundary } from './components/AppErrorBoundary'
 import './designSystem.css'
 import './styles.css'
+import { appStorage, bootstrapAppStorage } from './appStorage'
 import { installRuntimeLogging, logInfo } from './runtimeLogging'
+import { applyTheme, parseThemePreference, subscribeSystemTheme, themeStorageKey } from './theme'
 
 // The remote voice button sends F5; cancel refresh without blocking key handlers.
 const preventF5Refresh = (event: KeyboardEvent) => {
@@ -35,6 +37,21 @@ const isQuickOverlay = overlayView === 'quick-overlay'
 if (isProfileSwitchOverlay) document.documentElement.classList.add('profile-switch-overlay-window')
 if (isQuickOverlay) document.documentElement.classList.add('quick-overlay-window')
 
+const readEarlyThemePreference = () => {
+  try {
+    const raw = window.localStorage.getItem(themeStorageKey)
+    return raw ? parseThemePreference(raw) : 'light'
+  } catch {
+    return 'light'
+  }
+}
+
+let disposeThemeSubscription = (() => {
+  const pref = readEarlyThemePreference()
+  applyTheme(pref)
+  return subscribeSystemTheme(pref)
+})()
+
 async function mount() {
   let RootComponent: ComponentType
   if (isProfileSwitchOverlay) {
@@ -44,13 +61,23 @@ async function mount() {
     const mod = await import('./components/QuickOverlay')
     RootComponent = mod.QuickOverlay
   } else {
-    const [{ default: App }, { bootstrapAppStorage }, { initializeTencentRum }] = await Promise.all([
+    const [{ default: App }, { getStoredSettings }, { initializeTencentRum }] = await Promise.all([
       import('./App'),
-      import('./appStorage'),
+      import('./appConfig'),
       import('./telemetry'),
     ])
     initializeTencentRum(import.meta.env.TENCENT_RUM_ID)
     await bootstrapAppStorage()
+    const hydratedTheme = getStoredSettings().theme ?? 'light'
+    disposeThemeSubscription()
+    applyTheme(hydratedTheme)
+    disposeThemeSubscription = subscribeSystemTheme(hydratedTheme)
+    try {
+      appStorage.setItem(themeStorageKey, hydratedTheme)
+      window.localStorage.setItem(themeStorageKey, hydratedTheme)
+    } catch {
+      // Best-effort mirror for secondary overlay windows.
+    }
     RootComponent = App
   }
   const root = createRoot(document.getElementById('root')!)

@@ -18,11 +18,11 @@
   .mapping-flow-page .mapping-workbench {
     grid-template-columns:
       clamp(
-        190px,
-        var(--mapping-diagram-width, var(--mapping-diagram-auto-width, clamp(190px, 18vw, 244px))),
-        calc(100cqw - 560px)
+        180px,
+        var(--mapping-diagram-width, var(--mapping-diagram-auto-width, clamp(180px, 18vw, 232px))),
+        calc(100cqw - 480px)
       )
-      12px minmax(0, 1fr);
+      10px minmax(0, 1fr);
   }
   .mapping-column-splitter {
     display: flex;

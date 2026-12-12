@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { releasesUrl } from '../releaseUpdate'
 import type { useReleaseUpdate } from '../hooks/useReleaseUpdate'
 import { openGitHub, openReleases } from '../openGitHub'
-import { Check, Copy, Github, Terminal } from 'lucide-react'
+import { Check, Copy, Github, Sparkles, Terminal } from 'lucide-react'
 import { buildAgentCliPrompt } from '../agentPrompt.ts'
 import { writeClipboardText } from '../clipboard'
 import appPackage from '../../package.json'
@@ -11,7 +11,13 @@ import { WechatGroupCard } from './WechatGroupCard'
 
 const appIconUrl = new URL('../../src-tauri/icons/128x128@2x.png', import.meta.url).href
 
-export function AboutPage({ update }: { update: ReturnType<typeof useReleaseUpdate> }) {
+export function AboutPage({
+  update,
+  onOpenAgentConfig,
+}: {
+  update: ReturnType<typeof useReleaseUpdate>
+  onOpenAgentConfig?: () => void
+}) {
   const busy = ['downloading', 'installing', 'restarting'].includes(update.phase)
   const progress = update.total
     ? `${Math.min(100, Math.floor((update.downloaded / update.total) * 100))}%`
@@ -117,7 +123,22 @@ export function AboutPage({ update }: { update: ReturnType<typeof useReleaseUpda
               )}
             </div>
           </section>
-          <AgentConfigurationCard />
+          {onOpenAgentConfig ? (
+            <section className="about-agent-row" aria-labelledby="about-agent-row-title">
+              <div className="about-agent-row-copy">
+                <Sparkles size={16} aria-hidden="true" />
+                <div>
+                  <strong id="about-agent-row-title">AI / Agent CLI 配置</strong>
+                  <span>用 Claude Code、Codex、Cursor 等 AI 助手直接读写按键与快捷窗配置</span>
+                </div>
+              </div>
+              <button type="button" className="ax-btn ax-btn-sm" aria-haspopup="dialog" onClick={onOpenAgentConfig}>
+                打开用法与示例
+              </button>
+            </section>
+          ) : (
+            <AgentConfigurationCard />
+          )}
         </div>
         <WechatGroupCard />
       </div>

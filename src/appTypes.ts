@@ -1,6 +1,7 @@
 import type { Behavior, BehaviorMap, ButtonId, InputId } from './behaviorModel'
 import type { DeviceId } from './devices/index.ts'
 import type { MacosShortcutPreset } from './macosShortcutPresets.ts'
+import type { ThemePreference } from './theme.ts'
 
 export type MappingInput<Id extends string = InputId> = {
   id: Id
@@ -222,6 +223,7 @@ export type StoredSettings = {
   mouseKeyHoldMs: number
   mouseScrollSensitivity: number
   mouseIgnoreScrollAcceleration: boolean
+  theme?: ThemePreference
 }
 
 /** A named set of input behaviors owned by one device. */

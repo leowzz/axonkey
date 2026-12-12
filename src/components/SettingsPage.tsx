@@ -4,17 +4,22 @@ import {
   Cloud,
   DatabaseBackup,
   ExternalLink,
+  FileText,
   Info,
   LayoutDashboard,
+  Monitor,
+  Moon,
   Power,
   RotateCcw,
   ShieldCheck,
+  Sun,
 } from 'lucide-react'
 import { DataBackupSettings } from './DataBackupSettings'
 import type { DataBackupSettingsProps } from './DataBackupSettings'
 import { SettingsHelp } from './SettingsHelp'
 import { AutostartControl } from './AutostartControl'
 import type { MacPermissionKind, MacPermissions, MappingEditorStyle, Platform } from '../appTypes'
+import type { ThemePreference } from '../theme'
 import { SelectControl } from './SelectControl'
 import type { DriverActionKind, DriverState } from '../systemState'
 import './SettingsPanelLayout.css'
@@ -24,6 +29,10 @@ export type SettingsSection = 'startup' | 'permissions' | 'remote' | 'backup' | 
 type SettingsPageProps = {
   mappingStyle: MappingEditorStyle
   onMappingStyleChange: (style: MappingEditorStyle) => void
+  theme?: ThemePreference
+  onThemeChange?: (theme: ThemePreference) => void
+  hideNavEnableSwitch?: boolean
+  onOpenLogs?: () => void
   presentation?: 'page' | 'panel'
   onOpenConfigMigration: () => void
   debugMode: boolean
@@ -75,6 +84,10 @@ type SettingsPageProps = {
 export function SettingsPage({
   mappingStyle,
   onMappingStyleChange,
+  theme = 'light',
+  onThemeChange,
+  hideNavEnableSwitch = false,
+  onOpenLogs,
   presentation = 'page',
   onOpenConfigMigration,
   debugMode,
@@ -191,19 +204,21 @@ export function SettingsPage({
               <span>{item.label}</span>
             </button>
           ))}
-          <label className="settings-nav-enable-control">
-            <span>软件总开关</span>
-            <button
-              type="button"
-              className={`settings-nav-enable-switch ${enabled ? 'on' : ''}`}
-              aria-label="软件功能总开关"
-              title={`软件总开关 · ${enabled ? '已开启' : '已暂停'}`}
-              aria-pressed={enabled}
-              onClick={onToggleEnabled}
-            >
-              <span />
-            </button>
-          </label>
+          {!hideNavEnableSwitch && (
+            <label className="settings-nav-enable-control">
+              <span>软件总开关</span>
+              <button
+                type="button"
+                className={`settings-nav-enable-switch ${enabled ? 'on' : ''}`}
+                aria-label="软件功能总开关"
+                title={`软件总开关 · ${enabled ? '已开启' : '已暂停'}`}
+                aria-pressed={enabled}
+                onClick={onToggleEnabled}
+              >
+                <span />
+              </button>
+            </label>
+          )}
         </nav>
         <div className="settings-panels">
           <section id="settings-panel-cloud" aria-labelledby="settings-nav-cloud" hidden={currentSection !== 'cloud'}>
@@ -551,6 +566,27 @@ export function SettingsPage({
                 </section>
               </div>
             )}
+            {onOpenLogs && (
+              <div className="settings-form-fields settings-device-fields">
+                <section className="settings-form-row" aria-labelledby="settings-logs-label">
+                  <span id="settings-logs-label" className="settings-form-label">
+                    运行日志：
+                  </span>
+                  <div className="settings-form-control">
+                    <button
+                      type="button"
+                      className="dialog-secondary"
+                      disabled={!nativeRuntime}
+                      title={nativeRuntime ? '打开日志目录' : '请在桌面应用中查看'}
+                      onClick={onOpenLogs}
+                    >
+                      <FileText size={14} aria-hidden="true" />
+                      打开日志目录
+                    </button>
+                  </div>
+                </section>
+              </div>
+            )}
           </section>
           <section
             id="settings-panel-remote"
@@ -562,6 +598,37 @@ export function SettingsPage({
               <span>更改自动保存</span>
             </div>
             <div className="settings-form-fields">
+              {onThemeChange && (
+                <div className="settings-form-row">
+                  <span id="settings-theme-label" className="settings-form-label">
+                    外观主题：
+                  </span>
+                  <div className="settings-form-control">
+                    <div className="ax-segmented" role="group" aria-labelledby="settings-theme-label">
+                      {(
+                        [
+                          { id: 'light', label: '浅色', icon: Sun },
+                          { id: 'dark', label: '深色', icon: Moon },
+                          { id: 'system', label: '跟随系统', icon: Monitor },
+                        ] as const
+                      ).map(option => {
+                        const Icon = option.icon
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            aria-pressed={theme === option.id}
+                            onClick={() => onThemeChange(option.id)}
+                          >
+                            <Icon size={13} aria-hidden="true" />
+                            {option.label}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
               <div className="settings-form-row">
                 <label className="settings-form-label" htmlFor="settings-mapping-editor">
                   映射编辑器：
