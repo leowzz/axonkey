@@ -259,6 +259,7 @@ export function DeviceCaptureWorkbench({
   const simFrameSeqRef = useRef(1)
   const simKeySeqRef = useRef(0)
   const simGyroStepRef = useRef(0)
+  const draftApplySeqRef = useRef(0)
 
   const selectedCandidate = useMemo(
     () => candidates.find(item => item.targetId === selectedTargetId) ?? candidates[0] ?? null,
@@ -331,13 +332,20 @@ export function DeviceCaptureWorkbench({
     async (
       svgText: string,
       fileName: string,
-      options?: { preserveSamples?: boolean; syncMetadata?: boolean; keepDynamicSpec?: boolean },
-    ) => {
+      options?: {
+        preserveSamples?: boolean
+        syncMetadata?: boolean
+        keepDynamicSpec?: boolean
+        preserveSelection?: boolean
+      },
+    ): Promise<boolean> => {
+      const seq = ++draftApplySeqRef.current
       setSvgError('')
       setBannerError('')
       try {
         const stage = sanitizeAndExtractSvgStage(svgText)
         const parsed = await captureParseDraftSvg(svgText, nativeRuntime)
+        if (seq !== draftApplySeqRef.current) return false
         setDraftSvg(svgText)
         setSvgFileName(fileName)
         setSanitizedSvg(stage)
@@ -355,11 +363,17 @@ export function DeviceCaptureWorkbench({
           setMetaVendor(parsed.vendor ?? 'Custom')
           setMetaModel(parsed.model ?? parsed.displayName ?? parsed.deviceId)
         }
-        const firstPending = parsed.inputs.find(item => item.binding === 'pending')?.id ?? parsed.inputs[0]?.id ?? null
-        setSelectedInputId(firstPending)
-        setArmedInputId(null)
+        if (!options?.preserveSelection) {
+          const firstPending =
+            parsed.inputs.find(item => item.binding === 'pending')?.id ?? parsed.inputs[0]?.id ?? null
+          setSelectedInputId(firstPending)
+          setArmedInputId(null)
+        }
+        return true
       } catch (error) {
+        if (seq !== draftApplySeqRef.current) return false
         setSvgError(error instanceof Error ? error.message : String(error))
+        return false
       }
     },
     [nativeRuntime],
@@ -379,6 +393,7 @@ export function DeviceCaptureWorkbench({
       })
       void applyDraftSvg(generated.svgContent, `${generated.deviceId}.svg`, {
         preserveSamples,
+        preserveSelection: preserveSamples,
         syncMetadata: false,
       })
     },
@@ -590,7 +605,10 @@ export function DeviceCaptureWorkbench({
       void applyDraftSvg(built.svgContent, `${built.deviceId}.svg`, {
         preserveSamples: true,
         keepDynamicSpec: true,
-      }).then(() => setSelectedInputId(added.id))
+        preserveSelection: true,
+      }).then(applied => {
+        if (applied) setSelectedInputId(added.id)
+      })
     },
     [applyDraftSvg],
   )
@@ -985,6 +1003,7 @@ export function DeviceCaptureWorkbench({
       void applyDraftSvg(built.svgContent, `${built.deviceId}.svg`, {
         preserveSamples: true,
         keepDynamicSpec: true,
+        preserveSelection: true,
       })
     }
   }
@@ -1024,8 +1043,9 @@ export function DeviceCaptureWorkbench({
       void applyDraftSvg(built.svgContent, `${built.deviceId}.svg`, {
         preserveSamples: true,
         keepDynamicSpec: true,
-      }).then(() => {
-        if (nextSelectedId !== undefined) setSelectedInputId(nextSelectedId)
+        preserveSelection: true,
+      }).then(applied => {
+        if (applied && nextSelectedId !== undefined) setSelectedInputId(nextSelectedId)
       })
     },
     [applyDraftSvg],
@@ -1236,6 +1256,7 @@ export function DeviceCaptureWorkbench({
         discoveredDeviceId = installed.discoveredDeviceId ?? null
         await captureSetLivePreviewSvg(null, true).catch(() => {})
         await captureStopSession(true).catch(() => {})
+        await captureSetWorkbenchActive(false, true).catch(() => {})
       } else {
         const entry = buildPreviewLocalCustomDeviceEntry(activeCompiled.svgContent)
         const storage = typeof window !== 'undefined' && 'localStorage' in window ? window.localStorage : undefined
@@ -1245,6 +1266,9 @@ export function DeviceCaptureWorkbench({
         filePath = entry.filePath
       }
 
+      if (selectedCandidate?.instanceId) {
+        setSessionInstalledInstances(prev => prev.filter(id => id !== selectedCandidate.instanceId))
+      }
       setSessionStatus(null)
       onDevicesChanged?.()
       onToast?.(`已保存「${displayName}」并立即启用`)

@@ -1414,3 +1414,191 @@ test('accumulateProbeFrame and accumulatePairedHidEvent preserve references on i
   })
   assert.equal(pairedAfterNoise, paired)
 })
+
+test('applyDraftSvg drops out-of-order parse responses and handleInstallLocalAndUse resumes runtime & clears exit cleanup', async () => {
+  let candidate = {
+    targetId: 'ble-safe-1',
+    displayName: 'Safe Remote',
+    transport: 'bluetooth-le',
+    instanceId: 'BTHLEDEVICE\\{00001812}_DEV_VID&0416_PID&0302\\8&SAFE1',
+    vid: 0x0416,
+    pid: 0x0302,
+    usagePage: 0x0c,
+    usage: 0x01,
+    boundToQuarbor: false,
+    recoveryActive: false,
+    registeredKind: null,
+    safetyTier: 'safe',
+    safetyReason: null,
+    gattInfo: null,
+  }
+
+  let deferFirstMetadataParse = false
+  let resolveDeferredParse = null
+  const callTimeline = []
+
+  const h = createCaptureHarness({
+    native: true,
+    invokeImpl: async (cmd, args) => {
+      callTimeline.push({ cmd, args })
+      if (cmd === 'capture_list_candidates') return [candidate]
+      if (cmd === 'capture_list_bound_drivers') return candidate.boundToQuarbor ? [candidate] : []
+      if (cmd === 'capture_attach_driver') {
+        candidate = { ...candidate, boundToQuarbor: true }
+        return {
+          ok: true,
+          instanceId: args.instanceId,
+          boundToQuarbor: true,
+          rebootRequired: false,
+          cancelledByUser: false,
+          installationState: 'installed',
+          message: null,
+        }
+      }
+      if (cmd === 'capture_start_session') {
+        return {
+          active: true,
+          targetId: args.targetId,
+          instanceId: args.instanceId,
+          transportMode: 'quarbor-pipe',
+          driverVersion: '0.9.2.0',
+          supportsKeysend: true,
+          supportsResetInput: true,
+          frameCount: 0,
+          streamingReportIds: [],
+        }
+      }
+      if (cmd === 'capture_parse_draft_svg') {
+        const parsed = h.captureModel.parseCaptureDraftSvgLocal(args.svgContent)
+        if (deferFirstMetadataParse && args.svgContent.includes('OldName')) {
+          deferFirstMetadataParse = false
+          return new Promise(resolve => {
+            resolveDeferredParse = () => resolve(parsed)
+          })
+        }
+        return parsed
+      }
+      if (cmd === 'capture_compile_svg') {
+        return h.captureModel.compileCaptureSvgLocal(
+          args.draftSvg,
+          args.candidate,
+          args.samples,
+          args.targetStatus ?? undefined,
+          args.metadataOverrides ?? null,
+        )
+      }
+      if (cmd === 'install_local_custom_device') {
+        return {
+          kind: 'customRemoteTest',
+          deviceId: 'custom.remote-test',
+          name: 'NewName',
+          model: 'Safe Remote',
+          vendor: 'Custom',
+          svg: args.svgContent,
+          filePath: 'C:/AppData/axonkey/custom-devices/custom.remote-test.svg',
+          discoveredDeviceId: 'disc-safe-1',
+        }
+      }
+      return true
+    },
+  })
+
+  const catalogMod = require('../src/cloud/deviceModelCatalog.ts')
+  const realModel = require('../src/devices/integration/model.ts')
+  catalogMod.resetLocalCustomDevicesForTest()
+  realModel.resetRuntimeSupportPackages()
+
+  let backCount = 0
+  let workbenchInactiveBeforeHandoff = false
+  const modal = { showModal() {}, close() {} }
+  let view
+  await act(async () => {
+    view = Renderer.create(
+      React.createElement(h.DeviceCaptureWorkbench, {
+        native: true,
+        platform: 'windows',
+        onBack: () => {
+          backCount += 1
+        },
+        onInstalledLocalDevice: () => {
+          workbenchInactiveBeforeHandoff = callTimeline.some(
+            c => c.cmd === 'capture_set_workbench_active' && c.args?.active === false,
+          )
+        },
+      }),
+      { createNodeMock: node => (node.type === 'dialog' ? modal : null) },
+    )
+  })
+
+  try {
+    // Attach safe remote in Step 1 so sessionInstalledInstances tracks it
+    const attachBtn = view.root.findAllByType('button').find(b => text(b).includes('一键挂载并连接'))
+    await act(async () => attachBtn.props.onClick())
+    const confirmSafeBtn = view.root
+      .findByType('dialog')
+      .findAllByType('button')
+      .find(b => text(b).includes('继续并授权'))
+    await act(async () => {
+      await confirmSafeBtn.props.onClick()
+    })
+
+    // Step 2: Type "OldName" (deferred slower parse) then immediately "NewName" (fast parse); resolving OldName late must NOT clobber NewName!
+    deferFirstMetadataParse = true
+    const nameInput = view.root.findAllByProps({ type: 'text' })[0]
+    await act(async () => {
+      nameInput.props.onChange({ target: { value: 'OldName' } })
+    })
+    await act(async () => {
+      nameInput.props.onChange({ target: { value: 'NewName' } })
+    })
+    assert.ok(resolveDeferredParse)
+    await act(async () => {
+      resolveDeferredParse()
+      await Promise.resolve()
+    })
+    assert.equal(
+      view.root.findByProps({ role: 'group', 'aria-label': 'NewName 按键热区' }).props['aria-label'],
+      'NewName 按键热区',
+    )
+
+    // Step 3 -> capture one key -> Step 4 -> 保存并立即使用
+    const toStep3 = view.root.findAllByType('button').find(b => text(b).includes('下一步：开始学习按键'))
+    await act(async () => toStep3.props.onClick())
+    const firstKeyId = view.root.findAll(n => typeof n.props?.['data-capture-key'] === 'string')[0].props[
+      'data-capture-key'
+    ]
+    await h.emitCaptureEvent({
+      kind: 'keyCaptured',
+      sample: {
+        inputId: firstKeyId,
+        reportId: 0x01,
+        pressHex: '01 00 00 55 00 00',
+        releaseHex: '01 00 00 00 00 00',
+        pressLength: 6,
+        releaseLength: 6,
+        holdCount: 1,
+        durationMs: 60,
+      },
+    })
+    const toStep4 = view.root.findAllByType('button').find(b => text(b).includes('下一步：试按并启用'))
+    await act(async () => toStep4.props.onClick())
+
+    const installBtn = view.root.findAllByType('button').find(b => text(b).includes('保存并立即使用'))
+    await act(async () => {
+      await installBtn.props.onClick()
+    })
+
+    // 1) capture_set_workbench_active(false) was awaited BEFORE onInstalledLocalDevice handoff
+    assert.equal(workbenchInactiveBeforeHandoff, true)
+
+    // 2) Clicking Back afterwards does NOT pop unregistered-driver exit cleanup dialog!
+    const backBtn = view.root.findByProps({ 'aria-label': '返回我的设备' })
+    await act(async () => backBtn.props.onClick())
+    assert.equal(view.root.findAllByType('dialog').length, 0)
+    assert.equal(backCount, 1)
+  } finally {
+    await act(async () => view.unmount())
+    catalogMod.resetLocalCustomDevicesForTest()
+    realModel.resetRuntimeSupportPackages()
+  }
+})
