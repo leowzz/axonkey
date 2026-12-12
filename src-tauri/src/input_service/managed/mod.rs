@@ -2861,10 +2861,8 @@ fn run(shared: Arc<Shared>) {
                 if !failed {
                     reader.absorb_quick_overlay_triggers(&mut sequence);
                     reader.flush_oled_toasts(&sequence);
-                    if let Some(oled) = &reader.oled {
-                        if let InputReader::Hid(hid) = &reader.device {
-                            oled.drain_to(hid);
-                        }
+                    if let (Some(oled), InputReader::Hid(hid)) = (&reader.oled, &reader.device) {
+                        oled.drain_to(hid);
                     }
                 }
                 if !failed

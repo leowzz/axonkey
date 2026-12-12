@@ -38,7 +38,7 @@ pub(crate) use commands::audio::audio_targets;
 #[allow(unused_imports)]
 pub(crate) use commands::devices::start_device_services;
 #[cfg(target_os = "windows")]
-pub(crate) use commands::driver::{driver_log_path, run_driver_action};
+pub(crate) use commands::driver::{driver_log_path, find_driver_helper, run_driver_action};
 #[allow(unused_imports)]
 pub(crate) use commands::driver::{
     DriverActionResult, DriverInstallationState, LegacyAudioRemovalResult,

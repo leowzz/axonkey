@@ -135,7 +135,7 @@ fn resolve_installed_quarbor_target(
 }
 
 #[cfg(target_os = "windows")]
-fn find_driver_helper(
+pub(crate) fn find_driver_helper(
     driver: &str,
     action: &str,
     resource_dir: &std::path::Path,
