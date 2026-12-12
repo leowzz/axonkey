@@ -353,6 +353,14 @@ pub fn run() {
         });
 }
 
+// tauri-build only passes `resource.lib` (which embeds the Common-Controls v6
+// manifest required by `comctl32.dll` imports such as `TaskDialogIndirect`) via
+// `rustc-link-arg-bins`, so Windows unit-test executables crash at load time
+// with STATUS_ENTRYPOINT_NOT_FOUND (0xc0000139) unless linked here.
+#[cfg(all(test, target_os = "windows"))]
+#[link(name = "resource")]
+extern "C" {}
+
 #[cfg(test)]
 mod tests {
     use crate::commands::devices::render_kivo_oled_preview;

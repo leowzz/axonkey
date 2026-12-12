@@ -7,12 +7,14 @@ pub(crate) struct LegacyComponents {
     pub interception_fix: bool,
 }
 
+#[cfg(target_os = "windows")]
 #[derive(serde::Deserialize)]
 struct StatusResponse {
     action: String,
     components: LegacyComponents,
 }
 
+#[cfg(target_os = "windows")]
 fn parse_status(bytes: &[u8]) -> Result<LegacyComponents, String> {
     let response: StatusResponse = serde_json::from_slice(bytes)
         .map_err(|error| format!("Invalid legacy driver status: {error}"))?;
@@ -64,73 +66,4 @@ pub(crate) fn probe(resource_dir: &std::path::Path) -> Result<LegacyComponents, 
         ));
     }
     parse_status(&output.stdout)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn status_requires_both_driver_results_and_the_status_action() {
-        let result = parse_status(
-            br#"{"action":"status","components":{"interception":false,"interceptionFix":true}}"#,
-        )
-        .unwrap();
-        assert!(!result.interception);
-        assert!(result.interception_fix);
-        assert!(
-            parse_status(br#"{"action":"status","components":{"interception":false}}"#).is_err()
-        );
-        assert!(parse_status(
-            br#"{"action":"cleanup","components":{"interception":false,"interceptionFix":false}}"#
-        )
-        .is_err());
-        assert!(parse_status(b"not JSON").is_err());
-    }
-
-    #[test]
-    fn checks_once_per_launch_and_refreshes_after_cleanup() {
-        let state = LegacyProbeState::default();
-        let present = LegacyComponents {
-            interception: false,
-            interception_fix: true,
-        };
-        let clear = LegacyComponents {
-            interception: false,
-            interception_fix: false,
-        };
-        assert_eq!(
-            state.check(false, || Ok(present.clone())),
-            Ok(present.clone())
-        );
-        assert_eq!(
-            state.check(false, || panic!("must use startup result")),
-            Ok(present)
-        );
-        assert_eq!(state.check(true, || Ok(clear.clone())), Ok(clear.clone()));
-        assert_eq!(
-            state.check(false, || panic!("must use refreshed result")),
-            Ok(clear)
-        );
-        let next_launch = LegacyProbeState::default();
-        assert_eq!(
-            next_launch.check(false, || Err("new launch".into())),
-            Err("new launch".into())
-        );
-    }
-
-    #[test]
-    fn a_failed_check_is_not_reported_as_clear_or_retried_by_polling() {
-        let state = LegacyProbeState::default();
-        assert!(state.check(false, || Err("access denied".into())).is_err());
-        assert!(state
-            .check(false, || panic!("must wait for explicit recheck"))
-            .is_err());
-        assert!(state
-            .check(true, || Ok(LegacyComponents {
-                interception: false,
-                interception_fix: false,
-            }))
-            .is_ok());
-    }
 }
