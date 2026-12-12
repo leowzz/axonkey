@@ -16,7 +16,7 @@ import { BatteryDebugControls } from './BatteryIndicator'
 import { BehaviorEditor, type QuickOverlayEditorContext } from './BehaviorEditor'
 import { DeviceStatusCard } from './DeviceRail'
 import type { DeviceStatus } from './DeviceRail'
-import { DeviceWorkspaceHeader, type WorkspaceDeviceOption } from '../devices/shared/DeviceWorkspaceHeader'
+import { DeviceWorkspaceHeader } from '../devices/shared/DeviceWorkspaceHeader'
 import { MappingKeyGrid, MappingTriggerSelector } from './MappingComponents'
 import { MouseInputModel, MouseControlPicker, MouseTriggerSelector } from './MouseMapping'
 
@@ -24,9 +24,6 @@ export type MappingPageProps = {
   debugMode: boolean
   selectedDeviceId: DeviceId
   activeDeviceId?: string
-  deviceOptions?: WorkspaceDeviceOption[]
-  onSelectDevice?: (id: string) => void
-  onBackToDevices: () => void
   onOpenSettings: () => void
   profileControls: ReactNode
   selectBehaviorTarget: (buttonId: InputId, trigger: TriggerType, reveal?: boolean) => void
@@ -60,10 +57,6 @@ export type MappingPageProps = {
 export function MappingPage({
   debugMode,
   selectedDeviceId,
-  activeDeviceId,
-  deviceOptions,
-  onSelectDevice,
-  onBackToDevices,
   onOpenSettings,
   profileControls,
   selectBehaviorTarget,
@@ -92,11 +85,7 @@ export function MappingPage({
           deviceName={
             selectedDeviceId === 'mouse' ? '系统鼠标' : devices.find(device => device.id === selectedDeviceId)!.name
           }
-          activeDeviceId={activeDeviceId}
-          deviceOptions={deviceOptions}
-          onSelectDevice={onSelectDevice}
           profileControls={profileControls}
-          onBackToDevices={onBackToDevices}
           onOpenSettings={onOpenSettings}
         />
         <aside className="mapping-device-rail panel-surface">

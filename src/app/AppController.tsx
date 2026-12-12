@@ -609,7 +609,6 @@ function AppController({
                   macPermissions={macPermissions}
                   systemProbeState={system.systemProbeState}
                   inputAuthorizationStale={system.inputAuthorizationStale}
-                  deviceInstances={deviceInstances}
                   foregroundApplications={foregroundApplications}
                   mouseProfiles={mouseProfiles}
                   mappingMainRef={mappingMainRef}
@@ -619,8 +618,6 @@ function AppController({
                   onOpenMappingImport={backup.openMappingImport}
                   onImportMappings={backup.importMappings}
                   onExportMappings={backup.exportMappings}
-                  onNavigateToPage={navigateToPage}
-                  onSelectInstance={setSelectedInstanceId}
                   onOpenDeviceSettings={() => setDeviceSettingsOpen(true)}
                   showBehaviorToast={showBehaviorToast}
                 />

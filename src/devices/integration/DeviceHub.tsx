@@ -37,7 +37,6 @@ import { InstanceWorkspace } from './InstanceWorkspace'
 import { IntegrationDialog, renderLocalCloudOverrideWarning, type Integration } from './IntegrationDialog'
 import {
   batteryForDevice,
-  buildWorkspaceDeviceOptions,
   deviceMatchesKind,
   getLocalCloudDescriptorOverrides,
   getStoredDeviceCardOrder,
@@ -442,11 +441,6 @@ export function DeviceHub(props: Props) {
             {...props}
             instance={instance}
             catalogModel={hubModelsByCode.get(instance.kind) ?? null}
-            deviceOptions={buildWorkspaceDeviceOptions(snapshot.store.instances, orderedCardIds)}
-            onSelectDevice={id => {
-              if (id === systemMouseCardId) props.onLegacy('mouse')
-              else setSelected(id)
-            }}
             batteryLevel={batteryForDevice(instance.binding, snapshot.discovered)}
             onBack={() => setSelected(null)}
             onBind={() => setIntegration({ kind: instance.kind, instance })}

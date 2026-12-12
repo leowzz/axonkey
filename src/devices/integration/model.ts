@@ -554,30 +554,3 @@ export function saveDeviceCardOrder(order: string[]) {
     /* UI preference is best-effort. */
   }
 }
-
-export function buildWorkspaceDeviceOptions(
-  instances: DeviceInstance[],
-  savedOrder: string[] = getStoredDeviceCardOrder(),
-) {
-  const byId = new Map(instances.map(item => [item.id, item]))
-  const allIds = [...instances.map(item => item.id), systemMouseCardId]
-  const available = new Set(allIds)
-  const orderedIds = [...savedOrder.filter(id => available.has(id)), ...allIds.filter(id => !savedOrder.includes(id))]
-  const nameCounts = new Map<string, number>([['系统鼠标', 1]])
-  for (const item of instances) {
-    nameCounts.set(item.name, (nameCounts.get(item.name) ?? 0) + 1)
-  }
-  return orderedIds.map(id => {
-    const item = byId.get(id)
-    if (!item) {
-      return { id: systemMouseCardId, name: '系统鼠标', artwork: '/mouse-device.svg' }
-    }
-    const duplicate = (nameCounts.get(item.name) ?? 0) > 1
-    return {
-      id: item.id,
-      name: item.name,
-      artwork: packageFor(item.kind).artwork,
-      ...(duplicate ? { detail: `${packageFor(item.kind).model} · ${item.id.slice(-4)}` } : {}),
-    }
-  })
-}

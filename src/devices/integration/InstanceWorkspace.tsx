@@ -26,7 +26,7 @@ import { useForegroundApplications } from '../../useForegroundApplications'
 import { getPresetsForDevice, pickDefaultPreset } from '../bundledPresets.ts'
 import { KivoScreenEditor } from '../kivo-k18-lite/KivoScreenEditor'
 import { DeviceSettingsDrawer } from '../shared/DeviceSettingsDrawer'
-import { DeviceWorkspaceHeader, type WorkspaceDeviceOption } from '../shared/DeviceWorkspaceHeader'
+import { DeviceWorkspaceHeader } from '../shared/DeviceWorkspaceHeader'
 import { RemoteControl } from '../shared/RemoteControl'
 import { setApplicationProfile } from './applicationProfiles'
 import { BoundDeviceInfo, DeviceInformationPanel } from './DeviceInfoPanel'
@@ -84,8 +84,6 @@ type Props = {
   batteryLevel: number | null
   onToast?: (message: string) => void
   catalogModel?: CatalogDeviceModel | null
-  deviceOptions?: WorkspaceDeviceOption[]
-  onSelectDevice?: (id: string) => void
 }
 
 export function InstanceWorkspace({
@@ -107,8 +105,6 @@ export function InstanceWorkspace({
   batteryLevel,
   onToast,
   catalogModel,
-  deviceOptions,
-  onSelectDevice,
 }: Props) {
   useSyncExternalStore(subscribeSupportPackages, getSupportPackages, getSupportPackages)
   const pkg = packageFor(instance.kind)
@@ -416,10 +412,6 @@ export function InstanceWorkspace({
       <div className="mapping-workbench">
         <DeviceWorkspaceHeader
           deviceName={instance.name}
-          activeDeviceId={instance.id}
-          deviceOptions={deviceOptions}
-          onSelectDevice={onSelectDevice}
-          onBackToDevices={onBack}
           onOpenSettings={() => setSettings(v => !v)}
           profileControls={
             <ApplicationProfileToolbar

@@ -1,5 +1,5 @@
 import type { ChangeEvent, MutableRefObject, RefObject } from 'react'
-import type { AppPage, MacPermissions, MappingEditorStyle, Platform } from '../appTypes'
+import type { MacPermissions, MappingEditorStyle, Platform } from '../appTypes'
 import type { InputId } from '../behaviorModel'
 import { BehaviorHistoryActions } from '../components/BehaviorHistoryActions'
 import type { DeviceStatus } from '../components/DeviceRail'
@@ -9,10 +9,7 @@ import { MappingPage } from '../components/MappingPage'
 import { MouseApplicationProfileToolbar } from '../components/MouseApplicationProfileToolbar'
 import { mouseInputs } from '../components/MouseMapping'
 import { QuickOverlayConfigurator } from '../components/QuickOverlayConfigurator'
-import { getStoredDeviceInput } from '../deviceInputSelection'
-import { buildWorkspaceDeviceOptions, systemMouseCardId } from '../devices/integration/model'
-import type { DeviceController } from '../devices/integration/useDeviceInstances'
-import { devices } from '../devices/registry'
+import { systemMouseCardId } from '../devices/integration/model'
 import type { useForegroundApplications } from '../useForegroundApplications'
 import type { MouseProfilesController } from './useMouseProfiles'
 
@@ -25,7 +22,6 @@ export type MouseMappingWorkspaceProps = {
   macPermissions: MacPermissions
   systemProbeState: 'loading' | 'ready' | 'error'
   inputAuthorizationStale: boolean
-  deviceInstances: DeviceController
   foregroundApplications: ReturnType<typeof useForegroundApplications>
   mouseProfiles: MouseProfilesController
   mappingMainRef: RefObject<HTMLElement>
@@ -35,8 +31,6 @@ export type MouseMappingWorkspaceProps = {
   onOpenMappingImport: () => void
   onImportMappings: (event: ChangeEvent<HTMLInputElement>) => Promise<void>
   onExportMappings: () => Promise<void>
-  onNavigateToPage: (page: AppPage) => void
-  onSelectInstance: (id: string | null) => void
   onOpenDeviceSettings: () => void
   showBehaviorToast: (message: string) => void
 }
@@ -50,7 +44,6 @@ export function MouseMappingWorkspace({
   macPermissions,
   systemProbeState,
   inputAuthorizationStale,
-  deviceInstances,
   foregroundApplications,
   mouseProfiles,
   mappingMainRef,
@@ -60,8 +53,6 @@ export function MouseMappingWorkspace({
   onOpenMappingImport,
   onImportMappings,
   onExportMappings,
-  onNavigateToPage,
-  onSelectInstance,
   onOpenDeviceSettings,
   showBehaviorToast,
 }: MouseMappingWorkspaceProps) {
@@ -206,19 +197,6 @@ export function MouseMappingWorkspace({
   return (
     <MappingPageComponent
       activeDeviceId={mouseProfiles.selectedDeviceId === 'mouse' ? systemMouseCardId : undefined}
-      deviceOptions={buildWorkspaceDeviceOptions(deviceInstances.snapshot.store.instances)}
-      onSelectDevice={id => {
-        if (id === systemMouseCardId) {
-          mouseProfiles.setSelectedDeviceId('mouse')
-          const mouseDevice = devices.find(d => d.id === 'mouse')!
-          mouseProfiles.selectBehaviorTarget(getStoredDeviceInput(mouseDevice.id, mouseDevice.inputIds), 'click', false)
-          onNavigateToPage('mapping')
-          return
-        }
-        onNavigateToPage('home')
-        onSelectInstance(id)
-      }}
-      onBackToDevices={() => onNavigateToPage('home')}
       onOpenSettings={onOpenDeviceSettings}
       profileControls={profileControls}
       debugMode={debugMode}
