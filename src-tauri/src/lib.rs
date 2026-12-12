@@ -402,6 +402,7 @@ mod tests {
                 "cmiotA15",
                 "xmBt29",
                 "rc313",
+                "gsR30d",
                 "obeRcuR5",
                 "tclRc802a",
                 "tclRc902n",

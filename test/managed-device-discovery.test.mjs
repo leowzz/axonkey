@@ -428,7 +428,7 @@ test('integration saves devices without an input mode on every platform', async 
 })
 
 test('mobile model identity matching retains captured software and hardware behavior', () => {
-  assert.deepEqual(Array.from(model.mobileRemoteKinds), ['cmiotA15', 'xmBt29', 'rc313'])
+  assert.deepEqual(Array.from(model.mobileRemoteKinds), ['cmiotA15', 'xmBt29', 'rc313', 'gsR30d'])
   assert.equal(model.mobileRemoteFallbackKind, 'rc313')
   assert.equal(model.isMobileRemoteDevice({ vendorId: 0x0416, productId: 0x0300 }), true)
   assert.equal(model.isMobileRemoteDevice({ vendorId: 0x0416, productId: 0x0301 }), false)
@@ -436,6 +436,7 @@ test('mobile model identity matching retains captured software and hardware beha
   for (const [software, kind] of [
     ['CMIOT3_B311_debug', 'cmiotA15'],
     ['XFRSD0D_M_R01_761_debug', 'xmBt29'],
+    ['CMZDB30_B304_1601_R01_11588', 'gsR30d'],
     ['CMIOT18_B302_1601', 'rc313'],
     ['unknown', null],
     [null, null],
@@ -445,7 +446,7 @@ test('mobile model identity matching retains captured software and hardware beha
 test('bundled capabilities retain recording defaults and platform support for all supported devices', () => {
   for (const [kind, mode, hidVoice, windowsDriver = true, singleLane = false] of [
     ['rc003', 'click', false], ['cmiotA15', 'click', true], ['xmBt29', 'hold', true],
-    ['rc313', 'hold', true], ['obeRcuR5', 'hold', true], ['xboxBluetooth', 'click', false, true, true],
+    ['rc313', 'hold', true], ['gsR30d', 'hold', true], ['obeRcuR5', 'hold', true], ['xboxBluetooth', 'click', false, true, true],
     ['tclRc802a', 'hold', true], ['tclRc902n', 'hold', false], ['tclRc902v', 'hold', false],
     ['hisenseRcf3b65', 'click', false], ['phicommDb1R', 'click', false], ['oneplusRc001a', 'click', false],
     ['kivoK18Lite', 'click', false, false, true],
@@ -553,7 +554,7 @@ test('mobile integration preserves selection and recognizes native, old and unkn
       act(() => view.root.findByType(controls.DeviceBindingPicker).props.onChange(second.id))
       act(() => button('下一步').props.onClick())
       assert.equal(view.root.findAllByType('input').length, 0)
-      assert.equal(view.root.findAllByProps({ role: 'radio' }).length, 3)
+      assert.equal(view.root.findAllByProps({ role: 'radio' }).length, 4)
       assert.ok(text(selectedModel()).includes('RC-313'))
       assert.equal(saved.length, 0)
       if (identify) {

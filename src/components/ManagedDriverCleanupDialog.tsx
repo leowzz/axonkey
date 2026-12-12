@@ -109,7 +109,7 @@ export function ManagedDriverCleanupDialog({
                 <li key={device.id}>
                   <strong>{device.name}</strong>
                   <span>
-                    {device.kind === 'rc003' || device.kind === 'obeRcuR5'
+                    {device.kind === 'rc003' || device.kind === 'obeRcuR5' || device.kind === 'gsR30d'
                       ? packageFor(device.kind).model
                       : device.kind === 'cmiotA15'
                         ? 'CMIOT A15'
