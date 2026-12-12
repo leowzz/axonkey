@@ -1721,4 +1721,172 @@
       grid-template-columns: 1fr;
     }
   }
+  .device-hub-top-slot {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .device-hub-top-slot:empty {
+    display: none;
+  }
+  .device-hub-top-slot .capture-safety-banner.is-compact {
+    margin-bottom: 0;
+  }
+  .managed-local-models-section {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+  .managed-local-models-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .managed-local-models-head h3 {
+    margin: 0;
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.5;
+  }
+  .managed-local-models-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+    gap: 12px;
+  }
+  .managed-local-model-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface-panel);
+  }
+  .managed-local-model-artwork {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 54px;
+    padding: 4px;
+    flex-shrink: 0;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+  .managed-local-model-artwork img {
+    display: block;
+    max-width: 34px;
+    max-height: 44px;
+    object-fit: contain;
+  }
+  .managed-local-model-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .managed-local-model-info strong {
+    color: var(--ink);
+    font-size: 13.5px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .managed-local-model-info small {
+    color: var(--muted);
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .managed-local-model-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .managed-local-model-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--line-strong);
+    border-radius: 7px;
+    background: var(--surface);
+    color: var(--ink-secondary);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+      border-color 0.14s ease,
+      background-color 0.14s ease,
+      color 0.14s ease;
+  }
+  .managed-local-model-btn:hover:not(:disabled) {
+    border-color: var(--blue-border);
+    background: var(--accent-tint);
+    color: var(--blue);
+  }
+  .managed-local-model-btn.danger {
+    color: var(--state-danger-strong);
+  }
+  .managed-local-model-btn.danger:hover:not(:disabled) {
+    border-color: var(--state-danger-border);
+    background: var(--state-danger-bg);
+    color: var(--state-danger-strong);
+  }
+  .managed-confirm-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 120;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: var(--surface-backdrop);
+    backdrop-filter: blur(2px);
+  }
+  .managed-confirm-dialog {
+    width: min(440px, 100%);
+    max-height: calc(100dvh - 48px);
+  }
+  .managed-confirm-dialog .behavior-dialog-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .managed-confirm-dialog .behavior-dialog-body p {
+    margin: 0;
+    font-size: 13.5px;
+    line-height: 1.6;
+  }
+  .managed-confirm-warning {
+    padding: 8px 10px;
+    border: 1px solid var(--state-warn-border);
+    border-radius: 8px;
+    background: var(--state-warn-bg);
+    color: var(--state-warn-strong);
+    font-size: 12.5px;
+  }
+  .managed-danger-button {
+    padding: 7px 14px;
+    border: 1px solid var(--state-danger-border);
+    border-radius: 7px;
+    background: var(--state-danger);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .managed-danger-button:hover:not(:disabled) {
+    filter: brightness(0.94);
+  }
 }

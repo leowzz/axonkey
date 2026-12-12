@@ -8,11 +8,16 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { Check, ChevronDown, RefreshCw, Search, TriangleAlert, X } from 'lucide-react'
+import { Check, ChevronDown, Pencil, RefreshCw, Search, Trash2, TriangleAlert, X } from 'lucide-react'
 import type { MacPermissions, ManagedDriverInstallOutcome, Platform } from '../../appTypes'
 import { BehaviorLibraryContext } from '../../cloud/BehaviorLibraryContext'
-import type { CatalogDeviceModel } from '../../cloud/deviceModelCatalog'
+import {
+  getLocalCustomDeviceByKind,
+  removeLocalCustomDevice,
+  type CatalogDeviceModel,
+} from '../../cloud/deviceModelCatalog'
 import { useDeviceModelCatalog } from '../../cloud/useDeviceModelCatalog'
+import { captureDeleteLocalDevice } from '../capture/model'
 import {
   getPresetsForDevice,
   materializePresetToProfile,
@@ -25,6 +30,7 @@ import {
   deviceMatchesKind,
   getLocalCloudDescriptorOverrides,
   getSupportPackages,
+  isLocalCustomCatalogModel,
   isMobileRemoteDevice,
   isMobileRemoteKind,
   isNetworkManagedKind,
@@ -101,6 +107,15 @@ export function catalogCardSubtitle(
   return [showBrand ? brand : '', packageSubtitle(pkg, platform)].filter(Boolean).join(' · ')
 }
 
+function previewLocalStorage(native: boolean) {
+  if (native || typeof window === 'undefined') return undefined
+  try {
+    return 'localStorage' in window ? window.localStorage : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function IntegrationDialog({
   initial,
   controller,
@@ -111,11 +126,17 @@ export function IntegrationDialog({
   onInstallDriver,
   onClose,
   onOpenCapture,
+  onEditLocalModel,
+  onDeleteLocalModel,
+  onToast,
   onComplete,
 }: IntegrationProps & {
   initial: Integration
   onClose: () => void
   onOpenCapture?: () => void
+  onEditLocalModel?: (kind: string) => void
+  onDeleteLocalModel?: (kind: string) => Promise<void>
+  onToast?: (message: string) => void
   onComplete: (id: string) => void
 }) {
   const packages = useSyncExternalStore(subscribeSupportPackages, getSupportPackages, getSupportPackages)
@@ -165,6 +186,9 @@ export function IntegrationDialog({
     status: 'error' | 'restartRequired'
     text: string
   } | null>(null)
+  const [confirmDeleteModel, setConfirmDeleteModel] = useState<{ kind: string; name: string } | null>(null)
+  const [deletingLocalKind, setDeletingLocalKind] = useState<string | null>(null)
+  const [deleteLocalError, setDeleteLocalError] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
   const packageGridRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -209,6 +233,13 @@ export function IntegrationDialog({
   const effectivePackage =
     (kind ? filteredPackages.find(p => p.kind === kind) : undefined) ?? filteredPackages[0] ?? null
   const activeCatalogModel = effectivePackage ? modelsByCode.get(effectivePackage.kind) : undefined
+  const isEffectiveLocalModel = Boolean(
+    effectivePackage &&
+    (isLocalCustomCatalogModel(activeCatalogModel) || Boolean(getLocalCustomDeviceByKind(effectivePackage.kind))),
+  )
+  const affectedDeleteInstanceCount = confirmDeleteModel
+    ? controller.snapshot.store.instances.filter(item => item.kind === confirmDeleteModel.kind).length
+    : 0
   const localCloudOverrides = getLocalCloudDescriptorOverrides()
   const effectiveOverrides = effectivePackage
     ? localCloudOverrides.filter(item => item.kind === effectivePackage.kind)
@@ -401,14 +432,46 @@ export function IntegrationDialog({
       setError(String(e))
     }
   }
+  async function handleConfirmDeleteLocalModel() {
+    if (!confirmDeleteModel) return
+    const target = confirmDeleteModel
+    setDeletingLocalKind(target.kind)
+    setDeleteLocalError('')
+    try {
+      if (onDeleteLocalModel) {
+        await onDeleteLocalModel(target.kind)
+      } else {
+        await captureDeleteLocalDevice(target.kind, native)
+        removeLocalCustomDevice(target.kind, previewLocalStorage(native))
+        await refreshCatalog().catch(() => {})
+        await controller.refresh()
+        onToast?.(`已删除本机自定义型号「${target.name}」`)
+      }
+      setConfirmDeleteModel(null)
+      if (kind === target.kind) {
+        const remaining = getSupportPackages().filter(pkg => pkg.kind !== target.kind)
+        setKind(remaining[0]?.kind)
+      }
+    } catch (e) {
+      setDeleteLocalError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setDeletingLocalKind(null)
+    }
+  }
   return (
     <dialog
       ref={dialog}
       className="managed-integration-modal"
       aria-labelledby="managed-integration-title"
       onCancel={event => {
-        if (installingDriver) {
+        if (installingDriver || deletingLocalKind) {
           event.preventDefault()
+          return
+        }
+        if (confirmDeleteModel) {
+          event.preventDefault()
+          setConfirmDeleteModel(null)
+          setDeleteLocalError('')
           return
         }
         onClose()
@@ -547,6 +610,33 @@ export function IntegrationDialog({
                           {activeCatalogModel && <ModelTagPills tags={activeCatalogModel.tags} />}
                         </div>
                       </div>
+                      {isEffectiveLocalModel && (
+                        <div className="managed-local-model-actions" role="group" aria-label="本机自定义型号操作">
+                          {onEditLocalModel && (
+                            <button
+                              type="button"
+                              className="managed-local-model-btn"
+                              disabled={Boolean(deletingLocalKind)}
+                              onClick={() => onEditLocalModel(effectivePackage.kind)}
+                            >
+                              <Pencil size={13} aria-hidden="true" />
+                              重新适配
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="managed-local-model-btn danger"
+                            disabled={Boolean(deletingLocalKind)}
+                            onClick={() => {
+                              setDeleteLocalError('')
+                              setConfirmDeleteModel({ kind: effectivePackage.kind, name: effectivePackage.name })
+                            }}
+                          >
+                            <Trash2 size={13} aria-hidden="true" />
+                            删除型号
+                          </button>
+                        </div>
+                      )}
                       {renderLocalCloudOverrideWarning(effectiveOverrides, native)}
                       <ModelCatalogBody model={activeCatalogModel} loading={catalogLoading} native={native} />
                     </>
@@ -860,6 +950,65 @@ export function IntegrationDialog({
           )}
         </footer>
       </section>
+      {confirmDeleteModel && (
+        <div
+          className="managed-confirm-backdrop"
+          onClick={event => {
+            if (event.target === event.currentTarget && !deletingLocalKind) {
+              setConfirmDeleteModel(null)
+              setDeleteLocalError('')
+            }
+          }}
+        >
+          <section
+            className="behavior-dialog managed-confirm-dialog"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="managed-delete-local-model-title"
+            aria-describedby="managed-delete-local-model-desc"
+          >
+            <header className="behavior-dialog-head">
+              <h2 id="managed-delete-local-model-title">确认删除自定义型号？</h2>
+            </header>
+            <div className="behavior-dialog-body" id="managed-delete-local-model-desc">
+              <p>
+                将从本机目录删除「{confirmDeleteModel.name}」（{confirmDeleteModel.kind}
+                ）的自定义设备描述文件，此操作无法撤销。
+              </p>
+              {affectedDeleteInstanceCount > 0 && (
+                <p className="managed-confirm-warning">
+                  当前有 {affectedDeleteInstanceCount} 台已接入设备正在使用此型号，删除后需重新适配才可恢复自定义定义。
+                </p>
+              )}
+              {deleteLocalError && (
+                <p className="managed-error" role="alert">
+                  {deleteLocalError}
+                </p>
+              )}
+            </div>
+            <footer className="managed-dialog-footer">
+              <button
+                type="button"
+                disabled={Boolean(deletingLocalKind)}
+                onClick={() => {
+                  setConfirmDeleteModel(null)
+                  setDeleteLocalError('')
+                }}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="managed-danger-button"
+                disabled={Boolean(deletingLocalKind)}
+                onClick={() => void handleConfirmDeleteLocalModel()}
+              >
+                {deletingLocalKind ? '正在删除…' : '确认删除'}
+              </button>
+            </footer>
+          </section>
+        </div>
+      )}
     </dialog>
   )
 }

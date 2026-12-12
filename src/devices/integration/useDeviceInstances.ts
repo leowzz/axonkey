@@ -10,6 +10,36 @@ type InformationUpdate = {
   bluetoothAddress: string | null
   deviceInfo: DeviceInformation
 }
+export type PutDeviceInstanceOptions = {
+  quarborTarget?: string | null
+}
+
+function normalizeQuarborTarget(value: string | null | undefined): string | null {
+  const trimmed = typeof value === 'string' ? value.trim() : ''
+  return trimmed || null
+}
+
+function resolveQuarborTargetPayload(
+  instance: DeviceInstance,
+  options?: PutDeviceInstanceOptions,
+): { instance: DeviceInstance; quarborTarget: string | null } {
+  const hasExplicit = Boolean(options && 'quarborTarget' in options)
+  const explicitTarget = hasExplicit ? normalizeQuarborTarget(options?.quarborTarget) : undefined
+  const quarborTarget = explicitTarget !== undefined ? explicitTarget : normalizeQuarborTarget(instance.quarborTarget)
+  if (explicitTarget !== undefined) {
+    return {
+      instance: { ...instance, quarborTarget: explicitTarget },
+      quarborTarget,
+    }
+  }
+  if (quarborTarget && instance.quarborTarget !== quarborTarget) {
+    return {
+      instance: { ...instance, quarborTarget },
+      quarborTarget,
+    }
+  }
+  return { instance, quarborTarget }
+}
 export function useDeviceInstances(native: boolean) {
   const [snapshot, setSnapshot] = useState<DeviceSnapshot>(emptySnapshot)
   const [error, setError] = useState('')
@@ -178,10 +208,17 @@ export function useDeviceInstances(native: boolean) {
     [receiveSnapshot, native],
   )
   const put = useCallback(
-    (instance: DeviceInstance) =>
+    (instance: DeviceInstance, options?: PutDeviceInstanceOptions) =>
       transact(async latest => {
-        if (native) return invoke<DeviceSnapshot>('put_device_instance', { revision: latest.store.revision, instance })
-        const saved = { ...instance, id: instance.id || crypto.randomUUID() }
+        const resolved = resolveQuarborTargetPayload(instance, options)
+        if (native) {
+          return invoke<DeviceSnapshot>('put_device_instance', {
+            revision: latest.store.revision,
+            instance: resolved.instance,
+            ...(resolved.quarborTarget ? { quarborTarget: resolved.quarborTarget } : {}),
+          })
+        }
+        const saved = { ...resolved.instance, id: resolved.instance.id || crypto.randomUUID() }
         return {
           ...latest,
           store: {
@@ -194,19 +231,24 @@ export function useDeviceInstances(native: boolean) {
     [native, transact],
   )
   const update = useCallback(
-    (id: string, change: (instance: DeviceInstance) => DeviceInstance) =>
+    (id: string, change: (instance: DeviceInstance) => DeviceInstance, options?: PutDeviceInstanceOptions) =>
       transact(async latest => {
         const instance = latest.store.instances.find(i => i.id === id)
         if (!instance) throw new Error('设备已被移除')
-        const updated = change(instance)
-        if (native)
-          return invoke<DeviceSnapshot>('put_device_instance', { revision: latest.store.revision, instance: updated })
+        const resolved = resolveQuarborTargetPayload(change(instance), options)
+        if (native) {
+          return invoke<DeviceSnapshot>('put_device_instance', {
+            revision: latest.store.revision,
+            instance: resolved.instance,
+            ...(resolved.quarborTarget ? { quarborTarget: resolved.quarborTarget } : {}),
+          })
+        }
         return {
           ...latest,
           store: {
             ...latest.store,
             revision: latest.store.revision + 1,
-            instances: latest.store.instances.map(i => (i.id === id ? updated : i)),
+            instances: latest.store.instances.map(i => (i.id === id ? resolved.instance : i)),
           },
         }
       }),

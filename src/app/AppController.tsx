@@ -18,6 +18,7 @@ import { MacPermissionHelperWindow } from '../components/MacPermissionHelperWind
 import { SettingsPage, type SettingsSection } from '../components/SettingsPage'
 import { getStoredDeviceInput } from '../deviceInputSelection'
 import { useAxonkeyMobilePresetSync } from '../devices/axonkey-mobile/presetSync'
+import { CaptureSafetyBanner } from '../devices/capture/CaptureSafetyBanner'
 import { DeviceHub } from '../devices/integration/DeviceHub'
 import {
   getStoredDeviceCardOrder,
@@ -626,6 +627,15 @@ function AppController({
                       captureOpen={captureOpen}
                       onCaptureOpenChange={setCaptureOpen}
                       onDeviceOrderChange={() => setDeviceOrderRevision(revision => revision + 1)}
+                      topSlot={
+                        <CaptureSafetyBanner
+                          native={nativeRuntime}
+                          platform={platform}
+                          compact
+                          onRestored={() => void deviceInstances.refresh()}
+                          onToast={showBehaviorToast}
+                        />
+                      }
                       onOpenAudioDriver={openAudioDriver}
                       onOpenBluetoothSettings={() => void system.openSystemSettings('bluetooth')}
                       onOpenDeviceManager={() => void system.openSystemSettings('deviceManager')}

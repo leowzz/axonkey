@@ -10,8 +10,9 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
+import { invoke } from '@tauri-apps/api/core'
 import { createPortal } from 'react-dom'
-import { Plus, Radio } from 'lucide-react'
+import { Pencil, Plus, Radio, Trash2 } from 'lucide-react'
 import { ContextBar } from '../../app/ContextBar'
 import type {
   MacPermissions,
@@ -21,7 +22,15 @@ import type {
   Platform,
 } from '../../appTypes'
 import { BehaviorLibraryContext } from '../../cloud/BehaviorLibraryContext'
+import {
+  applyLocalCustomDevices,
+  removeLocalCustomDevice,
+  type LocalCustomDeviceEntry,
+} from '../../cloud/deviceModelCatalog'
 import { useDeviceModelCatalog } from '../../cloud/useDeviceModelCatalog'
+import { CaptureSafetyBanner } from '../capture/CaptureSafetyBanner'
+import type { InstalledLocalDeviceHandoff } from '../capture/DeviceCaptureWorkbench'
+import { captureDeleteLocalDevice } from '../capture/model'
 import type { DeviceId } from '../types.ts'
 import { DeviceCard } from './DeviceCard'
 import { DeviceDiscoverySection, type DeviceDiscoveryProps } from './DeviceDiscoverySection'
@@ -36,11 +45,14 @@ import {
   getSupportPackages,
   instanceState,
   instanceStatusLabel,
+  isLocalCustomCatalogModel,
   isNetworkManagedKind,
+  newInstance,
   packageFor,
   saveDeviceCardOrder,
   subscribeSupportPackages,
   systemMouseCardId,
+  type DeviceInstance,
 } from './model'
 import type { DeviceController } from './useDeviceInstances'
 import './DeviceHub.css'
@@ -88,6 +100,15 @@ type Props = {
   onToast?: (message: string) => void
 }
 
+function previewLocalStorage(native: boolean) {
+  if (native || typeof window === 'undefined') return undefined
+  try {
+    return 'localStorage' in window ? window.localStorage : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function DeviceHub(props: Props) {
   useSyncExternalStore(subscribeSupportPackages, getSupportPackages, getSupportPackages)
   const { controller, native } = props
@@ -95,17 +116,166 @@ export function DeviceHub(props: Props) {
   const { selectedInstanceId: selected, onSelectInstance: setSelected } = props
   const hubLibraryContext = useContext(BehaviorLibraryContext)
   const hubRetainedKinds = useMemo(() => snapshot.store.instances.map(item => item.kind), [snapshot.store.instances])
-  const { modelsByCode: hubModelsByCode } = useDeviceModelCatalog(
-    hubLibraryContext?.client,
-    hubLibraryContext?.accountReady ?? true,
-    { native, retainedKinds: hubRetainedKinds },
-  )
+  const {
+    items: hubCatalogItems,
+    modelsByCode: hubModelsByCode,
+    refresh: refreshHubCatalog,
+  } = useDeviceModelCatalog(hubLibraryContext?.client, hubLibraryContext?.accountReady ?? true, {
+    native,
+    retainedKinds: hubRetainedKinds,
+  })
   const [integration, setIntegration] = useState<Integration | null>(null)
   const [internalCaptureOpen, setInternalCaptureOpen] = useState(false)
+  const [editingLocalKind, setEditingLocalKind] = useState<string | null>(null)
+  const [confirmDeleteLocalModel, setConfirmDeleteLocalModel] = useState<{ kind: string; name: string } | null>(null)
+  const [deletingLocalKind, setDeletingLocalKind] = useState<string | null>(null)
+  const [deleteLocalError, setDeleteLocalError] = useState('')
   const captureOpen = props.captureOpen ?? internalCaptureOpen
   const setCaptureOpen = (next: boolean) => {
+    if (!next) setEditingLocalKind(null)
     if (props.onCaptureOpenChange) props.onCaptureOpenChange(next)
     else setInternalCaptureOpen(next)
+  }
+  useEffect(() => {
+    if (!captureOpen) setEditingLocalKind(null)
+  }, [captureOpen])
+  useEffect(() => {
+    if (!confirmDeleteLocalModel) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !deletingLocalKind) {
+        event.preventDefault()
+        setConfirmDeleteLocalModel(null)
+        setDeleteLocalError('')
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [confirmDeleteLocalModel, deletingLocalKind])
+  const localCustomModels = useMemo(
+    () => hubCatalogItems.filter(item => isLocalCustomCatalogModel(item)),
+    [hubCatalogItems],
+  )
+  const affectedDeleteInstanceCount = confirmDeleteLocalModel
+    ? snapshot.store.instances.filter(item => item.kind === confirmDeleteLocalModel.kind).length
+    : 0
+  function openNewCapture() {
+    setIntegration(null)
+    setEditingLocalKind(null)
+    setCaptureOpen(true)
+  }
+  function openEditLocalModel(kind: string) {
+    setIntegration(null)
+    setSelected(null)
+    setEditingLocalKind(kind)
+    setCaptureOpen(true)
+  }
+  async function deleteLocalModel(kind: string, displayName?: string) {
+    await captureDeleteLocalDevice(kind, native)
+    removeLocalCustomDevice(kind, previewLocalStorage(native))
+    await refreshHubCatalog().catch(() => {})
+    await controller.refresh()
+    props.onToast?.(`已删除本机自定义型号「${displayName || kind}」`)
+  }
+  async function handleConfirmDeleteLocalModel() {
+    if (!confirmDeleteLocalModel) return
+    const target = confirmDeleteLocalModel
+    setDeletingLocalKind(target.kind)
+    setDeleteLocalError('')
+    try {
+      await deleteLocalModel(target.kind, target.name)
+      setConfirmDeleteLocalModel(null)
+    } catch (e) {
+      setDeleteLocalError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setDeletingLocalKind(null)
+    }
+  }
+  async function handleInstalledLocalDevice(installedKind: string, handoff?: InstalledLocalDeviceHandoff) {
+    const kind = handoff?.kind?.trim() || installedKind
+    const displayName = handoff?.displayName?.trim() || ''
+    const quarborTarget = handoff?.quarborTarget?.trim() || null
+    const preferredDeviceId = handoff?.discoveredDeviceId?.trim() || null
+
+    if (hubLibraryContext?.client) {
+      if (native) {
+        await invoke<LocalCustomDeviceEntry[]>('list_local_custom_devices')
+          .then(list => {
+            if (Array.isArray(list)) applyLocalCustomDevices(list)
+          })
+          .catch(() => {})
+      }
+      void refreshHubCatalog().catch(() => {})
+    } else {
+      await refreshHubCatalog().catch(() => {})
+    }
+    const snap = await controller.refresh()
+
+    const preferredDevice = preferredDeviceId ? snap.discovered.find(d => d.id === preferredDeviceId) : undefined
+    const preferredUsable =
+      preferredDevice &&
+      preferredDevice.identityQuality !== 'ambiguous' &&
+      !snap.store.instances.some(i => i.binding === preferredDevice.id && i.kind !== kind)
+        ? preferredDevice
+        : undefined
+    const matchedDevice =
+      preferredUsable ??
+      snap.discovered.find(
+        d =>
+          deviceMatchesKind(d, kind) &&
+          d.identityQuality !== 'ambiguous' &&
+          !snap.store.instances.some(i => i.binding === d.id && i.kind !== kind),
+      )
+
+    if (!matchedDevice) {
+      const ambiguousFallback =
+        preferredDevice?.identityQuality === 'ambiguous'
+          ? preferredDevice
+          : snap.discovered.find(d => deviceMatchesKind(d, kind) && !snap.store.instances.some(i => i.binding === d.id))
+      setCaptureOpen(false)
+      setIntegration({ kind, ...(ambiguousFallback ? { device: ambiguousFallback } : {}) })
+      return
+    }
+
+    const existingBound = snap.store.instances.find(i => i.kind === kind && i.binding === matchedDevice.id)
+    const existingUnbound = !existingBound ? snap.store.instances.find(i => i.kind === kind && !i.binding) : undefined
+
+    try {
+      let targetInstanceId: string | undefined
+      if (existingBound) {
+        if (quarborTarget && existingBound.quarborTarget !== quarborTarget) {
+          const savedSnap = await controller.put({ ...existingBound, quarborTarget }, { quarborTarget })
+          targetInstanceId = savedSnap.store.instances.find(i => i.id === existingBound.id)?.id ?? existingBound.id
+        } else {
+          targetInstanceId = existingBound.id
+        }
+      } else {
+        const base = existingUnbound ?? newInstance(kind, matchedDevice.id, { quarborTarget })
+        const nextInstance: DeviceInstance = {
+          ...base,
+          name: existingUnbound ? existingUnbound.name : displayName || base.name,
+          binding: matchedDevice.id,
+          ...(quarborTarget ? { quarborTarget } : {}),
+        }
+        const savedSnap = await controller.put(nextInstance, quarborTarget ? { quarborTarget } : undefined)
+        const saved =
+          (nextInstance.id
+            ? savedSnap.store.instances.find(i => i.id === nextInstance.id)
+            : savedSnap.store.instances.find(i => i.kind === kind && i.binding === matchedDevice.id)) ??
+          savedSnap.store.instances[savedSnap.store.instances.length - 1]
+        targetInstanceId = saved?.id
+      }
+      if (targetInstanceId) {
+        setCaptureOpen(false)
+        setIntegration(null)
+        setSelected(targetInstanceId)
+        return
+      }
+    } catch (e) {
+      props.onToast?.(`自动启用失败，请手动完成集成：${e instanceof Error ? e.message : String(e)}`)
+    }
+
+    setCaptureOpen(false)
+    setIntegration({ kind, device: matchedDevice })
   }
   const [troubleshootOpen, setTroubleshootOpen] = useState(false)
   const [draggingInstanceId, setDraggingInstanceId] = useState<string | null>(null)
@@ -235,6 +405,12 @@ export function DeviceHub(props: Props) {
       {!instance && renderLocalCloudOverrideWarning(localCloudOverrides, native)}
     </>
   )
+  const showDefaultSafetyBanner =
+    props.topSlot === undefined &&
+    native &&
+    props.platform === 'windows' &&
+    typeof window !== 'undefined' &&
+    '__TAURI_INTERNALS__' in window
   const isWorkspaceView = Boolean(instance || captureOpen || troubleshootOpen)
 
   return (
@@ -261,17 +437,15 @@ export function DeviceHub(props: Props) {
         <Suspense fallback={null}>
           <DeviceCaptureWorkbench
             native={native}
+            platform={props.platform}
+            editingLocalKind={editingLocalKind}
             onBack={() => setCaptureOpen(false)}
-            onDevicesChanged={() => void controller.refresh()}
-            onInstalledLocalDevice={installedKind => {
-              void (async () => {
-                const snap = await controller.refresh()
-                const matched = snap.discovered.find(
-                  d => deviceMatchesKind(d, installedKind) && !snap.store.instances.some(i => i.binding === d.id),
-                )
-                setCaptureOpen(false)
-                setIntegration({ kind: installedKind, ...(matched ? { device: matched } : {}) })
-              })()
+            onDevicesChanged={() => {
+              void refreshHubCatalog().catch(() => {})
+              void controller.refresh()
+            }}
+            onInstalledLocalDevice={(installedKind, handoff) => {
+              void handleInstalledLocalDevice(installedKind, handoff)
             }}
             onToast={props.onToast}
           />
@@ -296,7 +470,7 @@ export function DeviceHub(props: Props) {
             badge={<span className="my-devices-total">{orderedCardIds.length} 台已接入</span>}
             actions={
               <div className="my-devices-heading-actions">
-                <button type="button" className="ax-btn ax-btn-sm" onClick={() => setCaptureOpen(true)}>
+                <button type="button" className="ax-btn ax-btn-sm" onClick={openNewCapture}>
                   <Radio size={14} aria-hidden="true" />
                   适配新设备
                 </button>
@@ -308,7 +482,19 @@ export function DeviceHub(props: Props) {
             }
           />
           <div className="managed-hub-body">
-            {props.topSlot && <div className="device-hub-top-slot">{props.topSlot}</div>}
+            {(props.topSlot !== undefined || showDefaultSafetyBanner) && (
+              <div className="device-hub-top-slot">
+                {props.topSlot ?? (
+                  <CaptureSafetyBanner
+                    native={native}
+                    platform={props.platform}
+                    compact
+                    onRestored={() => void controller.refresh()}
+                    onToast={props.onToast}
+                  />
+                )}
+              </div>
+            )}
             {banner}
             <div className="managed-device-sections">
               <section className="managed-device-section" aria-labelledby="my-devices-title">
@@ -379,6 +565,53 @@ export function DeviceHub(props: Props) {
                 onIntegrated={setSelected}
                 onOpenTroubleshoot={() => setTroubleshootOpen(true)}
               />
+              {localCustomModels.length > 0 && (
+                <section className="managed-local-models-section" aria-labelledby="local-custom-models-title">
+                  <div className="managed-local-models-head">
+                    <h3 id="local-custom-models-title">本机自定义型号</h3>
+                    <span className="managed-discovered-count">{localCustomModels.length}</span>
+                  </div>
+                  <div className="managed-local-models-list">
+                    {localCustomModels.map(item => {
+                      const pkg = packageFor(item.code)
+                      return (
+                        <div key={item.code} className="managed-local-model-card" data-local-kind={item.code}>
+                          <span className="managed-local-model-artwork">
+                            <img src={pkg.artwork} alt="" />
+                          </span>
+                          <div className="managed-local-model-info">
+                            <strong>{item.name}</strong>
+                            <small>{item.model || item.code}</small>
+                          </div>
+                          <div className="managed-local-model-actions" role="group" aria-label={`${item.name} 操作`}>
+                            <button
+                              type="button"
+                              className="managed-local-model-btn"
+                              disabled={Boolean(deletingLocalKind)}
+                              onClick={() => openEditLocalModel(item.code)}
+                            >
+                              <Pencil size={13} aria-hidden="true" />
+                              重新适配
+                            </button>
+                            <button
+                              type="button"
+                              className="managed-local-model-btn danger"
+                              disabled={Boolean(deletingLocalKind)}
+                              onClick={() => {
+                                setDeleteLocalError('')
+                                setConfirmDeleteLocalModel({ kind: item.code, name: item.name })
+                              }}
+                            >
+                              <Trash2 size={13} aria-hidden="true" />
+                              删除型号
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </section>
+              )}
             </div>
           </div>
         </>
@@ -389,15 +622,79 @@ export function DeviceHub(props: Props) {
             {...props}
             initial={integration}
             onClose={() => setIntegration(null)}
-            onOpenCapture={() => {
-              setIntegration(null)
-              setCaptureOpen(true)
-            }}
+            onOpenCapture={openNewCapture}
+            onEditLocalModel={openEditLocalModel}
+            onDeleteLocalModel={kind =>
+              deleteLocalModel(kind, hubModelsByCode.get(kind)?.name ?? packageFor(kind).name)
+            }
+            onToast={props.onToast}
             onComplete={id => {
               setIntegration(null)
               setSelected(id)
             }}
           />,
+          document.body,
+        )}
+      {confirmDeleteLocalModel &&
+        createPortal(
+          <div
+            className="managed-confirm-backdrop is-global"
+            onClick={event => {
+              if (event.target === event.currentTarget && !deletingLocalKind) {
+                setConfirmDeleteLocalModel(null)
+                setDeleteLocalError('')
+              }
+            }}
+          >
+            <section
+              className="behavior-dialog managed-confirm-dialog"
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="hub-delete-local-model-title"
+              aria-describedby="hub-delete-local-model-desc"
+            >
+              <header className="behavior-dialog-head">
+                <h2 id="hub-delete-local-model-title">确认删除自定义型号？</h2>
+              </header>
+              <div className="behavior-dialog-body" id="hub-delete-local-model-desc">
+                <p>
+                  将从本机目录删除「{confirmDeleteLocalModel.name}」（{confirmDeleteLocalModel.kind}
+                  ）的自定义设备描述文件，此操作无法撤销。
+                </p>
+                {affectedDeleteInstanceCount > 0 && (
+                  <p className="managed-confirm-warning">
+                    当前有 {affectedDeleteInstanceCount}{' '}
+                    台已接入设备正在使用此型号，删除后需重新适配才可恢复自定义定义。
+                  </p>
+                )}
+                {deleteLocalError && (
+                  <p className="managed-error" role="alert">
+                    {deleteLocalError}
+                  </p>
+                )}
+              </div>
+              <footer className="managed-dialog-footer">
+                <button
+                  type="button"
+                  disabled={Boolean(deletingLocalKind)}
+                  onClick={() => {
+                    setConfirmDeleteLocalModel(null)
+                    setDeleteLocalError('')
+                  }}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="managed-danger-button"
+                  disabled={Boolean(deletingLocalKind)}
+                  onClick={() => void handleConfirmDeleteLocalModel()}
+                >
+                  {deletingLocalKind ? '正在删除…' : '确认删除'}
+                </button>
+              </footer>
+            </section>
+          </div>,
           document.body,
         )}
       {busy && (

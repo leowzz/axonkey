@@ -451,13 +451,25 @@ export function defaultRecordingMode(kind: DeviceKind): 'hold' | 'click' {
   const modes = packageFor(kind).remoteView?.voice?.triggerModes ?? []
   return modes.length && !modes.includes('click') ? 'hold' : 'click'
 }
+export function isLocalCustomCatalogModel(
+  model: { id?: string | null; source?: string | null } | null | undefined,
+): boolean {
+  if (!model) return false
+  return model.source === 'local' || Boolean(model.id?.startsWith('local:'))
+}
 export const emptyTriggers = (): TriggerBehaviors => ({ click: [], doubleClick: [], longPress: [] })
-export function newInstance(kind: DeviceKind, binding: string | null): DeviceInstance {
+export function newInstance(
+  kind: DeviceKind,
+  binding: string | null,
+  options?: { quarborTarget?: string | null },
+): DeviceInstance {
+  const quarborTarget = options?.quarborTarget?.trim() || null
   return {
     id: '',
     kind,
     name: packageFor(kind).name,
     binding,
+    ...(quarborTarget ? { quarborTarget } : {}),
     audioGainDb: 0,
     cmiotA15RecordingMode: defaultRecordingMode(kind),
     enabled: true,
