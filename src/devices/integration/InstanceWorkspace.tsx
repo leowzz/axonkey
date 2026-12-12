@@ -831,7 +831,11 @@ export function InstanceWorkspace({
                 className={`managed-instance-connection${connectionState === 'exclusive' ? ' ready' : status?.error ? ' warning' : ''}`}
                 title={connectionLabel}
               >
-                {connectionState === 'needsRebind' ? '需重新绑定' : connectionLabel}
+                {connectionState === 'needsRebind'
+                  ? '需重新绑定'
+                  : connectionState === 'exclusive' && pkg.remoteView?.usesVendorUsbHid
+                    ? '已连接'
+                    : connectionLabel}
               </span>
             ) : (
               <button type="button" className="managed-instance-bind" onClick={onBind}>

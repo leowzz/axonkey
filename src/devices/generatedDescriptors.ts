@@ -1364,6 +1364,306 @@ export const deviceDescriptors = {
       }
     ]
   },
+  "mimouse-mk17": {
+    "id": "mimouse.mk17",
+    "ariaLabel": "咪鼠 MK17 AI 小键盘",
+    "artworkUrl": "/device-descriptors/mimouse-mk17.svg",
+    "identities": [
+      {
+        "vendorIds": [
+          9354
+        ],
+        "productIds": [
+          33368
+        ],
+        "softwareContains": "",
+        "softwareFallback": false,
+        "windowsPrefix": "BTHLEDEVICE",
+        "informationRequired": false,
+        "modelContains": "",
+        "manufacturerContains": ""
+      }
+    ],
+    "voice": null,
+    "viewBox": {
+      "width": 346,
+      "height": 430
+    },
+    "inputs": [
+      {
+        "id": "mimouse.mk17.voice",
+        "stableId": "mimouse.mk17.voice",
+        "label": "语音键",
+        "short": "语音",
+        "icon": "mic",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 0,
+        "path": "M 56 342 H 152 A 8 8 0 0 1 160 350 V 386 A 8 8 0 0 1 152 394 H 56 A 8 8 0 0 1 48 386 V 350 A 8 8 0 0 1 56 342 Z",
+        "anchor": {
+          "x": 104,
+          "y": 368
+        }
+      },
+      {
+        "id": "mimouse.mk17.ai",
+        "stableId": "mimouse.mk17.ai",
+        "label": "AI 键",
+        "short": "AI",
+        "icon": "sparkles",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 1,
+        "path": "M 240 282 H 268 A 12 12 0 0 1 280 294 V 382 A 12 12 0 0 1 268 394 H 240 A 12 12 0 0 1 228 382 V 294 A 12 12 0 0 1 240 282 Z",
+        "anchor": {
+          "x": 254,
+          "y": 338
+        }
+      },
+      {
+        "id": "mimouse.mk17.translate",
+        "stableId": "mimouse.mk17.translate",
+        "label": "翻译键",
+        "short": "翻译",
+        "icon": "language",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 2,
+        "path": "M 176 342 H 212 A 8 8 0 0 1 220 350 V 386 A 8 8 0 0 1 212 394 H 176 A 8 8 0 0 1 168 386 V 350 A 8 8 0 0 1 176 342 Z",
+        "anchor": {
+          "x": 194,
+          "y": 368
+        }
+      },
+      {
+        "id": "mimouse.mk17.screenshot",
+        "stableId": "mimouse.mk17.screenshot",
+        "label": "截图键",
+        "short": "截图",
+        "icon": "image",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 3,
+        "path": "M 56 102 H 92 A 8 8 0 0 1 100 110 V 146 A 8 8 0 0 1 92 154 H 56 A 8 8 0 0 1 48 146 V 110 A 8 8 0 0 1 56 102 Z",
+        "anchor": {
+          "x": 74,
+          "y": 128
+        }
+      },
+      {
+        "id": "mimouse.mk17.draw",
+        "stableId": "mimouse.mk17.draw",
+        "label": "绘图键",
+        "short": "绘图",
+        "icon": "image",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 4,
+        "path": "M 116 102 H 152 A 8 8 0 0 1 160 110 V 146 A 8 8 0 0 1 152 154 H 116 A 8 8 0 0 1 108 146 V 110 A 8 8 0 0 1 116 102 Z",
+        "anchor": {
+          "x": 134,
+          "y": 128
+        }
+      },
+      {
+        "id": "mimouse.mk17.sheet",
+        "stableId": "mimouse.mk17.sheet",
+        "label": "表格键",
+        "short": "表格",
+        "icon": "table",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 5,
+        "path": "M 176 102 H 212 A 8 8 0 0 1 220 110 V 146 A 8 8 0 0 1 212 154 H 176 A 8 8 0 0 1 168 146 V 110 A 8 8 0 0 1 176 102 Z",
+        "anchor": {
+          "x": 194,
+          "y": 128
+        }
+      },
+      {
+        "id": "mimouse.mk17.write",
+        "stableId": "mimouse.mk17.write",
+        "label": "写作键",
+        "short": "写作",
+        "icon": "text",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 6,
+        "path": "M 236 102 H 272 A 8 8 0 0 1 280 110 V 146 A 8 8 0 0 1 272 154 H 236 A 8 8 0 0 1 228 146 V 110 A 8 8 0 0 1 236 102 Z",
+        "anchor": {
+          "x": 254,
+          "y": 128
+        }
+      },
+      {
+        "id": "mimouse.mk17.mindmap",
+        "stableId": "mimouse.mk17.mindmap",
+        "label": "思维导图键",
+        "short": "思维导图",
+        "icon": "network",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 7,
+        "path": "M 56 162 H 92 A 8 8 0 0 1 100 170 V 206 A 8 8 0 0 1 92 214 H 56 A 8 8 0 0 1 48 206 V 170 A 8 8 0 0 1 56 162 Z",
+        "anchor": {
+          "x": 74,
+          "y": 188
+        }
+      },
+      {
+        "id": "mimouse.mk17.proof",
+        "stableId": "mimouse.mk17.proof",
+        "label": "文稿校对键",
+        "short": "文稿校对",
+        "icon": "check",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 8,
+        "path": "M 116 162 H 152 A 8 8 0 0 1 160 170 V 206 A 8 8 0 0 1 152 214 H 116 A 8 8 0 0 1 108 206 V 170 A 8 8 0 0 1 116 162 Z",
+        "anchor": {
+          "x": 134,
+          "y": 188
+        }
+      },
+      {
+        "id": "mimouse.mk17.reading",
+        "stableId": "mimouse.mk17.reading",
+        "label": "阅读理解键",
+        "short": "阅读理解",
+        "icon": "book",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 9,
+        "path": "M 176 162 H 212 A 8 8 0 0 1 220 170 V 206 A 8 8 0 0 1 212 214 H 176 A 8 8 0 0 1 168 206 V 170 A 8 8 0 0 1 176 162 Z",
+        "anchor": {
+          "x": 194,
+          "y": 188
+        }
+      },
+      {
+        "id": "mimouse.mk17.ppt",
+        "stableId": "mimouse.mk17.ppt",
+        "label": "PPT 键",
+        "short": "PPT",
+        "icon": "presentation",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 10,
+        "path": "M 236 162 H 272 A 8 8 0 0 1 280 170 V 266 A 8 8 0 0 1 272 274 H 236 A 8 8 0 0 1 228 266 V 170 A 8 8 0 0 1 236 162 Z",
+        "anchor": {
+          "x": 254,
+          "y": 218
+        }
+      },
+      {
+        "id": "mimouse.mk17.insight",
+        "stableId": "mimouse.mk17.insight",
+        "label": "心得体会键",
+        "short": "心得体会",
+        "icon": "bulb",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 11,
+        "path": "M 56 222 H 92 A 8 8 0 0 1 100 230 V 266 A 8 8 0 0 1 92 274 H 56 A 8 8 0 0 1 48 266 V 230 A 8 8 0 0 1 56 222 Z",
+        "anchor": {
+          "x": 74,
+          "y": 248
+        }
+      },
+      {
+        "id": "mimouse.mk17.summary",
+        "stableId": "mimouse.mk17.summary",
+        "label": "工作总结键",
+        "short": "工作总结",
+        "icon": "doc",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 12,
+        "path": "M 116 222 H 152 A 8 8 0 0 1 160 230 V 266 A 8 8 0 0 1 152 274 H 116 A 8 8 0 0 1 108 266 V 230 A 8 8 0 0 1 116 222 Z",
+        "anchor": {
+          "x": 134,
+          "y": 248
+        }
+      },
+      {
+        "id": "mimouse.mk17.template",
+        "stableId": "mimouse.mk17.template",
+        "label": "模板下载键",
+        "short": "模板下载",
+        "icon": "download",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 13,
+        "path": "M 176 222 H 212 A 8 8 0 0 1 220 230 V 266 A 8 8 0 0 1 212 274 H 176 A 8 8 0 0 1 168 266 V 230 A 8 8 0 0 1 176 222 Z",
+        "anchor": {
+          "x": 194,
+          "y": 248
+        }
+      },
+      {
+        "id": "mimouse.mk17.longform",
+        "stableId": "mimouse.mk17.longform",
+        "label": "长文写作键",
+        "short": "长文写作",
+        "icon": "text",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 14,
+        "path": "M 56 282 H 92 A 8 8 0 0 1 100 290 V 326 A 8 8 0 0 1 92 334 H 56 A 8 8 0 0 1 48 326 V 290 A 8 8 0 0 1 56 282 Z",
+        "anchor": {
+          "x": 74,
+          "y": 308
+        }
+      },
+      {
+        "id": "mimouse.mk17.shortform",
+        "stableId": "mimouse.mk17.shortform",
+        "label": "短文写作键",
+        "short": "短文写作",
+        "icon": "text",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 15,
+        "path": "M 116 282 H 152 A 8 8 0 0 1 160 290 V 326 A 8 8 0 0 1 152 334 H 116 A 8 8 0 0 1 108 326 V 290 A 8 8 0 0 1 116 282 Z",
+        "anchor": {
+          "x": 134,
+          "y": 308
+        }
+      },
+      {
+        "id": "mimouse.mk17.browse",
+        "stableId": "mimouse.mk17.browse",
+        "label": "上网导航键",
+        "short": "上网导航",
+        "icon": "globe",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 16,
+        "path": "M 176 282 H 212 A 8 8 0 0 1 220 290 V 326 A 8 8 0 0 1 212 334 H 176 A 8 8 0 0 1 168 326 V 290 A 8 8 0 0 1 176 282 Z",
+        "anchor": {
+          "x": 194,
+          "y": 308
+        }
+      }
+    ]
+  },
   "obe-rcu-r5": {
     "id": "obe.rcu-r5",
     "ariaLabel": "OBE RCU R5 投影仪遥控器",

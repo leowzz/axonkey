@@ -1,0 +1,253 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="346" height="430" viewBox="0 0 346 430" fill="none" role="img" aria-labelledby="title description" xmlns:ak="urn:axonkey:device:1" data-ak-schema="axonkey.device/1" data-ak-device="mimouse.mk17" data-ak-revision="5">
+  <title id="title">咪鼠 MK17 AI 小键盘</title>
+  <desc id="description">咪鼠 MK17 AI 蓝牙小键盘示意图：4 列等宽键位、19 个按键。「智能」「数字」是固件层面的模式切换键（上报 cmd 0xD1 状态帧，按下即切换整盘模式），不建立热区、不可自定义。其余 17 颗键中，13 颗功能键与「AI问答」经厂商自定义 HID 通道（Usage Page 0xFF12）上报 0x9F 键帧，按下发 keycode、松开发 keycode+0x0F，可逐键建立映射；「语音打字」「翻译」「截图」三颗需要官方 M-AI 客户端在线才会走私有通道，客户端未运行时按下不发帧（语音键会打开官网产品页），此处保留热区仅为占位。</desc>
+  <metadata>
+    <ak:device schema="axonkey.device/1" id="mimouse.mk17" vendor="MiMouse" model="MK17 AI" revision="5" display-name="咪鼠 MK17 AI 小键盘">
+      <ak:identity>
+        <ak:match transport="bluetooth-hid" vid="0x248A" pid="0x8258" service="00001812-0000-1000-8000-00805F9B34FB" usage-page="0xFF12" serial-policy="stable" windows-prefix="BTHLEDEVICE" required="true" />
+      </ak:identity>
+      <ak:reports>
+        <ak:report id="vendor-key-ch1" direction="input" report-id="0x05" encoding="vendor-state" engine="mimouse.key" payload-offset="7" state-offset="7" state-group="vendor-key" prefix="0x05 0xFF 0xF1 0xFE 0xC0 0x9F 0x01" repeat-release-ms="60000" />
+        <ak:report id="vendor-key-ch2" direction="input" report-id="0x05" encoding="vendor-state" engine="mimouse.key" payload-offset="7" state-offset="7" state-group="vendor-key" prefix="0x05 0xFF 0xF0 0xFE 0xC0 0x9F 0x01" repeat-release-ms="60000" />
+        <ak:report id="vendor-key-ch0" direction="input" report-id="0x05" encoding="vendor-state" engine="mimouse.key" payload-offset="6" state-offset="6" state-group="vendor-key" prefix="0x05 0xFE 0xFE 0xC0 0x9F 0x01" repeat-release-ms="60000" />
+      </ak:reports>
+      <ak:inputs>
+        <ak:input id="mimouse.mk17.voice" label="语音键" kind="button" target="#voice" short="语音" icon="mic" order="0">
+          <ak:source report="vendor-key-ch1" engine="mimouse.key" field="state" equals="0x30" />
+          <ak:source report="vendor-key-ch2" engine="mimouse.key" field="state" equals="0x30" />
+          <ak:source report="vendor-key-ch0" engine="mimouse.key" field="state" equals="0x30" />
+        </ak:input>
+        <ak:input id="mimouse.mk17.ai" label="AI 键" kind="button" target="#ai" short="AI" icon="sparkles" order="1">
+          <ak:source report="vendor-key-ch1" engine="mimouse.key" field="state" equals="0x33" />
+          <ak:source report="vendor-key-ch2" engine="mimouse.key" field="state" equals="0x33" />
+          <ak:source report="vendor-key-ch0" engine="mimouse.key" field="state" equals="0x33" />
+        </ak:input>
+        <ak:input id="mimouse.mk17.translate" label="翻译键" kind="button" target="#translate" short="翻译" icon="language" order="2">
+          <ak:source report="vendor-key-ch1" engine="mimouse.key" field="state" equals="0x31" />
+          <ak:source report="vendor-key-ch2" engine="mimouse.key" field="state" equals="0x31" />
+          <ak:source report="vendor-key-ch0" engine="mimouse.key" field="state" equals="0x31" />
+        </ak:input>
+        <ak:input id="mimouse.mk17.screenshot" label="截图键" kind="button" target="#screenshot" short="截图" icon="image" order="3">
+          <ak:source report="vendor-key-ch1" engine="mimouse.key" field="state" equals="0x32" />
+          <ak:source report="vendor-key-ch2" engine="mimouse.key" field="state" equals="0x32" />
+          <ak:source report="vendor-key-ch0" engine="mimouse.key" field="state" equals="0x32" />
+        </ak:input>
+        <ak:input id="mimouse.mk17.draw" label="绘图键" kind="button" target="#draw" short="绘图" icon="image" order="4">
+          <ak:source report="vendor-key-ch1" engine="mimouse.key" field="state" equals="0x35" />
+          <ak:source report="vendor-key-ch2" engine="mimouse.key" field="state" equals="0x35" />
+          <ak:source report="vendor-key-ch0" engine="mimouse.key" field="state" equals="0x35" />
+        </ak:input>
+        <ak:input id="mimouse.mk17.sheet" label="表格键" kind="button" target="#sheet" short="表格" icon="table" order="5">
+          <ak:source report="vendor-key-ch1" engine="mimouse.key" field="state" equals="0x36" />
+          <ak:source report="vendor-key-ch2" engine="mimouse.key" field="state" equals="0x36" />
+          <ak:source report="vendor-key-ch0" engine="mimouse.key" field="state" equals="0x36" />
+        </ak:input>
+        <ak:input id="mimouse.mk17.write" label="写作键" kind="button" target="#write" short="写作" icon="text" order="6">
+          <ak:source report="vendor-key-ch1" engine="mimouse.key" field="state" equals="0x37" />
+          <ak:source report="vendor-key-ch2" engine="mimouse.key" field="state" equals="0x37" />
+          <ak:source report="vendor-key-ch0" engine="mimouse.key" field="state" equals="0x37" />
+        </ak:input>
+        <ak:input id="mimouse.mk17.mindmap" label="思维导图键" kind="button" target="#mindmap" short="思维导图" icon="network" order="7">
+          <ak:source report="vendor-key-ch1" engine="mimouse.key" field="state" equals="0x38" />
+          <ak:source report="vendor-key-ch2" engine="mimouse.key" field="state" equals="0x38" />
+          <ak:source report="vendor-key-ch0" engine="mimouse.key" field="state" equals="0x38" />
+        </ak:input>
+        <ak:input id="mimouse.mk17.proof" label="文稿校对键" kind="button" target="#proof" short="文稿校对" icon="check" order="8">
+          <ak:source report="vendor-key-ch1" engine="mimouse.key" field="state" equals="0x52" />
+          <ak:source report="vendor-key-ch2" engine="mimouse.key" field="state" equals="0x52" />
+          <ak:source report="vendor-key-ch0" engine="mimouse.key" field="state" equals="0x52" />
+        </ak:input>
+        <ak:input id="mimouse.mk17.reading" label="阅读理解键" kind="button" target="#reading" short="阅读理解" icon="book" order="9">
+          <ak:source report="vendor-key-ch1" engine="mimouse.key" field="state" equals="0x3A" />
+          <ak:source report="vendor-key-ch2" engine="mimouse.key" field="state" equals="0x3A" />
+          <ak:source report="vendor-key-ch0" engine="mimouse.key" field="state" equals="0x3A" />
+        </ak:input>
+        <ak:input id="mimouse.mk17.ppt" label="PPT 键" kind="button" target="#ppt" short="PPT" icon="presentation" order="10">
+          <ak:source report="vendor-key-ch1" engine="mimouse.key" field="state" equals="0x3B" />
+          <ak:source report="vendor-key-ch2" engine="mimouse.key" field="state" equals="0x3B" />
+          <ak:source report="vendor-key-ch0" engine="mimouse.key" field="state" equals="0x3B" />
+        </ak:input>
+        <ak:input id="mimouse.mk17.insight" label="心得体会键" kind="button" target="#insight" short="心得体会" icon="bulb" order="11">
+          <ak:source report="vendor-key-ch1" engine="mimouse.key" field="state" equals="0x3C" />
+          <ak:source report="vendor-key-ch2" engine="mimouse.key" field="state" equals="0x3C" />
+          <ak:source report="vendor-key-ch0" engine="mimouse.key" field="state" equals="0x3C" />
+        </ak:input>
+        <ak:input id="mimouse.mk17.summary" label="工作总结键" kind="button" target="#summary" short="工作总结" icon="doc" order="12">
+          <ak:source report="vendor-key-ch1" engine="mimouse.key" field="state" equals="0x3D" />
+          <ak:source report="vendor-key-ch2" engine="mimouse.key" field="state" equals="0x3D" />
+          <ak:source report="vendor-key-ch0" engine="mimouse.key" field="state" equals="0x3D" />
+        </ak:input>
+        <ak:input id="mimouse.mk17.template" label="模板下载键" kind="button" target="#template" short="模板下载" icon="download" order="13">
+          <ak:source report="vendor-key-ch1" engine="mimouse.key" field="state" equals="0x3E" />
+          <ak:source report="vendor-key-ch2" engine="mimouse.key" field="state" equals="0x3E" />
+          <ak:source report="vendor-key-ch0" engine="mimouse.key" field="state" equals="0x3E" />
+        </ak:input>
+        <ak:input id="mimouse.mk17.longform" label="长文写作键" kind="button" target="#longform" short="长文写作" icon="text" order="14">
+          <ak:source report="vendor-key-ch1" engine="mimouse.key" field="state" equals="0x3F" />
+          <ak:source report="vendor-key-ch2" engine="mimouse.key" field="state" equals="0x3F" />
+          <ak:source report="vendor-key-ch0" engine="mimouse.key" field="state" equals="0x3F" />
+        </ak:input>
+        <ak:input id="mimouse.mk17.shortform" label="短文写作键" kind="button" target="#shortform" short="短文写作" icon="text" order="15">
+          <ak:source report="vendor-key-ch1" engine="mimouse.key" field="state" equals="0x51" />
+          <ak:source report="vendor-key-ch2" engine="mimouse.key" field="state" equals="0x51" />
+          <ak:source report="vendor-key-ch0" engine="mimouse.key" field="state" equals="0x51" />
+        </ak:input>
+        <ak:input id="mimouse.mk17.browse" label="上网导航键" kind="button" target="#browse" short="上网导航" icon="globe" order="16">
+          <ak:source report="vendor-key-ch1" engine="mimouse.key" field="state" equals="0x50" />
+          <ak:source report="vendor-key-ch2" engine="mimouse.key" field="state" equals="0x50" />
+          <ak:source report="vendor-key-ch0" engine="mimouse.key" field="state" equals="0x50" />
+        </ak:input>
+      </ak:inputs>
+    </ak:device>
+  </metadata>
+  <g id="shell">
+    <rect x="18" y="12" width="292" height="406" rx="32" fill="#EDE8DC" stroke="#D3CBB9" stroke-width="2"/>
+    <rect x="26" y="20" width="276" height="390" rx="26" fill="#F6F2E8" fill-opacity=".7"/>
+    <path d="M 30 30 H 296" stroke="#FFFFFF" stroke-opacity=".55" stroke-width="2"/>
+  </g>
+  <g id="status">
+    <!-- 充电接口（Type-C）与 MIC 开孔左右并排，中线同在 y=61 -->
+    <rect x="166" y="56" width="28" height="10" rx="5" fill="#A39B8A" stroke="#8A8477" stroke-width="0.8"/>
+    <rect x="170" y="58.5" width="20" height="5" rx="2.5" fill="#EDE8DC"/>
+    <text x="180" y="82" text-anchor="middle" font-size="7" fill="#8A8477" font-family="sans">充电</text>
+    <circle cx="204" cy="61" r="5.2" fill="#A39B8A"/>
+    <circle cx="204" cy="61" r="2" fill="#5A554C"/>
+    <text x="213" y="64.5" font-size="7.5" fill="#8A8477" font-family="sans">MIC</text>
+    <circle cx="266" cy="60" r="28" fill="#C7A155" stroke="#B58F41" stroke-width="1.5"/>
+    <text x="266" y="57" text-anchor="middle" font-size="11" fill="#FCF8ED" font-family="sans">咪鼠</text>
+    <text x="266" y="70" text-anchor="middle" font-size="5.5" fill="#F1E5C9" font-family="sans">MOUSE</text>
+  </g>
+  <g id="smart-mode-key">
+      <rect x="49" y="44" width="52" height="52" rx="8" fill="#1C1A16" fill-opacity=".16"/>
+      <rect x="48" y="42" width="52" height="52" rx="8" fill="#C7A155" stroke="#B58F41" stroke-width="1.2" stroke-dasharray="4 2.5"/>
+      <text x="74" y="68" text-anchor="middle" font-size="12.5" fill="#FCF8ED" font-family="sans">智能</text>
+      <text x="74" y="81" text-anchor="middle" font-size="5.5" fill="#F1E5C9" font-family="sans">模式键</text>
+  </g>
+  <g id="numpad-mode-key">
+      <rect x="109" y="44" width="52" height="52" rx="8" fill="#1C1A16" fill-opacity=".16"/>
+      <rect x="108" y="42" width="52" height="52" rx="8" fill="#C7A155" stroke="#B58F41" stroke-width="1.2" stroke-dasharray="4 2.5"/>
+      <text x="134" y="68" text-anchor="middle" font-size="12.5" fill="#FCF8ED" font-family="sans">数字</text>
+      <text x="134" y="81" text-anchor="middle" font-size="5.5" fill="#F1E5C9" font-family="sans">模式键</text>
+  </g>
+  <g id="screenshot" data-ak-key="mimouse.mk17.screenshot" data-ak-role="input" aria-label="截图键" role="button" tabindex="0">
+      <rect x="49" y="104" width="52" height="52" rx="8" fill="#1C1A16" fill-opacity=".16"/>
+      <rect x="48" y="102" width="52" height="52" rx="8" fill="#46484B" stroke="#35373A" stroke-width="1.2"/>
+      <text x="74" y="126" text-anchor="middle" font-size="12.5" fill="#F3F0EA" font-family="sans">截图</text>
+      <text x="74" y="143" text-anchor="middle" font-size="8.5" fill="#C7C4BC" font-family="sans">←</text>
+  </g>
+  <g id="draw" data-ak-key="mimouse.mk17.draw" data-ak-role="input" aria-label="绘图键" role="button" tabindex="0">
+      <rect x="109" y="104" width="52" height="52" rx="8" fill="#1C1A16" fill-opacity=".16"/>
+      <rect x="108" y="102" width="52" height="52" rx="8" fill="#46484B" stroke="#35373A" stroke-width="1.2"/>
+      <text x="134" y="126" text-anchor="middle" font-size="12.5" fill="#F3F0EA" font-family="sans">绘图</text>
+      <text x="134" y="143" text-anchor="middle" font-size="8.5" fill="#C7C4BC" font-family="sans">/</text>
+  </g>
+  <g id="sheet" data-ak-key="mimouse.mk17.sheet" data-ak-role="input" aria-label="表格键" role="button" tabindex="0">
+      <rect x="169" y="104" width="52" height="52" rx="8" fill="#1C1A16" fill-opacity=".16"/>
+      <rect x="168" y="102" width="52" height="52" rx="8" fill="#46484B" stroke="#35373A" stroke-width="1.2"/>
+      <text x="194" y="126" text-anchor="middle" font-size="12.5" fill="#F3F0EA" font-family="sans">表格</text>
+      <text x="194" y="143" text-anchor="middle" font-size="8.5" fill="#C7C4BC" font-family="sans">x</text>
+  </g>
+  <g id="write" data-ak-key="mimouse.mk17.write" data-ak-role="input" aria-label="写作键" role="button" tabindex="0">
+      <rect x="229" y="104" width="52" height="52" rx="8" fill="#1C1A16" fill-opacity=".16"/>
+      <rect x="228" y="102" width="52" height="52" rx="8" fill="#46484B" stroke="#35373A" stroke-width="1.2"/>
+      <text x="254" y="126" text-anchor="middle" font-size="12.5" fill="#F3F0EA" font-family="sans">写作</text>
+      <text x="254" y="143" text-anchor="middle" font-size="8.5" fill="#C7C4BC" font-family="sans">—</text>
+  </g>
+  <g id="mindmap" data-ak-key="mimouse.mk17.mindmap" data-ak-role="input" aria-label="思维导图键" role="button" tabindex="0">
+      <rect x="49" y="164" width="52" height="52" rx="8" fill="#1C1A16" fill-opacity=".16"/>
+      <rect x="48" y="162" width="52" height="52" rx="8" fill="#F7F4EC" stroke="#DCD5C5" stroke-width="1.2"/>
+      <text x="74" y="186" text-anchor="middle" font-size="11" fill="#4B4740" font-family="sans">思维导图</text>
+      <text x="74" y="203" text-anchor="middle" font-size="8.5" fill="#8C8578" font-family="sans">7</text>
+  </g>
+  <g id="proof" data-ak-key="mimouse.mk17.proof" data-ak-role="input" aria-label="文稿校对键" role="button" tabindex="0">
+      <rect x="109" y="164" width="52" height="52" rx="8" fill="#1C1A16" fill-opacity=".16"/>
+      <rect x="108" y="162" width="52" height="52" rx="8" fill="#F7F4EC" stroke="#DCD5C5" stroke-width="1.2"/>
+      <text x="134" y="186" text-anchor="middle" font-size="11" fill="#4B4740" font-family="sans">文稿校对</text>
+      <text x="134" y="203" text-anchor="middle" font-size="8.5" fill="#8C8578" font-family="sans">8</text>
+  </g>
+  <g id="reading" data-ak-key="mimouse.mk17.reading" data-ak-role="input" aria-label="阅读理解键" role="button" tabindex="0">
+      <rect x="169" y="164" width="52" height="52" rx="8" fill="#1C1A16" fill-opacity=".16"/>
+      <rect x="168" y="162" width="52" height="52" rx="8" fill="#F7F4EC" stroke="#DCD5C5" stroke-width="1.2"/>
+      <text x="194" y="186" text-anchor="middle" font-size="11" fill="#4B4740" font-family="sans">阅读理解</text>
+      <text x="194" y="203" text-anchor="middle" font-size="8.5" fill="#8C8578" font-family="sans">9</text>
+  </g>
+  <g id="ppt" data-ak-key="mimouse.mk17.ppt" data-ak-role="input" aria-label="PPT键" role="button" tabindex="0">
+      <rect x="229" y="164" width="52" height="112" rx="8" fill="#1C1A16" fill-opacity=".16"/>
+      <rect x="228" y="162" width="52" height="112" rx="8" fill="#46484B" stroke="#35373A" stroke-width="1.2"/>
+      <text x="254" y="212" text-anchor="middle" font-size="12" fill="#F3F0EA" font-family="sans">PPT</text>
+      <text x="254" y="246" text-anchor="middle" font-size="8.5" fill="#C7C4BC" font-family="sans">+</text>
+  </g>
+  <g id="insight" data-ak-key="mimouse.mk17.insight" data-ak-role="input" aria-label="心得体会键" role="button" tabindex="0">
+      <rect x="49" y="224" width="52" height="52" rx="8" fill="#1C1A16" fill-opacity=".16"/>
+      <rect x="48" y="222" width="52" height="52" rx="8" fill="#F7F4EC" stroke="#DCD5C5" stroke-width="1.2"/>
+      <text x="74" y="246" text-anchor="middle" font-size="11" fill="#4B4740" font-family="sans">心得体会</text>
+      <text x="74" y="263" text-anchor="middle" font-size="8.5" fill="#8C8578" font-family="sans">4</text>
+  </g>
+  <g id="summary" data-ak-key="mimouse.mk17.summary" data-ak-role="input" aria-label="工作总结键" role="button" tabindex="0">
+      <rect x="109" y="224" width="52" height="52" rx="8" fill="#1C1A16" fill-opacity=".16"/>
+      <rect x="108" y="222" width="52" height="52" rx="8" fill="#F7F4EC" stroke="#DCD5C5" stroke-width="1.2"/>
+      <text x="134" y="246" text-anchor="middle" font-size="11" fill="#4B4740" font-family="sans">工作总结</text>
+      <text x="134" y="263" text-anchor="middle" font-size="8.5" fill="#8C8578" font-family="sans">5</text>
+  </g>
+  <g id="template" data-ak-key="mimouse.mk17.template" data-ak-role="input" aria-label="模板下载键" role="button" tabindex="0">
+      <rect x="169" y="224" width="52" height="52" rx="8" fill="#1C1A16" fill-opacity=".16"/>
+      <rect x="168" y="222" width="52" height="52" rx="8" fill="#F7F4EC" stroke="#DCD5C5" stroke-width="1.2"/>
+      <text x="194" y="246" text-anchor="middle" font-size="11" fill="#4B4740" font-family="sans">模板下载</text>
+      <text x="194" y="263" text-anchor="middle" font-size="8.5" fill="#8C8578" font-family="sans">6</text>
+  </g>
+  <g id="longform" data-ak-key="mimouse.mk17.longform" data-ak-role="input" aria-label="长文写作键" role="button" tabindex="0">
+      <rect x="49" y="284" width="52" height="52" rx="8" fill="#1C1A16" fill-opacity=".16"/>
+      <rect x="48" y="282" width="52" height="52" rx="8" fill="#F7F4EC" stroke="#DCD5C5" stroke-width="1.2"/>
+      <text x="74" y="306" text-anchor="middle" font-size="11" fill="#4B4740" font-family="sans">长文写作</text>
+      <text x="74" y="323" text-anchor="middle" font-size="8.5" fill="#8C8578" font-family="sans">1</text>
+  </g>
+  <g id="shortform" data-ak-key="mimouse.mk17.shortform" data-ak-role="input" aria-label="短文写作键" role="button" tabindex="0">
+      <rect x="109" y="284" width="52" height="52" rx="8" fill="#1C1A16" fill-opacity=".16"/>
+      <rect x="108" y="282" width="52" height="52" rx="8" fill="#F7F4EC" stroke="#DCD5C5" stroke-width="1.2"/>
+      <text x="134" y="306" text-anchor="middle" font-size="11" fill="#4B4740" font-family="sans">短文写作</text>
+      <text x="134" y="323" text-anchor="middle" font-size="8.5" fill="#8C8578" font-family="sans">2</text>
+  </g>
+  <g id="browse" data-ak-key="mimouse.mk17.browse" data-ak-role="input" aria-label="上网导航键" role="button" tabindex="0">
+      <rect x="169" y="284" width="52" height="52" rx="8" fill="#1C1A16" fill-opacity=".16"/>
+      <rect x="168" y="282" width="52" height="52" rx="8" fill="#F7F4EC" stroke="#DCD5C5" stroke-width="1.2"/>
+      <text x="194" y="306" text-anchor="middle" font-size="11" fill="#4B4740" font-family="sans">上网导航</text>
+      <text x="194" y="323" text-anchor="middle" font-size="8.5" fill="#8C8578" font-family="sans">3</text>
+  </g>
+  <g id="ai" data-ak-key="mimouse.mk17.ai" data-ak-role="input" aria-label="AI 键" role="button" tabindex="0">
+      <rect x="229" y="284" width="52" height="112" rx="8" fill="#1C1A16" fill-opacity=".16"/>
+      <rect x="228" y="282" width="52" height="112" rx="8" fill="#C7A155" stroke="#B58F41" stroke-width="1.2"/>
+      <text x="254" y="332" text-anchor="middle" font-size="11" fill="#FCF8ED" font-family="sans">AI问答</text>
+      <text x="254" y="366" text-anchor="middle" font-size="8.5" fill="#F1E5C9" font-family="sans">ENTER</text>
+  </g>
+  <g id="voice" data-ak-key="mimouse.mk17.voice" data-ak-role="input" aria-label="语音键" role="button" tabindex="0">
+      <rect x="49" y="344" width="112" height="52" rx="8" fill="#1C1A16" fill-opacity=".16"/>
+      <rect x="48" y="342" width="112" height="52" rx="8" fill="#F7F4EC" stroke="#DCD5C5" stroke-width="1.2"/>
+      <text x="104" y="366" text-anchor="middle" font-size="11" fill="#4B4740" font-family="sans">语音打字</text>
+      <text x="104" y="383" text-anchor="middle" font-size="8.5" fill="#8C8578" font-family="sans">0</text>
+  </g>
+  <g id="translate" data-ak-key="mimouse.mk17.translate" data-ak-role="input" aria-label="翻译键" role="button" tabindex="0">
+      <rect x="169" y="344" width="52" height="52" rx="8" fill="#1C1A16" fill-opacity=".16"/>
+      <rect x="168" y="342" width="52" height="52" rx="8" fill="#F7F4EC" stroke="#DCD5C5" stroke-width="1.2"/>
+      <text x="194" y="372.5" text-anchor="middle" font-size="12.5" fill="#4B4740" font-family="sans">翻译</text>
+  </g>
+  <g data-ak-regions="true" fill="transparent" pointer-events="none">
+    <path data-ak-region="mimouse.mk17.screenshot" d="M 56 102 H 92 A 8 8 0 0 1 100 110 V 146 A 8 8 0 0 1 92 154 H 56 A 8 8 0 0 1 48 146 V 110 A 8 8 0 0 1 56 102 Z" data-ak-anchor="74 128" />
+    <path data-ak-region="mimouse.mk17.ai" d="M 240 282 H 268 A 12 12 0 0 1 280 294 V 382 A 12 12 0 0 1 268 394 H 240 A 12 12 0 0 1 228 382 V 294 A 12 12 0 0 1 240 282 Z" data-ak-anchor="254 338" />
+    <path data-ak-region="mimouse.mk17.voice" d="M 56 342 H 152 A 8 8 0 0 1 160 350 V 386 A 8 8 0 0 1 152 394 H 56 A 8 8 0 0 1 48 386 V 350 A 8 8 0 0 1 56 342 Z" data-ak-anchor="104 368" />
+    <path data-ak-region="mimouse.mk17.translate" d="M 176 342 H 212 A 8 8 0 0 1 220 350 V 386 A 8 8 0 0 1 212 394 H 176 A 8 8 0 0 1 168 386 V 350 A 8 8 0 0 1 176 342 Z" data-ak-anchor="194 368" />
+    <path data-ak-region="mimouse.mk17.draw" d="M 116 102 H 152 A 8 8 0 0 1 160 110 V 146 A 8 8 0 0 1 152 154 H 116 A 8 8 0 0 1 108 146 V 110 A 8 8 0 0 1 116 102 Z" data-ak-anchor="134 128" />
+    <path data-ak-region="mimouse.mk17.sheet" d="M 176 102 H 212 A 8 8 0 0 1 220 110 V 146 A 8 8 0 0 1 212 154 H 176 A 8 8 0 0 1 168 146 V 110 A 8 8 0 0 1 176 102 Z" data-ak-anchor="194 128" />
+    <path data-ak-region="mimouse.mk17.write" d="M 236 102 H 272 A 8 8 0 0 1 280 110 V 146 A 8 8 0 0 1 272 154 H 236 A 8 8 0 0 1 228 146 V 110 A 8 8 0 0 1 236 102 Z" data-ak-anchor="254 128" />
+    <path data-ak-region="mimouse.mk17.mindmap" d="M 56 162 H 92 A 8 8 0 0 1 100 170 V 206 A 8 8 0 0 1 92 214 H 56 A 8 8 0 0 1 48 206 V 170 A 8 8 0 0 1 56 162 Z" data-ak-anchor="74 188" />
+    <path data-ak-region="mimouse.mk17.proof" d="M 116 162 H 152 A 8 8 0 0 1 160 170 V 206 A 8 8 0 0 1 152 214 H 116 A 8 8 0 0 1 108 206 V 170 A 8 8 0 0 1 116 162 Z" data-ak-anchor="134 188" />
+    <path data-ak-region="mimouse.mk17.reading" d="M 176 162 H 212 A 8 8 0 0 1 220 170 V 206 A 8 8 0 0 1 212 214 H 176 A 8 8 0 0 1 168 206 V 170 A 8 8 0 0 1 176 162 Z" data-ak-anchor="194 188" />
+    <path data-ak-region="mimouse.mk17.ppt" d="M 236 162 H 272 A 8 8 0 0 1 280 170 V 266 A 8 8 0 0 1 272 274 H 236 A 8 8 0 0 1 228 266 V 170 A 8 8 0 0 1 236 162 Z" data-ak-anchor="254 218" />
+    <path data-ak-region="mimouse.mk17.insight" d="M 56 222 H 92 A 8 8 0 0 1 100 230 V 266 A 8 8 0 0 1 92 274 H 56 A 8 8 0 0 1 48 266 V 230 A 8 8 0 0 1 56 222 Z" data-ak-anchor="74 248" />
+    <path data-ak-region="mimouse.mk17.summary" d="M 116 222 H 152 A 8 8 0 0 1 160 230 V 266 A 8 8 0 0 1 152 274 H 116 A 8 8 0 0 1 108 266 V 230 A 8 8 0 0 1 116 222 Z" data-ak-anchor="134 248" />
+    <path data-ak-region="mimouse.mk17.template" d="M 176 222 H 212 A 8 8 0 0 1 220 230 V 266 A 8 8 0 0 1 212 274 H 176 A 8 8 0 0 1 168 266 V 230 A 8 8 0 0 1 176 222 Z" data-ak-anchor="194 248" />
+    <path data-ak-region="mimouse.mk17.longform" d="M 56 282 H 92 A 8 8 0 0 1 100 290 V 326 A 8 8 0 0 1 92 334 H 56 A 8 8 0 0 1 48 326 V 290 A 8 8 0 0 1 56 282 Z" data-ak-anchor="74 308" />
+    <path data-ak-region="mimouse.mk17.shortform" d="M 116 282 H 152 A 8 8 0 0 1 160 290 V 326 A 8 8 0 0 1 152 334 H 116 A 8 8 0 0 1 108 326 V 290 A 8 8 0 0 1 116 282 Z" data-ak-anchor="134 308" />
+    <path data-ak-region="mimouse.mk17.browse" d="M 176 282 H 212 A 8 8 0 0 1 220 290 V 326 A 8 8 0 0 1 212 334 H 176 A 8 8 0 0 1 168 326 V 290 A 8 8 0 0 1 176 282 Z" data-ak-anchor="194 308" />
+  </g>
+</svg>

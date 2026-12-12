@@ -1,5 +1,14 @@
 use super::super::{NativeBehavior, TriggerBehaviors};
+use super::hold::held_long_press_behavior;
 use std::collections::HashMap;
+
+/// A scripted long press (macro, paste, profile switch…) still waits the full
+/// threshold so a slow click is never swallowed.
+const LONG_PRESS_MS: u64 = 600;
+/// A holdable chord has to reach the input method before the user starts
+/// talking, so it fires at half the scripted threshold. Anything shorter would
+/// start mistaking deliberate clicks for holds.
+const HELD_LONG_PRESS_MS: u64 = 300;
 
 #[derive(Default)]
 struct Key {
@@ -85,10 +94,15 @@ impl Gestures {
             let Some(mapping) = mappings.get(id) else {
                 continue;
             };
+            let threshold = if held_long_press_behavior(&mapping.long_press).is_some() {
+                HELD_LONG_PRESS_MS
+            } else {
+                LONG_PRESS_MS
+            };
             if !key.long
                 && key
                     .down
-                    .is_some_and(|start| now.saturating_sub(start) >= 600)
+                    .is_some_and(|start| now.saturating_sub(start) >= threshold)
                 && enabled(&mapping.long_press)
             {
                 key.long = true;
@@ -170,11 +184,46 @@ mod tests {
         assert!(
             matches!(g.edge("x", false, 110, &m)[0].behaviors.as_slice(), [NativeBehavior::Key {key, ..}] if key == "b")
         );
-        assert!(g.tick(500, &maps).is_empty());
+        assert!(
+            g.tick(390, &maps).is_empty(),
+            "a holdable chord must not fire before 300 ms"
+        );
+        assert!(
+            matches!(g.tick(410, &maps)[0].behaviors.as_slice(), [NativeBehavior::Key {key, ..}] if key == "c")
+        );
         g.edge("x", true, 600, &m);
         assert!(
             matches!(g.tick(1200, &maps)[0].behaviors.as_slice(), [NativeBehavior::Key {key, ..}] if key == "c")
         );
         assert!(g.edge("x", false, 1210, &m).is_empty());
+    }
+
+    #[test]
+    fn holdable_long_press_fires_at_half_threshold() {
+        let m: TriggerBehaviors =
+            serde_json::from_str(r#"{"longPress":[{"type":"shortcut","keys":["Ctrl","Alt"]}]}"#)
+                .unwrap();
+        let maps = HashMap::from([("x".into(), m.clone())]);
+        let mut g = Gestures::default();
+        g.edge("x", true, 0, &m);
+        assert!(g.tick(299, &maps).is_empty());
+        let fired = g.tick(300, &maps);
+        assert_eq!(fired.len(), 1);
+        assert_eq!(fired[0].trigger, TriggerKind::LongPress);
+    }
+
+    #[test]
+    fn scripted_long_press_keeps_the_full_threshold() {
+        // Two steps are a macro, not a chord: holding them early would fire the
+        // macro while the user is still making up their mind.
+        let m: TriggerBehaviors = serde_json::from_str(
+            r#"{"longPress":[{"type":"key","key":"c"},{"type":"key","key":"d"}]}"#,
+        )
+        .unwrap();
+        let maps = HashMap::from([("x".into(), m.clone())]);
+        let mut g = Gestures::default();
+        g.edge("x", true, 0, &m);
+        assert!(g.tick(599, &maps).is_empty());
+        assert_eq!(g.tick(600, &maps)[0].behaviors.len(), 2);
     }
 }

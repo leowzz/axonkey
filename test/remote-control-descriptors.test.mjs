@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import {
   generateDeviceDescriptors,
   parseDescriptorSvg,
@@ -8,10 +8,10 @@ import {
 } from '../scripts/generate-device-descriptors.mjs'
 import { deviceDescriptors } from '../src/devices/generatedDescriptors.ts'
 
-test('the committed device index is generated from all fifteen protocol SVGs', () => {
+test('the committed device index is generated from all sixteen protocol SVGs', () => {
   generateDeviceDescriptors({ check: true })
   assert.deepEqual(deviceDescriptors, readBundledDescriptors())
-  assert.equal(Object.keys(deviceDescriptors).length, 15)
+  assert.equal(Object.keys(deviceDescriptors).length, 16)
   for (const descriptor of Object.values(deviceDescriptors)) {
     assert.equal(new Set(descriptor.inputs.map(input => input.id)).size, descriptor.inputs.length)
     for (const input of descriptor.inputs) {
@@ -251,5 +251,98 @@ test('Kivo K18 Lite SVG has a flat top enclosure edge and exact keycap-to-region
     assert.deepEqual(input.anchor, { x: x + w / 2, y: y + h / 2 })
     const expectedPath = `M ${x + rx} ${y} H ${x + w - rx} A ${rx} ${rx} 0 0 1 ${x + w} ${y + rx} V ${y + h - rx} A ${rx} ${rx} 0 0 1 ${x + w - rx} ${y + h} H ${x + rx} A ${rx} ${rx} 0 0 1 ${x} ${y + h - rx} V ${y + rx} A ${rx} ${rx} 0 0 1 ${x + rx} ${y} Z`
     assert.equal(input.path, expectedPath)
+  }
+})
+
+test('MiMouse MK17 AI exposes all 17 vendor-collection keys and leaves the two mode keys unmapped', () => {
+  const mimouse = deviceDescriptors['mimouse-mk17']
+  assert.equal(mimouse.id, 'mimouse.mk17')
+  assert.deepEqual(mimouse.identities[0].vendorIds, [0x248a])
+  assert.deepEqual(mimouse.identities[0].productIds, [0x8258])
+  assert.equal(mimouse.identities[0].windowsPrefix, 'BTHLEDEVICE')
+
+  // 「智能」「数字」是整盘模式切换键（cmd 0xD1），不建热区、不可自定义。
+  assert.deepEqual(
+    mimouse.inputs.map(input => input.stableId),
+    [
+      'mimouse.mk17.voice',
+      'mimouse.mk17.ai',
+      'mimouse.mk17.translate',
+      'mimouse.mk17.screenshot',
+      'mimouse.mk17.draw',
+      'mimouse.mk17.sheet',
+      'mimouse.mk17.write',
+      'mimouse.mk17.mindmap',
+      'mimouse.mk17.proof',
+      'mimouse.mk17.reading',
+      'mimouse.mk17.ppt',
+      'mimouse.mk17.insight',
+      'mimouse.mk17.summary',
+      'mimouse.mk17.template',
+      'mimouse.mk17.longform',
+      'mimouse.mk17.shortform',
+      'mimouse.mk17.browse',
+    ],
+  )
+  // Typing keys stay with the OS; this support package carries no audio engine yet.
+  assert.equal(mimouse.voice, null)
+  assert.deepEqual(mimouse.viewBox, { width: 346, height: 430 })
+
+  const source = readFileSync(new URL('../public/device-descriptors/mimouse-mk17.svg', import.meta.url), 'utf8')
+  // Vendor frame: `05 FF F1 FE C0 9F 01 <keycode> EF`, keycode at offset 7.
+  assert.ok(source.includes('encoding="vendor-state"'))
+  assert.ok(source.includes('prefix="0x05 0xFF 0xF1 0xFE 0xC0 0x9F 0x01"'))
+  assert.ok(source.includes('state-offset="7"'))
+  // 实机长按采集（2026-12-12）证明固件会发 keycode+0x0F 的松开帧，且按住期间不连发。
+  // 超时只做「设备异常」兜底，必须远大于长按阈值——140ms 会把任何长按截成一次点击。
+  // 长按还被实现为「按住组合键直到松手」，所以兜底窗口必须容得下一次长按说话（60s）。
+  const releaseWindows = [...source.matchAll(/repeat-release-ms="(\d+)"/g)].map(m => Number(m[1]))
+  assert.equal(releaseWindows.length, 3)
+  for (const window of releaseWindows) {
+    assert.ok(window >= 30000, `repeat-release-ms=${window} 太短，会打断按住说话`)
+  }
+
+  // 实机采集的按下码（每颗都另有一个 +0x0F 的松开码，故只断言按下码）。
+  const keycodes = [
+    '0x50', '0x51', '0x52', '0x30', '0x31', '0x32', '0x33',
+    '0x35', '0x36', '0x37', '0x38', '0x3A', '0x3B', '0x3C', '0x3D', '0x3E', '0x3F',
+  ]
+  for (const code of keycodes) {
+    const hits = source.split(`equals="${code}"`).length - 1
+    assert.equal(hits, 3, `keycode ${code} 应恰好出现在三条通道的 source 里，实际 ${hits} 次`)
+  }
+
+  // 热区与键节点必须和 ak:input 一一对应，否则界面上会出现「能点但没定义」或反之。
+  const inputIds = [...source.matchAll(/<ak:input id="([^"]+)"/g)].map(m => m[1])
+  const keyIds = [...source.matchAll(/data-ak-key="([^"]+)"/g)].map(m => m[1])
+  const regionIds = [...source.matchAll(/data-ak-region="([^"]+)"/g)].map(m => m[1])
+  assert.equal(inputIds.length, 17)
+  assert.deepEqual(keyIds.sort(), [...inputIds].sort())
+  assert.deepEqual(regionIds.sort(), [...inputIds].sort())
+
+  // 模式键有图形节点，但绝不允许挂 data-ak-key。
+  for (const modeGroup of ['smart-mode-key', 'numpad-mode-key']) {
+    const block = source.match(new RegExp(`<g id="${modeGroup}"[^>]*>`, 'g'))?.[0] ?? ''
+    assert.ok(block.length > 0, `缺少模式键图形节点 ${modeGroup}`)
+    assert.ok(!block.includes('data-ak-key'), `${modeGroup} 不应绑定输入`)
+  }
+})
+
+test('every bundled descriptor keeps the root data-ak metadata in sync with ak:device', () => {
+  // Rust 的解析器要求 data-ak-device / data-ak-revision 与 ak:device 的 id / revision 完全一致，
+  // 不一致会静默丢弃整份描述符，前端只表现为“未知设备支持包”。
+  const dir = new URL('../public/device-descriptors/', import.meta.url)
+  const files = readdirSync(dir).filter(name => name.endsWith('.svg'))
+  assert.ok(files.length > 0)
+  for (const file of files) {
+    const source = readFileSync(new URL(file, dir), 'utf8')
+    const device = source.match(/<ak:device\b[^>]*>/)?.[0]
+    if (!device) continue
+    const rootId = source.match(/data-ak-device="([^"]+)"/)?.[1]
+    const rootRevision = source.match(/data-ak-revision="([^"]+)"/)?.[1]
+    const deviceId = device.match(/\bid="([^"]+)"/)?.[1]
+    const deviceRevision = device.match(/\brevision="([^"]+)"/)?.[1]
+    assert.equal(deviceId, rootId, `${file}: ak:device id 与 data-ak-device 不一致`)
+    assert.equal(deviceRevision, rootRevision, `${file}: ak:device revision 与 data-ak-revision 不一致`)
   }
 })

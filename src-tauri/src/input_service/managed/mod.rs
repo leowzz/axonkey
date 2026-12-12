@@ -1470,6 +1470,44 @@ impl Reader {
         });
     }
 
+    /// Long presses that map a single key or shortcut are delivered as a held
+    /// chord: the combination stays pressed until the button is released. This
+    /// is what "hold to talk" hotkeys need — a tapped combo never reaches the
+    /// input method. The execution leaves the queue because the hold pool has
+    /// already emitted the key down edge and owns the matching release.
+    fn adopt_held_long_press(&self, sequence: &mut Vec<gesture::Execution>) {
+        if sequence.is_empty() {
+            return;
+        }
+        let instance_id = &self.config.instance.id;
+        sequence.retain(|exec| {
+            if exec.trigger != gesture::TriggerKind::LongPress {
+                return true;
+            }
+            // The button may already have been released later in this very tick;
+            // holding a chord then would leave it stuck down. Fall back to a tap.
+            if !self.local_pressed.contains(&exec.input) {
+                return true;
+            }
+            let Some(summary) =
+                self.holds
+                    .hold_long_press(instance_id, &exec.input, &exec.behaviors)
+            else {
+                return true;
+            };
+            crate::library_usage::record_trigger(
+                &format!("{instance_id}:{}", exec.input),
+                &exec.sources,
+            );
+            if let (Some(oled), Some(summary)) = (&self.oled, summary) {
+                let label =
+                    crate::devices::kivo_k18_lite::input_short_label(self.descriptor, &exec.input);
+                oled.show_key_toast(format!("{label} 按住"), summary);
+            }
+            false
+        });
+    }
+
     fn flush_oled_toasts(&self, sequence: &[gesture::Execution]) {
         let Some(oled) = &self.oled else {
             return;
@@ -1649,7 +1687,12 @@ fn open_reader(
     if uses_hid_voice(&instance.kind) && !super::InputService::input_monitoring_granted() {
         return Err("请先授予输入监控权限，再连接 A15".into());
     }
-    let device = open_device(api, path, uses_vendor_usb_hid(&instance.kind))?;
+    let device = open_device(
+        api,
+        path,
+        uses_vendor_usb_hid(&instance.kind)
+            || crate::devices::descriptor_registry::uses_vendor_hid_collection(&instance.kind),
+    )?;
     device.set_blocking_mode(false).map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
     if uses_hid_voice(&instance.kind) {
@@ -1715,6 +1758,17 @@ fn supported(info: &hidapi::DeviceInfo) -> Option<&'static str> {
                 transport,
             )
         })
+}
+
+/// Devices whose vendor HID collection is opened directly by this service.
+///
+/// Everything else on Windows is routed through the Quarbor driver, so a kind that
+/// reports `false` here must have a driver target or it will look "disconnected".
+fn opens_direct_hid(kind: &str) -> bool {
+    cfg!(target_os = "macos")
+        || (cfg!(windows)
+            && (uses_vendor_usb_hid(kind)
+                || crate::devices::descriptor_registry::uses_vendor_hid_collection(kind)))
 }
 
 fn physical_hid_container_key(kind: &str, path: &str, bluetooth_address: Option<&str>) -> String {
@@ -2361,9 +2415,12 @@ fn run(shared: Arc<Shared>) {
                 "opening"
             }
             .into();
+            // Bluetooth vendor collections (e.g. MiMouse MK17) are opened directly by this
+            // service, so they must never be routed through the Quarbor driver branch below.
+            let direct_hid = opens_direct_hid(&instance.kind);
             #[cfg(all(windows, not(test)))]
             if crate::devices::descriptor_registry::descriptor_for_kind(&instance.kind).is_some()
-                && !uses_vendor_usb_hid(&instance.kind)
+                && !direct_hid
             {
                 let (target, installed) = driver_matches
                     .get(&instance.id)
@@ -2403,8 +2460,6 @@ fn run(shared: Arc<Shared>) {
                 statuses.insert(instance.id.clone(), status);
                 continue;
             }
-            let direct_hid =
-                cfg!(target_os = "macos") || (cfg!(windows) && uses_vendor_usb_hid(&instance.kind));
             if status.state == "opening" && !direct_hid && instance.kind != "rc003" {
                 status.state = "unsupported".into();
                 status.error = Some("当前平台尚未支持此设备的独占拦截".into());
@@ -2518,9 +2573,22 @@ fn run(shared: Arc<Shared>) {
                     sequence.extend(quick_execs);
                 }
                 sequence.extend(reader.gestures.tick(now, &reader.maps));
-                let mut failed = false;
                 let execute_locally = !(cfg!(target_os = "macos")
                     && (instance.kind == "rc003" || uses_hid_voice(&instance.kind)));
+                // Keys that repeat while held but never report a release expire here.
+                for (id, down) in reader.engine.expire_repeats() {
+                    let key = reader
+                        .descriptor
+                        .inputs
+                        .iter()
+                        .find(|input| input.id == id)
+                        .map(crate::devices::descriptor_registry::input_key)
+                        .unwrap_or(&id);
+                    if execute_locally {
+                        reader.handle_local_edge(key, down, now, &mut sequence);
+                    }
+                }
+                let mut failed = false;
                 // Bound work per device so a busy controller cannot starve another instance.
                 for _ in 0..32 {
                     let mut buffer = [0u8; 256];
@@ -2573,6 +2641,7 @@ fn run(shared: Arc<Shared>) {
                 status.reports = reader.reports;
                 if !failed {
                     reader.absorb_quick_overlay_triggers(&mut sequence);
+                    reader.adopt_held_long_press(&mut sequence);
                     reader.flush_oled_toasts(&sequence);
                     if let Some(oled) = &reader.oled {
                         if let InputReader::Hid(hid) = &reader.device {
@@ -5335,6 +5404,16 @@ mod tests {
         }
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(path.with_extension("bak"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn bluetooth_vendor_hid_devices_bypass_the_driver_route() {
+        // Regression: MK17 used to be sent to the Quarbor branch, which has no driver
+        // target for it, so the UI showed "未连接" while the device was clearly present.
+        assert!(opens_direct_hid("mimouseMk17"));
+        assert!(crate::devices::descriptor_registry::uses_vendor_hid_collection("mimouseMk17"));
+        assert!(!opens_direct_hid("rc003"));
     }
 
     #[test]

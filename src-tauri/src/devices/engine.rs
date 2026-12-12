@@ -2,6 +2,7 @@ use super::device_descriptor::{
     DeviceDescriptor, ReportDescriptor, ReportEncoding, SourceDescriptor,
 };
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 /// Decode one descriptor-defined report into values keyed by stable input ID.
 ///
@@ -81,6 +82,10 @@ pub(crate) struct DescriptorEngine {
     values_by_report: BTreeMap<String, BTreeMap<String, f64>>,
     active: BTreeMap<String, bool>,
     values: BTreeMap<String, f64>,
+    /// Keys that report their own press again while held and never send a
+    /// release frame. Their deadline is refreshed by every repeat; once it
+    /// lapses the engine releases the key on its own.
+    repeat_deadline: BTreeMap<String, Instant>,
     dirty: bool,
 }
 
@@ -98,12 +103,22 @@ impl DescriptorEngine {
         descriptor: &DeviceDescriptor,
         bytes: &[u8],
     ) -> Vec<(String, bool)> {
+        self.accept_at(descriptor, bytes, Instant::now())
+    }
+
+    fn accept_at(
+        &mut self,
+        descriptor: &DeviceDescriptor,
+        bytes: &[u8],
+        now: Instant,
+    ) -> Vec<(String, bool)> {
         let Some(report) = matching_report(descriptor, bytes) else {
             return Vec::new();
         };
         let Some(values) = decode_inputs(descriptor, report, bytes) else {
             return Vec::new();
         };
+        self.refresh_repeat_deadlines(descriptor, &values, now);
         let report_id = report
             .attributes
             .get("state-group")
@@ -163,7 +178,67 @@ impl DescriptorEngine {
             group.retain(|key, _| preserved.contains(&key.as_str()));
         }
         self.values_by_report.retain(|_, group| !group.is_empty());
+        self.repeat_deadline
+            .retain(|key, _| preserved.contains(&key.as_str()));
         edges
+    }
+
+    /// Release keys whose `repeat-release-ms` deadline lapsed.
+    ///
+    /// Devices that report a keycode frame only on press — and repeat the same
+    /// keycode while it is held — never send a release report. Without this the
+    /// key would stay pressed forever and a click could not be detected.
+    pub(crate) fn expire_repeats(&mut self) -> Vec<(String, bool)> {
+        self.release_expired(Instant::now())
+    }
+
+    fn release_expired(&mut self, now: Instant) -> Vec<(String, bool)> {
+        if self.repeat_deadline.is_empty() {
+            return Vec::new();
+        }
+        let expired = self
+            .repeat_deadline
+            .iter()
+            .filter(|(_, deadline)| now >= **deadline)
+            .map(|(key, _)| key.clone())
+            .collect::<Vec<_>>();
+        if expired.is_empty() {
+            return Vec::new();
+        }
+        let mut edges = Vec::new();
+        for key in expired {
+            self.repeat_deadline.remove(&key);
+            if self.active.get(&key).copied().unwrap_or(false) {
+                self.active.insert(key.clone(), false);
+                edges.push((key.clone(), false));
+            }
+            self.values.insert(key.clone(), 0.0);
+            for group in self.values_by_report.values_mut() {
+                group.remove(&key);
+            }
+            self.dirty = true;
+        }
+        edges
+    }
+
+    /// Refresh or clear the auto-release deadline for the keys a report touched.
+    fn refresh_repeat_deadlines(
+        &mut self,
+        descriptor: &DeviceDescriptor,
+        values: &BTreeMap<String, f64>,
+        now: Instant,
+    ) {
+        for (key, value) in values {
+            let Some(window) = repeat_window(descriptor, key) else {
+                continue;
+            };
+            if *value > 0.0 {
+                self.repeat_deadline
+                    .insert(key.clone(), now + Duration::from_millis(window));
+            } else {
+                self.repeat_deadline.remove(key);
+            }
+        }
     }
 
     pub(crate) fn take_update(&mut self) -> Option<(BTreeMap<String, f64>, Vec<String>)> {
@@ -577,6 +652,21 @@ fn report_page(report: &ReportDescriptor) -> Option<u16> {
         .and_then(|value| parse_u16(value))
 }
 
+/// Auto-release window declared by any report that feeds `key`.
+fn repeat_window(descriptor: &DeviceDescriptor, key: &str) -> Option<u64> {
+    let input = descriptor.inputs.iter().find(|input| input.id == key)?;
+    input.sources.iter().find_map(|source| {
+        descriptor
+            .reports
+            .get(&source.report)?
+            .attributes
+            .get("repeat-release-ms")?
+            .trim()
+            .parse::<u64>()
+            .ok()
+    })
+}
+
 fn default_payload_offset(report: &ReportDescriptor) -> usize {
     match report.encoding {
         ReportEncoding::BootKeyboard => report.report_id.map_or(2, |_| 3),
@@ -854,5 +944,49 @@ mod tests {
             [("cmiotA15.voice".into(), false)]
         );
         assert!(engine.release_all().is_empty());
+    }
+
+    #[test]
+    fn mimouse_vendor_key_frames_release_without_a_device_release_report() {
+        let descriptor = crate::devices::descriptor_registry::descriptor_for_kind("mimouseMk17")
+            .expect("mimouse descriptor must parse");
+        let mut engine = DescriptorEngine::default();
+
+        // `05 FF F1 FE C0 9F 01 30 EF …` — channel 1 key frame, keycode 0x30 = voice.
+        let mut frame = [0u8; 62];
+        frame[..9].copy_from_slice(&[0x05, 0xff, 0xf1, 0xfe, 0xc0, 0x9f, 0x01, 0x30, 0xef]);
+        let start = Instant::now();
+        assert_eq!(
+            engine.accept_at(descriptor, &frame, start),
+            [("mimouse.mk17.voice".into(), true)]
+        );
+
+        // While held the device repeats the same keycode; the deadline is refreshed.
+        let repeated = start + Duration::from_millis(120);
+        assert!(engine.accept_at(descriptor, &frame, repeated).is_empty());
+        assert!(engine
+            .release_expired(start + Duration::from_millis(200))
+            .is_empty());
+        // 140 ms after the last repeat the engine releases the key itself.
+        assert_eq!(
+            engine.release_expired(start + Duration::from_millis(300)),
+            [("mimouse.mk17.voice".into(), false)]
+        );
+
+        // Channel 0 has a shorter header: `05 FE FE C0 9F 01 33 EF` (AI key).
+        let mut channel0 = [0u8; 62];
+        channel0[..8].copy_from_slice(&[0x05, 0xfe, 0xfe, 0xc0, 0x9f, 0x01, 0x33, 0xef]);
+        assert_eq!(
+            engine.accept(descriptor, &channel0),
+            [("mimouse.mk17.ai".into(), true)]
+        );
+
+        // Other vendor frames (heartbeat, keypad work mode) stay silent.
+        let mut heartbeat = [0u8; 62];
+        heartbeat[..8].copy_from_slice(&[0x05, 0xff, 0xf1, 0xfe, 0xc0, 0x68, 0x01, 0x01]);
+        assert!(engine.accept(descriptor, &heartbeat).is_empty());
+        let mut work_mode = [0u8; 62];
+        work_mode[..8].copy_from_slice(&[0x05, 0xff, 0xf1, 0xfe, 0xc0, 0xd1, 0x01, 0x00]);
+        assert!(engine.accept(descriptor, &work_mode).is_empty());
     }
 }

@@ -1,18 +1,31 @@
 import {
+  BookOpen,
+  CheckCheck,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
   Command,
   Delete,
+  Download,
+  FileText,
+  Globe,
   Hash,
   Home,
+  Image as ImageIcon,
+  Languages,
+  Lightbulb,
   LocateFixed,
   Menu,
   Mic,
+  Network,
   Power,
+  Presentation,
   Settings,
+  Sparkles,
+  Table,
   Tv,
+  Type,
   Undo2,
   Volume1,
   Volume2,
@@ -57,6 +70,32 @@ export const iconFor = (kind: RemoteButton['icon'], size = 16) => {
       return <Hash {...props} />
     case 'delete':
       return <Delete {...props} />
+    case 'language':
+      return <Languages {...props} />
+    case 'image':
+      return <ImageIcon {...props} />
+    case 'sparkles':
+      return <Sparkles {...props} />
+    case 'text':
+      return <Type {...props} />
+    case 'table':
+      return <Table {...props} />
+    case 'network':
+      return <Network {...props} />
+    case 'check':
+      return <CheckCheck {...props} />
+    case 'book':
+      return <BookOpen {...props} />
+    case 'presentation':
+      return <Presentation {...props} />
+    case 'bulb':
+      return <Lightbulb {...props} />
+    case 'doc':
+      return <FileText {...props} />
+    case 'download':
+      return <Download {...props} />
+    case 'globe':
+      return <Globe {...props} />
     case 'm':
       return (
         <svg

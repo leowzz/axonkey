@@ -22,6 +22,7 @@ pub(crate) const KINDS: &[&str] = &[
     "xboxBluetooth",
     "kivoK18Lite",
     "g17Touch",
+    "mimouseMk17",
 ];
 
 #[allow(dead_code)]
@@ -624,6 +625,7 @@ pub(crate) fn bundled_descriptor_for_kind(kind: &str) -> Option<&'static DeviceD
         "xboxBluetooth" => xbox(),
         "kivoK18Lite" => crate::devices::kivo_k18_lite::descriptor(),
         "g17Touch" => g17_touch(),
+        "mimouseMk17" => mimouse_mk17(),
         _ => None,
     }
 }
@@ -695,6 +697,14 @@ fn g17_touch() -> Option<&'static DeviceDescriptor> {
     static DESCRIPTOR: OnceLock<Option<DeviceDescriptor>> = OnceLock::new();
     load(
         include_str!("../../../public/device-descriptors/g17-touch.svg"),
+        &DESCRIPTOR,
+    )
+}
+
+fn mimouse_mk17() -> Option<&'static DeviceDescriptor> {
+    static DESCRIPTOR: OnceLock<Option<DeviceDescriptor>> = OnceLock::new();
+    load(
+        include_str!("../../../public/device-descriptors/mimouse-mk17.svg"),
         &DESCRIPTOR,
     )
 }
@@ -778,6 +788,25 @@ pub(crate) fn uses_vendor_usb_hid(kind: &str) -> bool {
                             && identity_numbers(page)
                                 .all(|value| (0xff00..=0xffff).contains(&value))
                     })
+            })
+    })
+}
+
+/// A device whose only matching collection is a vendor-defined HID collection.
+///
+/// Such collections carry no standard keyboard/mouse traffic, so both platforms
+/// may open them directly and share the handle with other applications instead
+/// of routing through the Quarbor driver. Unlike [`uses_vendor_usb_hid`] the
+/// transport is not restricted to USB: Bluetooth vendor collections (MiMouse,
+/// for example) are read the same way.
+pub(crate) fn uses_vendor_hid_collection(kind: &str) -> bool {
+    descriptor_for_kind(kind).is_some_and(|descriptor| {
+        !descriptor.identities.is_empty()
+            && descriptor.identities.iter().all(|identity| {
+                identity.attributes.get("usage-page").is_some_and(|page| {
+                    identity_numbers(page).next().is_some()
+                        && identity_numbers(page).all(|value| (0xff00..=0xffff).contains(&value))
+                })
             })
     })
 }
@@ -1285,6 +1314,44 @@ mod tests {
         assert_eq!(voice_engine("xmBt29"), Some("cmiot-a15.g7221"));
         assert_eq!(voice_key("obeRcuR5"), Some("obeRcuR5.voice"));
         assert_eq!(voice_engine("xboxBluetooth"), None);
+    }
+
+    #[test]
+    fn mimouse_matches_only_the_vendor_collection_of_its_own_model() {
+        assert_eq!(
+            derive_kind_from_device_id("mimouse.mk17").as_deref(),
+            Some("mimouseMk17")
+        );
+        // The AI keys live on the vendor-defined collection, not on the typing one.
+        assert!(matches_hardware(
+            "mimouseMk17",
+            0x248a,
+            0x8258,
+            Some(0xff12),
+            Some(0xff12)
+        ));
+        assert!(!matches_hardware(
+            "mimouseMk17",
+            0x248a,
+            0x8258,
+            Some(0x01),
+            Some(0x06)
+        ));
+        assert!(!matches_hardware(
+            "mimouseMk17",
+            0x248a,
+            0x8259,
+            Some(0xff12),
+            Some(0xff12)
+        ));
+        // Read directly on both platforms: never replace a real keyboard's driver.
+        assert!(uses_vendor_hid_collection("mimouseMk17"));
+        assert!(!uses_vendor_usb_hid("mimouseMk17"));
+        assert!(!uses_vendor_hid_collection("rc003"));
+        assert_eq!(
+            descriptor_for_kind("mimouseMk17").map(|descriptor| descriptor.inputs.len()),
+            Some(17)
+        );
     }
 
     #[test]

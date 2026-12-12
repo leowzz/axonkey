@@ -12,14 +12,38 @@ pub(super) fn output_lock() -> MutexGuard<'static, ()> {
 }
 
 pub(super) fn hold_behavior(mapping: &TriggerBehaviors) -> Option<&NativeBehavior> {
-    if mapping.double_click.iter().any(NativeBehavior::enabled)
-        || mapping.long_press.iter().any(NativeBehavior::enabled)
-    {
+    if mapping.double_click.iter().any(NativeBehavior::enabled) {
         return None;
+    }
+    if mapping.long_press.iter().any(NativeBehavior::enabled) {
+        // A button that only maps a holdable long press has no click to lose:
+        // pressing it can start the chord immediately instead of waiting for a
+        // threshold. This is the zero-latency path for a dedicated talk key.
+        if mapping.click.iter().any(NativeBehavior::enabled) {
+            return None;
+        }
+        return held_long_press_behavior(&mapping.long_press);
     }
     let mut clicks = mapping.click.iter().filter(|b| b.enabled());
     let behavior = clicks.next()?;
     if clicks.next().is_some() {
+        return None;
+    }
+    matches!(
+        behavior,
+        NativeBehavior::Key { .. } | NativeBehavior::Shortcut { .. }
+    )
+    .then_some(behavior)
+}
+
+/// A long press whose only enabled behavior is a key or a shortcut is delivered
+/// as a genuinely held chord: the combination stays down until the physical
+/// button is released. Voice dictation style hotkeys ("hold Ctrl+Alt to talk")
+/// depend on this, and a tapped combo cannot drive them.
+pub(super) fn held_long_press_behavior(behaviors: &[NativeBehavior]) -> Option<&NativeBehavior> {
+    let mut active = behaviors.iter().filter(|behavior| behavior.enabled());
+    let behavior = active.next()?;
+    if active.next().is_some() {
         return None;
     }
     matches!(
@@ -242,6 +266,38 @@ impl ManagedHolds {
         }
     }
 
+    /// Turn an already triggered long press into a held chord.
+    ///
+    /// The lease lives until the physical button reports its release, so the
+    /// combination stays down for exactly as long as the user keeps pressing.
+    /// `None` means the behaviors cannot be held (several actions, or a key the
+    /// platform cannot resolve) and the caller must fall back to a tapped combo.
+    pub fn hold_long_press(
+        &self,
+        instance_id: &str,
+        input_key: &str,
+        behaviors: &[NativeBehavior],
+    ) -> Option<Option<String>> {
+        let behavior = held_long_press_behavior(behaviors)?;
+        let chord = platform_chord(behavior)?;
+        let tokens = behavior_tokens(behavior);
+        let acquired = self.pool.lock().unwrap().press(
+            instance_id,
+            input_key,
+            chord,
+            tokens,
+            cfg!(target_os = "macos"),
+        );
+        match acquired {
+            Some((edges, summary)) => {
+                emit_platform_edges(&edges);
+                Some(Some(summary))
+            }
+            // A lease already exists for this button: the chord is already held.
+            None => Some(None),
+        }
+    }
+
     pub fn release_instance(&self, instance_id: &str) {
         let edges = self.pool.lock().unwrap().release_instance(instance_id);
         emit_platform_edges(&edges);
@@ -353,6 +409,145 @@ mod tests {
         let new_k03 = parse_mapping(json!({"click": [{"type": "paste", "text": "hello"}]}));
         assert!(pool.release("k18", "k03").is_none());
         assert!(gestures.edge("k03", false, 50, &new_k03).is_empty());
+    }
+
+    #[test]
+    fn only_a_single_key_or_shortcut_long_press_can_be_held() {
+        let shortcut = parse_mapping(json!({
+            "longPress": [{"type": "shortcut", "keys": ["Ctrl", "Alt"]}]
+        }));
+        assert!(held_long_press_behavior(&shortcut.long_press).is_some());
+
+        let single = parse_mapping(json!({"longPress": [{"type": "key", "key": "Ctrl"}]}));
+        assert!(held_long_press_behavior(&single.long_press).is_some());
+
+        // Two steps are a script, not a chord: tapping them in order is correct.
+        let two_steps = parse_mapping(json!({
+            "longPress": [
+                {"type": "key", "key": "Ctrl"},
+                {"type": "key", "key": "Alt"}
+            ]
+        }));
+        assert!(held_long_press_behavior(&two_steps.long_press).is_none());
+
+        let profile = parse_mapping(json!({
+            "longPress": [{"type": "switchProfile", "direction": "next", "wrap": true}]
+        }));
+        assert!(held_long_press_behavior(&profile.long_press).is_none());
+
+        let disabled = parse_mapping(json!({
+            "longPress": [{"type": "shortcut", "keys": ["Ctrl", "Alt"], "enabled": false}]
+        }));
+        assert!(held_long_press_behavior(&disabled.long_press).is_none());
+    }
+
+    #[test]
+    fn dedicated_talk_key_holds_immediately_when_no_click_is_mapped() {
+        // No click to lose: the chord can start on the press itself, zero delay.
+        let talk_only = parse_mapping(json!({
+            "longPress": [{"type": "shortcut", "keys": ["Ctrl", "Alt"]}]
+        }));
+        assert!(matches!(
+            hold_behavior(&talk_only),
+            Some(NativeBehavior::Shortcut { .. })
+        ));
+
+        // A mapped click must survive, so the chord waits for the threshold.
+        let with_click = parse_mapping(json!({
+            "click": [{"type": "key", "key": "W"}],
+            "longPress": [{"type": "shortcut", "keys": ["Ctrl", "Alt"]}]
+        }));
+        assert!(hold_behavior(&with_click).is_none());
+
+        // A scripted long press is a gesture, never an immediate hold.
+        let scripted = parse_mapping(json!({
+            "longPress": [{"type": "key", "key": "c"}, {"type": "key", "key": "d"}]
+        }));
+        assert!(hold_behavior(&scripted).is_none());
+
+        // Double click keeps its own timing.
+        let with_double = parse_mapping(json!({
+            "doubleClick": [{"type": "key", "key": "b"}],
+            "longPress": [{"type": "shortcut", "keys": ["Ctrl", "Alt"]}]
+        }));
+        assert!(hold_behavior(&with_double).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn long_pressed_shortcut_stays_held_until_the_button_is_released() {
+        let _ = super::super::super::windows::take_test_keyboard_batches();
+        let holds = ManagedHolds::default();
+        let mapping = parse_mapping(json!({
+            "click": [{"type": "key", "key": "W"}],
+            "longPress": [{"type": "shortcut", "keys": ["Ctrl", "Alt"]}]
+        }));
+        let expected =
+            super::super::super::windows::managed_hold_chord(&NativeBehavior::Shortcut {
+                enabled: true,
+                keys: vec!["Ctrl".into(), "Alt".into()],
+            })
+            .unwrap();
+
+        // While the button is simply down nothing is pressed: the gesture timer runs.
+        assert!(matches!(
+            holds.try_edge("mk17", "k01", true, &mapping),
+            HoldOutcome::PassToGestures
+        ));
+        assert!(
+            super::super::super::windows::take_test_keyboard_batches().is_empty(),
+            "no chord may be injected before the long press fires"
+        );
+
+        // 600 ms later the gesture fires and asks for a held chord.
+        let summary = holds
+            .hold_long_press("mk17", "k01", &mapping.long_press)
+            .expect("a single shortcut is holdable")
+            .expect("the first hold acquires a lease");
+        assert_eq!(summary, "Ctrl+Alt");
+        let down: Vec<(u16, bool)> = super::super::super::windows::take_test_keyboard_batches()
+            .into_iter()
+            .flatten()
+            .map(|(vk, flags)| (vk, (flags & 2) == 0))
+            .collect();
+        assert_eq!(
+            down,
+            expected.iter().map(|vk| (*vk, true)).collect::<Vec<_>>()
+        );
+
+        // A second long press for the same button must not inject a duplicate down.
+        assert!(holds
+            .hold_long_press("mk17", "k01", &mapping.long_press)
+            .flatten()
+            .is_none());
+        assert!(super::super::super::windows::take_test_keyboard_batches().is_empty());
+
+        // Releasing the physical button releases the chord, modifiers last.
+        assert!(matches!(
+            holds.try_edge("mk17", "k01", false, &mapping),
+            HoldOutcome::Handled {
+                triggered_summary: None
+            }
+        ));
+        let up: Vec<(u16, bool)> = super::super::super::windows::take_test_keyboard_batches()
+            .into_iter()
+            .flatten()
+            .map(|(vk, flags)| (vk, (flags & 2) == 0))
+            .collect();
+        assert_eq!(
+            up,
+            expected
+                .iter()
+                .rev()
+                .map(|vk| (*vk, false))
+                .collect::<Vec<_>>()
+        );
+
+        // A release without a matching lease still belongs to the gesture path.
+        assert!(matches!(
+            holds.try_edge("mk17", "k01", false, &mapping),
+            HoldOutcome::PassToGestures
+        ));
     }
 
     #[test]
