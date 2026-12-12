@@ -454,10 +454,12 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 8px 16px;
-    padding: 0 16px 12px;
+    min-width: 0;
+    padding: 0 2px 10px;
   }
   .mouse-flow-context .mouse-condition-row {
     flex: 1 0 100%;
+    min-width: 0;
     margin: 0;
   }
   .mouse-flow-inheritance {
@@ -1375,8 +1377,8 @@
     outline: none;
   }
   .workflow-trigger-action > rect {
-    fill: rgb(241 243 247 / 78%);
-    stroke: var(--border-hairline);
+    fill: var(--surface-subtle);
+    stroke: var(--border-default);
     stroke-opacity: 1;
     transition:
       fill 0.14s ease,
@@ -1392,9 +1394,9 @@
     transition: stroke 0.14s ease;
   }
   .workflow-trigger-action:not([aria-disabled='true']):hover > rect {
-    fill: var(--surface-panel);
+    fill: var(--surface-hover);
     stroke: var(--trigger-color);
-    stroke-opacity: 0.45;
+    stroke-opacity: 0.5;
   }
   .workflow-trigger-action:not([aria-disabled='true']):hover > .workflow-trigger-action-icon {
     stroke: var(--trigger-color);

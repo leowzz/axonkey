@@ -624,10 +624,10 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px 12px;
+    gap: 8px 10px;
     min-width: 0;
     min-height: var(--chrome-header-height);
-    padding: 6px 14px;
+    padding: 6px 12px;
     border-bottom: 1px solid var(--line);
     background: var(--chrome);
     backdrop-filter: blur(12px);
@@ -636,12 +636,12 @@
   .device-workspace-controls {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     min-width: 0;
   }
   .device-workspace-title {
-    flex: 1 1 200px;
-    min-width: 170px;
+    flex: 1 1 176px;
+    min-width: 150px;
   }
   .device-workspace-controls {
     flex: 0 1 auto;
@@ -2258,22 +2258,26 @@
   .mouse-condition-row {
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 12px;
+    min-width: 0;
     margin-bottom: 12px;
   }
   .mouse-condition-row:last-child {
     margin-bottom: 0;
   }
   .mouse-condition-label {
-    flex: 0 0 56px;
+    flex: 0 0 auto;
     color: var(--muted);
     font-size: 12px;
     font-weight: 500;
+    white-space: nowrap;
   }
   .mouse-scope-options {
     display: flex;
+    flex: 1 1 0;
+    min-width: 0;
     gap: 6px;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
   }
   .mouse-scope-options button {
     display: flex;
@@ -2310,7 +2314,7 @@
     display: block;
     width: 22px;
     height: 16px;
-    border: 1px solid rgb(24 28 36 / 24%);
+    border: 1px solid var(--border-strong);
     border-radius: 5px 5px 4px 4px;
     background: var(--surface-subtle);
   }
@@ -2415,7 +2419,18 @@
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }
     .mouse-condition-row {
-      gap: 10px;
+      gap: 8px;
+    }
+    .mouse-scope-options {
+      gap: 5px;
+    }
+    .mouse-scope-options button {
+      gap: 5px;
+      padding: 5px 8px 5px 7px;
+    }
+    .mouse-scope-diagram {
+      width: 18px;
+      height: 14px;
     }
     .mouse-gesture-options button {
       gap: 6px;
@@ -2439,17 +2454,18 @@
     outline-offset: 2px;
   }
 
-  @media (max-width: 1220px) {
+  @media (max-width: 1240px) {
     .device-workspace-header {
-      gap: 6px 10px;
-      padding: 6px 12px;
+      gap: 6px 8px;
+      padding: 6px 10px;
     }
     .device-workspace-title {
-      gap: 8px;
-      min-width: 150px;
+      flex: 1 1 140px;
+      gap: 6px;
+      min-width: 136px;
     }
     .device-workspace-back {
-      padding: 0 6px;
+      padding: 0 5px;
     }
     .device-workspace-back-label {
       display: none;
@@ -2458,7 +2474,7 @@
       margin-right: 2px;
     }
     .device-workspace-title > .device-workspace-back:not(:last-child)::after {
-      right: -5px;
+      right: -4px;
     }
   }
   @media (max-width: 1080px) {

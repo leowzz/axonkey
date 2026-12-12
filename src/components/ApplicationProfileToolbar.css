@@ -3,7 +3,7 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 8px 12px;
+    gap: 8px 10px;
     color: var(--muted);
     font-size: 12.5px;
   }
@@ -12,7 +12,7 @@
   .application-auto-switch {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 6px;
     white-space: nowrap;
   }
   .application-profile-toolbar .select-control {
@@ -40,7 +40,7 @@
     cursor: default;
   }
   .application-profile-toolbar .application-profile-select {
-    width: 146px;
+    width: 132px;
   }
   .application-select {
     position: relative;
@@ -51,7 +51,7 @@
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    width: 164px;
+    width: 148px;
     height: var(--control-height);
     padding: 0 8px 0 8px;
     border: 1px solid var(--line-strong);
@@ -224,7 +224,7 @@
     font-weight: 500;
   }
   .application-edit-profile {
-    gap: 6px;
+    gap: 5px;
   }
   .application-edit-profile .profile-manager-compact {
     flex: 0 0 auto;
@@ -254,7 +254,7 @@
     left: auto;
   }
   .application-auto-switch {
-    gap: 8px;
+    gap: 6px;
   }
   .application-profile-toolbar .switch:disabled {
     opacity: 0.5;
@@ -344,34 +344,13 @@
     color: var(--muted);
     font-size: 12.5px;
   }
-  @media (max-width: 1240px) {
-    .application-profile-toolbar {
-      gap: 6px 8px;
-    }
-    .application-edit-target,
-    .application-edit-profile,
-    .application-auto-switch {
-      gap: 5px;
-    }
-    .application-select-trigger {
-      width: 132px;
-    }
-    .application-profile-toolbar .application-profile-select {
-      width: 116px;
-    }
-    .application-preset-button,
-    .application-quick-overlay-button {
-      padding: 0 8px;
-    }
-  }
-
   .application-preset-button {
     display: inline-flex;
     align-items: center;
     gap: 5px;
     height: var(--control-height);
     min-height: var(--control-height);
-    padding: 0 10px;
+    padding: 0 9px;
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-sm);
     background: var(--surface);
@@ -402,7 +381,7 @@
     gap: 5px;
     height: var(--control-height);
     min-height: var(--control-height);
-    padding: 0 10px;
+    padding: 0 9px;
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-sm);
     background: var(--surface);
@@ -438,5 +417,27 @@
     color: var(--blue);
     font-size: 11px;
     font-weight: 600;
+  }
+
+  @media (max-width: 1240px) {
+    .application-profile-toolbar {
+      gap: 6px 7px;
+    }
+    .application-edit-target,
+    .application-edit-profile,
+    .application-auto-switch {
+      gap: 4px;
+    }
+    .application-select-trigger {
+      width: 126px;
+    }
+    .application-profile-toolbar .application-profile-select {
+      width: 112px;
+    }
+    .application-preset-button,
+    .application-quick-overlay-button {
+      gap: 4px;
+      padding: 0 7px;
+    }
   }
 }
