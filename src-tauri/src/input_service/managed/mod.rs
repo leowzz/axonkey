@@ -6094,10 +6094,8 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         crate::devices::descriptor_registry::clear_local_custom_descriptors_for_test();
 
-        let custom_dir = std::env::temp_dir().join(format!(
-            "axonkey-usb-quarbor-test-{}",
-            unique_id()
-        ));
+        let custom_dir =
+            std::env::temp_dir().join(format!("axonkey-usb-quarbor-test-{}", unique_id()));
         let usb_svg = r##"<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg"
      xmlns:ak="urn:axonkey:device:1"
@@ -6229,10 +6227,8 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         crate::devices::descriptor_registry::clear_local_custom_descriptors_for_test();
 
-        let custom_dir = std::env::temp_dir().join(format!(
-            "axonkey-win-usb-quarbor-test-{}",
-            unique_id()
-        ));
+        let custom_dir =
+            std::env::temp_dir().join(format!("axonkey-win-usb-quarbor-test-{}", unique_id()));
         let usb_svg = r##"<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg"
      xmlns:ak="urn:axonkey:device:1"

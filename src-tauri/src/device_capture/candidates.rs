@@ -1743,7 +1743,8 @@ mod tests {
     }
 
     #[test]
-    fn filter_bound_quarbor_candidates_keeps_bound_and_recovery_nodes_including_registered_and_offline() {
+    fn filter_bound_quarbor_candidates_keeps_bound_and_recovery_nodes_including_registered_and_offline(
+    ) {
         let mut bound_custom = raw_node(r"HID\VID_1189&PID_8890&MI_00\7&1111&0&0000");
         bound_custom.bound = true;
         bound_custom.name = "USB Macro Pad".into();
