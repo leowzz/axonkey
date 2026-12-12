@@ -541,6 +541,89 @@ pub(crate) fn install_local_custom_descriptor(
     Ok((installed, changed))
 }
 
+#[allow(dead_code)]
+pub(crate) fn delete_local_custom_descriptor(
+    app_data_dir: &Path,
+    kind: &str,
+) -> Result<bool, String> {
+    let target_kind = kind.trim();
+    if target_kind.is_empty() {
+        return Err("设备型号标识不能为空。".into());
+    }
+
+    let dir = custom_devices_dir(app_data_dir);
+    let mut paths_to_remove = Vec::new();
+    if let Ok(read_dir) = fs::read_dir(&dir) {
+        for entry in read_dir.flatten() {
+            let path = entry.path();
+            if !path.is_file()
+                || !path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+            {
+                continue;
+            }
+            let Ok(raw_svg) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let matched = parse_runnable_custom_svg(&raw_svg, &path)
+                .ok()
+                .is_some_and(|(parsed, _, _)| parsed.kind == target_kind)
+                || parse_svg(&raw_svg)
+                    .ok()
+                    .and_then(|desc| derive_kind_from_device_id(&desc.id))
+                    .is_some_and(|derived| derived == target_kind);
+            if matched {
+                paths_to_remove.push(path);
+            }
+        }
+    }
+
+    if paths_to_remove.is_empty() {
+        let _ = load_local_custom_descriptors(app_data_dir);
+        return Ok(false);
+    }
+
+    for svg_path in &paths_to_remove {
+        fs::remove_file(svg_path)
+            .map_err(|error| format!("删除本机设备 SVG 失败（{}）：{error}", svg_path.display()))?;
+        let md_path = svg_path.with_extension("md");
+        if md_path.is_file() {
+            let _ = fs::remove_file(&md_path);
+        }
+    }
+
+    let _ = load_local_custom_descriptors(app_data_dir);
+    Ok(true)
+}
+
+#[allow(dead_code)]
+pub(crate) fn read_local_custom_descriptor_svg(
+    app_data_dir: &Path,
+    kind: &str,
+) -> Result<LocalCustomDeviceEntry, String> {
+    let target_kind = kind.trim();
+    if target_kind.is_empty() {
+        return Err("设备型号标识不能为空。".into());
+    }
+    let (_, entries) = load_local_custom_descriptors(app_data_dir);
+    entries
+        .into_iter()
+        .find(|entry| entry.kind == target_kind)
+        .ok_or_else(|| format!("未在本机自定义设备目录中找到型号「{target_kind}」。"))
+}
+
+#[allow(dead_code)]
+pub(crate) fn local_custom_svg_for_kind(kind: &str) -> Option<String> {
+    let guard = dynamic_registry().read().ok()?;
+    guard
+        .local_entries
+        .iter()
+        .find(|entry| entry.kind == kind)
+        .map(|entry| entry.svg.clone())
+}
+
 #[cfg(test)]
 pub(crate) fn clear_local_custom_descriptors_for_test() {
     let mut guard = dynamic_registry()
@@ -1691,6 +1774,52 @@ mod tests {
         let _ = sync_cloud_descriptors(&[]);
         assert!(descriptor_for_kind("localTestPad").is_none());
         assert!(dynamic_svg_for_kind("localTestPad").is_none());
+
+        clear_local_custom_descriptors_for_test();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn delete_and_read_local_custom_descriptor_cleans_files_and_registry() {
+        let _guard = DYNAMIC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear_local_custom_descriptors_for_test();
+        let _ = sync_cloud_descriptors(&[]);
+
+        let dir = std::env::temp_dir().join(format!(
+            "axonkey-delete-custom-devices-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+
+        let svg = custom_remote_svg("custom.macro-pad-1a2b", "0x1189", "0x8890");
+        let (installed, changed) =
+            install_local_custom_descriptor(&dir, &svg, Some("# 宏小键盘采集记录\n")).unwrap();
+        assert!(changed);
+        assert_eq!(installed.kind, "customMacroPad1a2b");
+        let svg_path = Path::new(&installed.file_path).to_path_buf();
+        let md_path = svg_path.with_extension("md");
+        assert!(svg_path.is_file());
+        assert!(md_path.is_file());
+
+        // Read back raw SVG for workbench re-editing.
+        let loaded = read_local_custom_descriptor_svg(&dir, &installed.kind).unwrap();
+        assert_eq!(loaded.svg, svg.trim());
+        assert_eq!(
+            local_custom_svg_for_kind(&installed.kind).as_deref(),
+            Some(svg.trim())
+        );
+
+        // Delete removes both .svg and .md and unregisters from dynamic_registry.
+        assert!(delete_local_custom_descriptor(&dir, &installed.kind).unwrap());
+        assert!(!svg_path.exists());
+        assert!(!md_path.exists());
+        assert!(descriptor_for_kind(&installed.kind).is_none());
+        assert!(local_custom_svg_for_kind(&installed.kind).is_none());
+        assert!(!registered_kinds().contains(&installed.kind.as_str()));
+
+        // Deleting again is idempotent (returns Ok(false)) and reading returns Err.
+        assert!(!delete_local_custom_descriptor(&dir, &installed.kind).unwrap());
+        assert!(read_local_custom_descriptor_svg(&dir, &installed.kind).is_err());
 
         clear_local_custom_descriptors_for_test();
         let _ = fs::remove_dir_all(&dir);

@@ -25,7 +25,7 @@ use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{sync_channel, SyncSender},
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -375,6 +375,8 @@ struct Shared {
     stop: AtomicBool,
     enabled: AtomicBool,
     rescan_requested: AtomicBool,
+    scan_epoch: Mutex<u64>,
+    scan_done: Condvar,
     emit: Arc<dyn Fn(InputEvent) + Send + Sync>,
     holds: Arc<hold::ManagedHolds>,
     #[cfg(windows)]
@@ -879,6 +881,8 @@ impl DeviceManager {
             stop: AtomicBool::new(false),
             enabled: AtomicBool::new(false),
             rescan_requested: AtomicBool::new(false),
+            scan_epoch: Mutex::new(0),
+            scan_done: Condvar::new(),
             emit,
             holds: Arc::new(hold::ManagedHolds::default()),
             legacy_remote,
@@ -914,6 +918,8 @@ impl DeviceManager {
             stop: AtomicBool::new(false),
             enabled: AtomicBool::new(false),
             rescan_requested: AtomicBool::new(false),
+            scan_epoch: Mutex::new(0),
+            scan_done: Condvar::new(),
             emit,
             holds: Arc::new(hold::ManagedHolds::default()),
             #[cfg(windows)]
@@ -960,7 +966,7 @@ impl DeviceManager {
         device_info::request(&self.shared, binding)
     }
 
-    pub fn refresh_descriptors(&self) -> Snapshot {
+    fn schedule_descriptor_refresh(&self) {
         {
             let mut snapshot = self.shared.snapshot.lock().unwrap();
             if snapshot.error.is_some() {
@@ -981,6 +987,26 @@ impl DeviceManager {
             snapshot.scanning = true;
         }
         self.shared.rescan_requested.store(true, Ordering::Release);
+    }
+
+    pub fn refresh_descriptors(&self) -> Snapshot {
+        self.schedule_descriptor_refresh();
+        self.snapshot()
+    }
+
+    #[allow(dead_code)]
+    pub fn refresh_descriptors_and_wait(&self, timeout: Duration) -> Snapshot {
+        let before_epoch = *self.shared.scan_epoch.lock().unwrap();
+        self.schedule_descriptor_refresh();
+        if !timeout.is_zero() {
+            let guard = self.shared.scan_epoch.lock().unwrap();
+            let _ = self
+                .shared
+                .scan_done
+                .wait_timeout_while(guard, timeout, |epoch| {
+                    *epoch == before_epoch && !self.shared.stop.load(Ordering::Acquire)
+                });
+        }
         self.snapshot()
     }
 
@@ -1047,6 +1073,7 @@ impl DeviceManager {
     }
     pub fn shutdown(&self) {
         self.shared.stop.store(true, Ordering::Release);
+        self.shared.scan_done.notify_all();
         if let Some(worker) = self.worker.lock().unwrap().take() {
             let _ = worker.join();
         }
@@ -1093,6 +1120,14 @@ impl DeviceManager {
         {
             return Err("不能更改已有实例的设备支持包".into());
         }
+        let requested_quarbor_target = instance
+            .quarbor_target
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let old_binding = old.and_then(|i| i.binding.clone());
+        let old_quarbor_target = old.and_then(|i| i.quarbor_target.clone());
         if let Some(old) = old {
             if old.kind != instance.kind {
                 return Err("不能更改已有实例的设备支持包".into());
@@ -1102,9 +1137,27 @@ impl DeviceManager {
                 instance.binding_pairing_id = old.binding_pairing_id.clone();
                 instance.voice_target = old.voice_target.clone();
                 instance.quarbor_target = old.quarbor_target.clone();
+                if let (Some(binding), Some(requested)) =
+                    (&instance.binding, requested_quarbor_target.as_deref())
+                {
+                    if instance.quarbor_target.as_deref() != Some(requested) {
+                        if let Some(device) = snapshot.discovered.iter().find(|d| &d.id == binding)
+                        {
+                            if verified_quarbor_target_for_put(
+                                &instance.kind,
+                                device,
+                                old_binding.as_deref(),
+                                old_quarbor_target.as_deref(),
+                                requested,
+                            ) {
+                                instance.quarbor_target = Some(requested.to_string());
+                            }
+                        }
+                    }
+                }
             }
         }
-        if instance.binding != old.and_then(|i| i.binding.clone()) {
+        if instance.binding != old_binding {
             instance.quarbor_target = None;
             if let Some(binding) = &instance.binding {
                 let device = snapshot
@@ -1120,6 +1173,17 @@ impl DeviceManager {
                 instance.voice_target = device.bluetooth_address.clone();
                 if !device_kind_matches(device, &instance.kind) {
                     return Err("设备与支持包不匹配".into());
+                }
+                if let Some(requested) = requested_quarbor_target.as_deref() {
+                    if verified_quarbor_target_for_put(
+                        &instance.kind,
+                        device,
+                        old_binding.as_deref(),
+                        old_quarbor_target.as_deref(),
+                        requested,
+                    ) {
+                        instance.quarbor_target = Some(requested.to_string());
+                    }
                 }
             }
         }
@@ -1970,6 +2034,116 @@ pub(crate) fn driver_target(
     None
 }
 
+fn usb_driver_device_id(kind: &str, instance_id: &str) -> String {
+    digest(&format!(
+        "{kind}:win-driver:{}",
+        instance_id.trim().to_ascii_uppercase()
+    ))
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn merge_usb_driver_device_entry(
+    discovered: &mut Vec<Discovered>,
+    kind: &str,
+    instance_id: &str,
+    name: &str,
+    vendor_id: u16,
+    product_id: u16,
+    present: bool,
+) -> bool {
+    let trimmed = instance_id.trim();
+    let upper = trimmed.to_ascii_uppercase();
+    if !(upper.starts_with("HID\\") || upper.starts_with("USB\\")) {
+        return false;
+    }
+    let id = usb_driver_device_id(kind, trimmed);
+    if let Some(existing) = discovered.iter_mut().find(|d| {
+        d.id == id
+            || d.hid_instance_id
+                .as_deref()
+                .is_some_and(|hid| hid.eq_ignore_ascii_case(trimmed))
+    }) {
+        existing.connected |= present;
+        if existing.hid_instance_id.is_none() {
+            existing.hid_instance_id = Some(trimmed.to_string());
+        }
+        return true;
+    }
+    if !present {
+        return false;
+    }
+    let display_name = if name.trim().is_empty() {
+        kind.to_string()
+    } else {
+        name.trim().to_string()
+    };
+    discovered.push(Discovered {
+        id,
+        kind: kind.into(),
+        name: display_name,
+        transport: "Usb".into(),
+        identity_quality: "serial".into(),
+        vendor_id,
+        product_id,
+        connected: true,
+        paired: false,
+        device_info: Default::default(),
+        pairing_id: None,
+        bluetooth_address: None,
+        hid_instance_id: Some(trimmed.to_string()),
+    });
+    true
+}
+
+fn verified_quarbor_target_for_put(
+    kind: &str,
+    device: &Discovered,
+    old_binding: Option<&str>,
+    old_quarbor_target: Option<&str>,
+    requested_target: &str,
+) -> bool {
+    let target = requested_target.trim();
+    if target.is_empty()
+        || uses_vendor_usb_hid(kind)
+        || crate::devices::descriptor_registry::descriptor_for_kind(kind).is_none()
+    {
+        return false;
+    }
+    if old_binding.is_some()
+        && old_binding != Some(device.id.as_str())
+        && old_quarbor_target.is_some_and(|old| old.eq_ignore_ascii_case(target))
+    {
+        return false;
+    }
+    let matches_kind = if kind == "rc003" {
+        let upper = target.to_ascii_uppercase();
+        (upper.starts_with("BTHLEDEVICE\\") || upper.starts_with("HID\\"))
+            && crate::devices::descriptor_registry::matches_hardware_id("rc003", target)
+    } else {
+        crate::devices::descriptor_registry::matches_instance(kind, target)
+    };
+    if !matches_kind {
+        return false;
+    }
+    if let Some(hid_id) = device.hid_instance_id.as_deref() {
+        return hid_id.eq_ignore_ascii_case(target);
+    }
+    if let Some(address) = device.bluetooth_address.as_deref() {
+        let addr_hex: String = address
+            .chars()
+            .filter(|ch| ch.is_ascii_hexdigit())
+            .flat_map(|ch| ch.to_uppercase())
+            .collect();
+        let target_hex: String = target
+            .chars()
+            .filter(|ch| ch.is_ascii_hexdigit())
+            .flat_map(|ch| ch.to_uppercase())
+            .collect();
+        return addr_hex.len() == 12 && target_hex.contains(&addr_hex);
+    }
+    old_binding.is_none()
+}
+
 #[cfg(windows)]
 fn merge_driver_devices(
     discovered: &mut Vec<Discovered>,
@@ -1997,6 +2171,15 @@ fn merge_driver_devices(
             .bluetooth_address()
             .and_then(|address| paired::address(&address))
         else {
+            merge_usb_driver_device_entry(
+                discovered,
+                kind,
+                &device.instance_id,
+                &device.name,
+                vendor_id,
+                product_id,
+                device.present,
+            );
             continue;
         };
         let pairing_id = paired::identity(kind, vendor_id, product_id, &address, &HashSet::new());
@@ -2261,6 +2444,12 @@ fn run(shared: Arc<Shared>) {
                 );
                 remember_pairing_ids(&mut snapshot, &discovered, &shared);
                 snapshot.discovered = discovered;
+            }
+            drop(snapshot);
+            {
+                let mut epoch = shared.scan_epoch.lock().unwrap();
+                *epoch = epoch.wrapping_add(1);
+                shared.scan_done.notify_all();
             }
         }
         #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -3636,6 +3825,8 @@ mod tests {
                 stop: AtomicBool::new(false),
                 enabled: AtomicBool::new(true),
                 rescan_requested: AtomicBool::new(false),
+                scan_epoch: Mutex::new(0),
+                scan_done: Condvar::new(),
                 emit: Arc::new(|_| {}),
                 holds: Arc::new(hold::ManagedHolds::default()),
                 legacy_remote: Box::new(|_| true),
@@ -5875,6 +6066,243 @@ mod tests {
             .is_none_or(|status| status.mapping_errors.is_empty()));
 
         let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&manager.shared.path);
+        let _ = std::fs::remove_file(manager.shared.path.with_extension("bak"));
+    }
+
+    #[test]
+    fn usb_quarbor_driver_device_merges_and_preserves_verified_quarbor_target() {
+        let _lock = crate::devices::descriptor_registry::DYNAMIC_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::devices::descriptor_registry::clear_local_custom_descriptors_for_test();
+
+        let custom_dir = std::env::temp_dir().join(format!(
+            "axonkey-usb-quarbor-test-{}",
+            unique_id()
+        ));
+        let usb_svg = r##"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     xmlns:ak="urn:axonkey:device:1"
+     width="320" height="240" viewBox="0 0 320 240"
+     data-ak-schema="axonkey.device/1"
+     data-ak-device="custom.usb-keypad-8890"
+     data-ak-revision="1">
+  <metadata>
+    <ak:device schema="axonkey.device/1" id="custom.usb-keypad-8890" vendor="Custom" model="USB Keypad" revision="1" display-name="USB 小键盘">
+      <ak:identity>
+        <ak:match transport="usb-hid" vid="0x1189" pid="0x8890" usage-page="0x01" usage="0x06" windows-prefix="HID" required="true" />
+      </ak:identity>
+      <ak:reports>
+        <ak:report id="captured-buttons" direction="input" report-id="0x01" length="9" encoding="bit-field" prefix="0x01 0x00 0x00" state-group="captured-buttons" />
+      </ak:reports>
+      <ak:inputs>
+        <ak:input id="custom.usb-keypad-8890.k1" label="K1" short="K1" icon="center" kind="button" target="#key-k1" order="0" original="false" binding="captured"><ak:source report="captured-buttons" offset="3" bit="0" width="8" equals="0x04"/></ak:input>
+      </ak:inputs>
+    </ak:device>
+  </metadata>
+  <g id="key-k1"><rect x="40" y="40" width="80" height="80" rx="12" /></g>
+  <g data-ak-regions="true"><path data-ak-region="custom.usb-keypad-8890.k1" data-ak-anchor="80 80" d="M 40 40 H 120 V 120 H 40 Z" /></g>
+</svg>"##;
+        let (installed, _) = crate::devices::descriptor_registry::install_local_custom_descriptor(
+            &custom_dir,
+            usb_svg,
+            None,
+        )
+        .unwrap();
+        let kind = installed.kind;
+        let usb_instance_id = r"HID\VID_1189&PID_8890&MI_00\7&3333&0&0000";
+
+        let mut discovered = vec![];
+        // Offline non-present node is not added.
+        assert!(!merge_usb_driver_device_entry(
+            &mut discovered,
+            &kind,
+            usb_instance_id,
+            "USB Macro Keypad",
+            0x1189,
+            0x8890,
+            false,
+        ));
+        assert!(discovered.is_empty());
+
+        // Present USB Quarbor node is discovered with stable ID and hid_instance_id.
+        assert!(merge_usb_driver_device_entry(
+            &mut discovered,
+            &kind,
+            usb_instance_id,
+            "USB Macro Keypad",
+            0x1189,
+            0x8890,
+            true,
+        ));
+        assert_eq!(discovered.len(), 1);
+        assert_eq!(discovered[0].kind, kind);
+        assert_eq!(discovered[0].transport, "Usb");
+        assert_eq!(discovered[0].identity_quality, "serial");
+        assert_eq!(
+            discovered[0].hid_instance_id.as_deref(),
+            Some(usb_instance_id)
+        );
+        // Merging again deduplicates cleanly.
+        assert!(merge_usb_driver_device_entry(
+            &mut discovered,
+            &kind,
+            usb_instance_id,
+            "USB Macro Keypad",
+            0x1189,
+            0x8890,
+            true,
+        ));
+        assert_eq!(discovered.len(), 1);
+
+        // Creating an instance with the verified quarbor_target preserves it!
+        let manager = offline_manager(vec![]);
+        manager.shared.snapshot.lock().unwrap().discovered = discovered.clone();
+        let mut created = instance("", &discovered[0].id);
+        created.name = "USB 小键盘".into();
+        created.kind = kind.clone();
+        created.quarbor_target = Some(usb_instance_id.into());
+        let saved = manager.put(0, created).unwrap();
+        assert_eq!(saved.store.instances.len(), 1);
+        assert_eq!(
+            saved.store.instances[0].quarbor_target.as_deref(),
+            Some(usb_instance_id)
+        );
+
+        // Rebinding to a different physical device must NOT carry over the stale quarbor_target.
+        let second_instance_id = r"HID\VID_1189&PID_8890&MI_00\7&9999&0&0000";
+        merge_usb_driver_device_entry(
+            &mut discovered,
+            &kind,
+            second_instance_id,
+            "USB Macro Keypad #2",
+            0x1189,
+            0x8890,
+            true,
+        );
+        manager.shared.snapshot.lock().unwrap().discovered = discovered.clone();
+        let mut rebound = saved.store.instances[0].clone();
+        rebound.binding = Some(discovered[1].id.clone());
+        let after_rebind = manager.put(saved.store.revision, rebound).unwrap();
+        assert!(after_rebind.store.instances[0].quarbor_target.is_none());
+
+        // Explicitly supplying the new device's verified quarbor_target updates it.
+        let mut with_new_target = after_rebind.store.instances[0].clone();
+        with_new_target.quarbor_target = Some(second_instance_id.into());
+        let after_target = manager
+            .put(after_rebind.store.revision, with_new_target)
+            .unwrap();
+        assert_eq!(
+            after_target.store.instances[0].quarbor_target.as_deref(),
+            Some(second_instance_id)
+        );
+
+        crate::devices::descriptor_registry::clear_local_custom_descriptors_for_test();
+        let _ = std::fs::remove_dir_all(&custom_dir);
+        let _ = std::fs::remove_file(&manager.shared.path);
+        let _ = std::fs::remove_file(manager.shared.path.with_extension("bak"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn merge_driver_devices_discovers_usb_hid_quarbor_node_and_resolves_driver_target() {
+        let _lock = crate::devices::descriptor_registry::DYNAMIC_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::devices::descriptor_registry::clear_local_custom_descriptors_for_test();
+
+        let custom_dir = std::env::temp_dir().join(format!(
+            "axonkey-win-usb-quarbor-test-{}",
+            unique_id()
+        ));
+        let usb_svg = r##"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     xmlns:ak="urn:axonkey:device:1"
+     width="320" height="240" viewBox="0 0 320 240"
+     data-ak-schema="axonkey.device/1"
+     data-ak-device="custom.win-usb-pedal"
+     data-ak-revision="1">
+  <metadata>
+    <ak:device schema="axonkey.device/1" id="custom.win-usb-pedal" vendor="Custom" model="Foot Pedal" revision="1" display-name="脚踏开关">
+      <ak:identity>
+        <ak:match transport="usb-hid" vid="0x1A86" pid="0xE026" usage-page="0x01" usage="0x06" windows-prefix="HID" required="true" />
+      </ak:identity>
+      <ak:reports>
+        <ak:report id="captured-buttons" direction="input" report-id="0x01" length="9" encoding="bit-field" prefix="0x01 0x00 0x00" state-group="captured-buttons" />
+      </ak:reports>
+      <ak:inputs>
+        <ak:input id="custom.win-usb-pedal.p1" label="左踏板" short="左" icon="center" kind="button" target="#key-p1" order="0" original="false" binding="captured"><ak:source report="captured-buttons" offset="3" bit="0" width="8" equals="0x04"/></ak:input>
+      </ak:inputs>
+    </ak:device>
+  </metadata>
+  <g id="key-p1"><rect x="40" y="40" width="80" height="80" rx="12" /></g>
+  <g data-ak-regions="true"><path data-ak-region="custom.win-usb-pedal.p1" data-ak-anchor="80 80" d="M 40 40 H 120 V 120 H 40 Z" /></g>
+</svg>"##;
+        let (installed, _) = crate::devices::descriptor_registry::install_local_custom_descriptor(
+            &custom_dir,
+            usb_svg,
+            None,
+        )
+        .unwrap();
+        let devices = vec![crate::quarbor_installer::Device {
+            instance_id: r"HID\VID_1A86&PID_E026&MI_00\7&ABCD&0&0000".into(),
+            hardware_id: r"HID\VID_1A86&PID_E026".into(),
+            bluetooth_address: None,
+            name: "USB Foot Pedal".into(),
+            present: true,
+            bound: true,
+            recovery_active: false,
+            inf: String::new(),
+            section: String::new(),
+        }];
+        let mut discovered = vec![];
+        merge_driver_devices(&mut discovered, &devices, &HashSet::new(), &HashMap::new());
+        assert_eq!(discovered.len(), 1);
+        assert_eq!(discovered[0].kind, installed.kind);
+        assert_eq!(discovered[0].transport, "Usb");
+        assert_eq!(
+            discovered[0].hid_instance_id.as_deref(),
+            Some(devices[0].instance_id.as_str())
+        );
+
+        let mut pedal = instance("pedal-1", &discovered[0].id);
+        pedal.kind = installed.kind.clone();
+        assert_eq!(
+            driver_target(&pedal, &[pedal.clone()], &discovered, &devices),
+            Some((devices[0].instance_id.clone(), true))
+        );
+
+        crate::devices::descriptor_registry::clear_local_custom_descriptors_for_test();
+        let _ = std::fs::remove_dir_all(&custom_dir);
+    }
+
+    #[test]
+    fn refresh_descriptors_and_wait_wakes_when_scan_completes() {
+        let manager = offline_manager(vec![]);
+        let shared = Arc::clone(&manager.shared);
+        let notifier = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(25));
+            assert!(shared.rescan_requested.load(Ordering::Acquire));
+            {
+                let mut snap = shared.snapshot.lock().unwrap();
+                snap.scanning = false;
+            }
+            let mut epoch = shared.scan_epoch.lock().unwrap();
+            *epoch = epoch.wrapping_add(1);
+            shared.scan_done.notify_all();
+        });
+
+        let started = Instant::now();
+        let snapshot = manager.refresh_descriptors_and_wait(Duration::from_secs(2));
+        notifier.join().unwrap();
+        assert!(!snapshot.scanning);
+        assert!(started.elapsed() < Duration::from_secs(1));
+
+        // Without any worker notifying, timeout returns promptly rather than hanging.
+        let timed_out = manager.refresh_descriptors_and_wait(Duration::from_millis(15));
+        assert!(timed_out.scanning);
+
         let _ = std::fs::remove_file(&manager.shared.path);
         let _ = std::fs::remove_file(manager.shared.path.with_extension("bak"));
     }
