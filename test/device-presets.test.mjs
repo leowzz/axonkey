@@ -44,12 +44,13 @@ function compile(path, imports = {}, globals = {}) {
   return module.exports
 }
 
-test('bundled presets cover all 15 hardware models with valid device input IDs and actions', () => {
+test('bundled presets cover all 16 hardware models with valid device input IDs and actions', () => {
   const kinds = [
     'rc003',
     'cmiotA15',
     'rc313',
     'xmBt29',
+    'gsR30d',
     'obeRcuR5',
     'tclRc802a',
     'tclRc902n',

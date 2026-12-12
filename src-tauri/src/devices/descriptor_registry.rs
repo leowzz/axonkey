@@ -11,6 +11,7 @@ pub(crate) const KINDS: &[&str] = &[
     "cmiotA15",
     "xmBt29",
     "rc313",
+    "gsR30d",
     "obeRcuR5",
     "tclRc802a",
     "tclRc902n",
@@ -614,6 +615,7 @@ pub(crate) fn bundled_descriptor_for_kind(kind: &str) -> Option<&'static DeviceD
         "cmiotA15" => cmiot_a15(),
         "xmBt29" => xm_bt_29(),
         "rc313" => rc313(),
+        "gsR30d" => gs_r30d(),
         "obeRcuR5" => obe_rcu_r5(),
         "tclRc802a" => crate::devices::tcl_rc802a::descriptor(),
         "tclRc902n" => crate::devices::tcl_rc902n::descriptor(),
@@ -657,6 +659,14 @@ fn xm_bt_29() -> Option<&'static DeviceDescriptor> {
     static DESCRIPTOR: OnceLock<Option<DeviceDescriptor>> = OnceLock::new();
     load(
         include_str!("../../../public/device-descriptors/xm-bt-29.svg"),
+        &DESCRIPTOR,
+    )
+}
+
+fn gs_r30d() -> Option<&'static DeviceDescriptor> {
+    static DESCRIPTOR: OnceLock<Option<DeviceDescriptor>> = OnceLock::new();
+    load(
+        include_str!("../../../public/device-descriptors/gs-r30d.svg"),
         &DESCRIPTOR,
     )
 }

@@ -5,6 +5,7 @@ import type { BuiltinDeviceKind, DeviceKind, DeviceSupportPackage } from '../typ
 import { xiaomiRemoteSupportPackage } from '../xiaomi-remote/definition.ts'
 import { cmiotA15SupportPackage } from '../cmiot-a15-remote/definition.ts'
 import { xmBt29SupportPackage } from '../xm-bt-29-remote/definition.ts'
+import { gsR30dSupportPackage } from '../gs-r30d-remote/definition.ts'
 import { obeRcuR5SupportPackage } from '../obe-rcu-r5-remote/definition.ts'
 import { rc313SupportPackage } from '../rc-313-remote/definition.ts'
 import { xboxSupportPackage } from '../xbox-controller/index.ts'
@@ -126,6 +127,7 @@ export const bundledSupportPackages: readonly DeviceSupportPackage[] = Object.fr
   cmiotA15SupportPackage,
   xmBt29SupportPackage,
   rc313SupportPackage,
+  gsR30dSupportPackage,
   obeRcuR5SupportPackage,
   tclRc802aSupportPackage,
   tclRc902nSupportPackage,

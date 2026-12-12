@@ -239,6 +239,19 @@ const cmiotMediaKeys = {
   play: 'cmiotA15.power',
 }
 
+function withKeyPrefix<T extends Record<string, string | undefined>>(keys: T, prefix: string): T {
+  return Object.fromEntries(
+    Object.entries(keys).map(([role, key]) => [role, key?.replace(/^cmiotA15\./, `${prefix}.`)]),
+  ) as T
+}
+
+const gsR30dMouseKeys: MouseRoleKeys = { ...withKeyPrefix(cmiotMouseKeys, 'gsR30d'), delete: 'gsR30d.delete' }
+const gsR30dMediaKeys = { ...withKeyPrefix(cmiotMediaKeys, 'gsR30d'), delete: 'gsR30d.delete' }
+
+function withBackspaceDelete(behaviors: Record<string, TriggerBehaviors>, key: string) {
+  return { ...behaviors, [key]: makeTrigger([keyAct('Backspace')]) }
+}
+
 const BUNDLED_PRESETS_BY_KIND: Record<string, DevicePresetOption[]> = {
   rc003: [
     bundledPreset(
@@ -354,6 +367,24 @@ const BUNDLED_PRESETS_BY_KIND: Record<string, DevicePresetOption[]> = {
       '影音与阅读',
       '频道键上下翻页，方向键快进与滚轮滚动，适配视频播放与长文档浏览。',
       buildMediaBehaviors({ ...cmiotMediaKeys, delete: 'xmBt29.delete' }),
+      { isDefault: false, sortOrder: 20 },
+    ),
+  ],
+  gsR30d: [
+    bundledPreset(
+      'gsR30d',
+      'mouse-control',
+      '飞鼠操控',
+      '方向键移动光标、确认键点击、频道键滚轮翻页，删除键退格。',
+      withBackspaceDelete(buildMouseControlBehaviors(gsR30dMouseKeys), 'gsR30d.delete'),
+      { isDefault: true, sortOrder: 10 },
+    ),
+    bundledPreset(
+      'gsR30d',
+      'media-reading',
+      '影音与阅读',
+      '频道键上下翻页，方向键快进与滚轮滚动，适配视频播放与长文档浏览，删除键退格。',
+      withBackspaceDelete(buildMediaBehaviors(gsR30dMediaKeys), 'gsR30d.delete'),
       { isDefault: false, sortOrder: 20 },
     ),
   ],
