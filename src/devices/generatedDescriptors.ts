@@ -1036,7 +1036,7 @@ export const deviceDescriptors = {
     ]
   },
   "gs-r30d": {
-    "id": "china-mobile-4bf6ee",
+    "id": "china-mobile.gs-r30d",
     "ariaLabel": "中国移动 GS-R30D",
     "artworkUrl": "/device-descriptors/gs-r30d.svg",
     "identities": [
@@ -1096,8 +1096,8 @@ export const deviceDescriptors = {
     },
     "inputs": [
       {
-        "id": "china-mobile-4bf6ee.power",
-        "stableId": "china-mobile-4bf6ee.power",
+        "id": "gsR30d.power",
+        "stableId": "gsR30d.power",
         "label": "电源键",
         "short": "电源",
         "icon": "power",
@@ -1112,8 +1112,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.settings",
-        "stableId": "china-mobile-4bf6ee.settings",
+        "id": "gsR30d.settings",
+        "stableId": "gsR30d.settings",
         "label": "设置键",
         "short": "设置",
         "icon": "settings",
@@ -1128,8 +1128,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.mute",
-        "stableId": "china-mobile-4bf6ee.mute",
+        "id": "gsR30d.mute",
+        "stableId": "gsR30d.mute",
         "label": "静音键",
         "short": "静音",
         "icon": "mute",
@@ -1144,8 +1144,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.up",
-        "stableId": "china-mobile-4bf6ee.up",
+        "id": "gsR30d.up",
+        "stableId": "gsR30d.up",
         "label": "方向上",
         "short": "上",
         "icon": "up",
@@ -1160,8 +1160,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.right",
-        "stableId": "china-mobile-4bf6ee.right",
+        "id": "gsR30d.right",
+        "stableId": "gsR30d.right",
         "label": "方向右",
         "short": "右",
         "icon": "right",
@@ -1176,8 +1176,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.down",
-        "stableId": "china-mobile-4bf6ee.down",
+        "id": "gsR30d.down",
+        "stableId": "gsR30d.down",
         "label": "方向下",
         "short": "下",
         "icon": "down",
@@ -1192,8 +1192,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.left",
-        "stableId": "china-mobile-4bf6ee.left",
+        "id": "gsR30d.left",
+        "stableId": "gsR30d.left",
         "label": "方向左",
         "short": "左",
         "icon": "left",
@@ -1208,8 +1208,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.confirm",
-        "stableId": "china-mobile-4bf6ee.confirm",
+        "id": "gsR30d.confirm",
+        "stableId": "gsR30d.confirm",
         "label": "确定键",
         "short": "确定",
         "icon": "center",
@@ -1224,8 +1224,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.menu",
-        "stableId": "china-mobile-4bf6ee.menu",
+        "id": "gsR30d.menu",
+        "stableId": "gsR30d.menu",
         "label": "菜单键",
         "short": "菜单",
         "icon": "menu",
@@ -1240,8 +1240,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.voice",
-        "stableId": "china-mobile-4bf6ee.voice",
+        "id": "gsR30d.voice",
+        "stableId": "gsR30d.voice",
         "label": "语音键",
         "short": "语音",
         "icon": "mic",
@@ -1256,8 +1256,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.back",
-        "stableId": "china-mobile-4bf6ee.back",
+        "id": "gsR30d.back",
+        "stableId": "gsR30d.back",
         "label": "返回键",
         "short": "返回",
         "icon": "back",
@@ -1272,8 +1272,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.volumeUp",
-        "stableId": "china-mobile-4bf6ee.volumeUp",
+        "id": "gsR30d.volumeUp",
+        "stableId": "gsR30d.volumeUp",
         "label": "音量加",
         "short": "音量 +",
         "icon": "volumeUp",
@@ -1288,8 +1288,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.volumeDown",
-        "stableId": "china-mobile-4bf6ee.volumeDown",
+        "id": "gsR30d.volumeDown",
+        "stableId": "gsR30d.volumeDown",
         "label": "音量减",
         "short": "音量 -",
         "icon": "volumeDown",
@@ -1304,8 +1304,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.channelUp",
-        "stableId": "china-mobile-4bf6ee.channelUp",
+        "id": "gsR30d.channelUp",
+        "stableId": "gsR30d.channelUp",
         "label": "频道加",
         "short": "频道 +",
         "icon": "up",
@@ -1320,8 +1320,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.channelDown",
-        "stableId": "china-mobile-4bf6ee.channelDown",
+        "id": "gsR30d.channelDown",
+        "stableId": "gsR30d.channelDown",
         "label": "频道减",
         "short": "频道 -",
         "icon": "down",
@@ -1336,8 +1336,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.home",
-        "stableId": "china-mobile-4bf6ee.home",
+        "id": "gsR30d.home",
+        "stableId": "gsR30d.home",
         "label": "主页键",
         "short": "主页",
         "icon": "home",
@@ -1352,8 +1352,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.m",
-        "stableId": "china-mobile-4bf6ee.m",
+        "id": "gsR30d.m",
+        "stableId": "gsR30d.m",
         "label": "M 键",
         "short": "M",
         "icon": "m",
@@ -1368,8 +1368,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.digit1",
-        "stableId": "china-mobile-4bf6ee.digit1",
+        "id": "gsR30d.digit1",
+        "stableId": "gsR30d.digit1",
         "label": "数字 1",
         "short": "1",
         "icon": "number",
@@ -1384,8 +1384,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.digit2",
-        "stableId": "china-mobile-4bf6ee.digit2",
+        "id": "gsR30d.digit2",
+        "stableId": "gsR30d.digit2",
         "label": "数字 2",
         "short": "2",
         "icon": "number",
@@ -1400,8 +1400,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.digit3",
-        "stableId": "china-mobile-4bf6ee.digit3",
+        "id": "gsR30d.digit3",
+        "stableId": "gsR30d.digit3",
         "label": "数字 3",
         "short": "3",
         "icon": "number",
@@ -1416,8 +1416,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.digit4",
-        "stableId": "china-mobile-4bf6ee.digit4",
+        "id": "gsR30d.digit4",
+        "stableId": "gsR30d.digit4",
         "label": "数字 4",
         "short": "4",
         "icon": "number",
@@ -1432,8 +1432,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.digit5",
-        "stableId": "china-mobile-4bf6ee.digit5",
+        "id": "gsR30d.digit5",
+        "stableId": "gsR30d.digit5",
         "label": "数字 5",
         "short": "5",
         "icon": "number",
@@ -1448,8 +1448,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.digit6",
-        "stableId": "china-mobile-4bf6ee.digit6",
+        "id": "gsR30d.digit6",
+        "stableId": "gsR30d.digit6",
         "label": "数字 6",
         "short": "6",
         "icon": "number",
@@ -1464,8 +1464,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.digit7",
-        "stableId": "china-mobile-4bf6ee.digit7",
+        "id": "gsR30d.digit7",
+        "stableId": "gsR30d.digit7",
         "label": "数字 7",
         "short": "7",
         "icon": "number",
@@ -1480,8 +1480,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.digit8",
-        "stableId": "china-mobile-4bf6ee.digit8",
+        "id": "gsR30d.digit8",
+        "stableId": "gsR30d.digit8",
         "label": "数字 8",
         "short": "8",
         "icon": "number",
@@ -1496,8 +1496,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.digit9",
-        "stableId": "china-mobile-4bf6ee.digit9",
+        "id": "gsR30d.digit9",
+        "stableId": "gsR30d.digit9",
         "label": "数字 9",
         "short": "9",
         "icon": "number",
@@ -1512,8 +1512,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.hash",
-        "stableId": "china-mobile-4bf6ee.hash",
+        "id": "gsR30d.hash",
+        "stableId": "gsR30d.hash",
         "label": "# 键",
         "short": "#",
         "icon": "number",
@@ -1528,8 +1528,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.digit0",
-        "stableId": "china-mobile-4bf6ee.digit0",
+        "id": "gsR30d.digit0",
+        "stableId": "gsR30d.digit0",
         "label": "数字 0",
         "short": "0",
         "icon": "number",
@@ -1544,8 +1544,8 @@ export const deviceDescriptors = {
         }
       },
       {
-        "id": "china-mobile-4bf6ee.delete",
-        "stableId": "china-mobile-4bf6ee.delete",
+        "id": "gsR30d.delete",
+        "stableId": "gsR30d.delete",
         "label": "删除键",
         "short": "删除",
         "icon": "delete",

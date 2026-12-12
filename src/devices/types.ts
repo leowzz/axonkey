@@ -52,7 +52,7 @@ export type BuiltinDeviceKind =
   | 'cmiotA15'
   | 'xmBt29'
   | 'rc313'
-  | 'chinaMobile4bf6ee'
+  | 'gsR30d'
   | 'obeRcuR5'
   | 'tclRc802a'
   | 'tclRc902n'

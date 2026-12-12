@@ -123,7 +123,7 @@ test('bundledModelCatalog.json contains all 16 curated console models with platf
     'tclRc902n',
     'tclRc902v',
     'xmBt29',
-    'chinaMobile4bf6ee',
+    'gsR30d',
     'obeRcuR5',
   ]
 

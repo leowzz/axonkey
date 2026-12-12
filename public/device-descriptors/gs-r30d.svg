@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:ak="urn:axonkey:device:1" width="400" height="1356" viewBox="0 0 400 1356" data-ak-schema="axonkey.device/1" data-ak-device="china-mobile-4bf6ee" data-ak-revision="1">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:ak="urn:axonkey:device:1" width="400" height="1356" viewBox="0 0 400 1356" data-ak-schema="axonkey.device/1" data-ak-device="china-mobile.gs-r30d" data-ak-revision="1">
   <title>中国移动 GS-R30D 蓝牙语音遥控器</title>
   <desc>依据实物照片绘制。29 个蓝牙输入与按住说话语音；TV 键为红外学习键，仅作图形。</desc>
   <metadata>
-    <ak:device schema="axonkey.device/1" id="china-mobile-4bf6ee" vendor="中国移动" model="GS-R30D" revision="1" display-name="中国移动 GS-R30D">
+    <ak:device schema="axonkey.device/1" id="china-mobile.gs-r30d" vendor="中国移动" model="GS-R30D" revision="1" display-name="中国移动 GS-R30D">
       <ak:identity>
         <ak:match transport="bluetooth-hid" vid="0x050416" pid="0x0300" service="00001812-0000-1000-8000-00805F9B34FB" serial-policy="reject-ambiguous" required="true" usage-page="0x01" usage="0x06" windows-prefix="BTHLEDEVICE" software-contains="CMZDB30_B304" />
         <ak:match transport="bluetooth-hid" vid="0x0416" pid="0x0300" service="00001812-0000-1000-8000-00805F9B34FB" serial-policy="reject-ambiguous" required="true" usage-page="0x01" usage="0x06" windows-prefix="BTHLEDEVICE" software-contains="CMZDB30_B304" />
@@ -16,167 +16,167 @@
         <ak:report id="voice-audio" direction="input" report-id="0xFC" length="21" encoding="gatt-stream" engine="cmiot-a15.g7221" />
       </ak:reports>
       <ak:inputs>
-        <ak:input id="china-mobile-4bf6ee.power" label="电源键" short="电源" icon="power" kind="button" order="0" target="#key-power" original="true"><ak:source report="keyboard" page="0x07" usage="0x66" /><ak:source report="keyboard-short" page="0x07" usage="0x66" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.settings" label="设置键" short="设置" icon="settings" kind="button" order="1" target="#key-settings" original="true"><ak:source report="consumer" page="0x0C" usage="0xEB" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.mute" label="静音键" short="静音" icon="mute" kind="button" order="2" target="#key-mute" original="true"><ak:source report="consumer" page="0x0C" usage="0xE2" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.up" label="方向上" short="上" icon="up" kind="button" order="3" target="#key-up" original="true"><ak:source report="keyboard" page="0x07" usage="0x52" /><ak:source report="keyboard-short" page="0x07" usage="0x52" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.right" label="方向右" short="右" icon="right" kind="button" order="4" target="#key-right" original="true"><ak:source report="keyboard" page="0x07" usage="0x4F" /><ak:source report="keyboard-short" page="0x07" usage="0x4F" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.down" label="方向下" short="下" icon="down" kind="button" order="5" target="#key-down" original="true"><ak:source report="keyboard" page="0x07" usage="0x51" /><ak:source report="keyboard-short" page="0x07" usage="0x51" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.left" label="方向左" short="左" icon="left" kind="button" order="6" target="#key-left" original="true"><ak:source report="keyboard" page="0x07" usage="0x50" /><ak:source report="keyboard-short" page="0x07" usage="0x50" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.confirm" label="确定键" short="确定" icon="center" kind="button" order="7" target="#key-confirm" original="true"><ak:source report="consumer" page="0x0C" usage="0x41" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.menu" label="菜单键" short="菜单" icon="menu" kind="button" order="8" target="#key-menu" original="true"><ak:source report="keyboard" page="0x07" usage="0x65" /><ak:source report="keyboard-short" page="0x07" usage="0x65" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.voice" label="语音键" short="语音" icon="mic" kind="button" order="9" target="#key-voice" original="false"><ak:source report="voice-edge" engine="cmiot-a15.voice-edge" field="state" equals="1" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.back" label="返回键" short="返回" icon="back" kind="button" order="10" target="#key-back" original="true"><ak:source report="consumer" page="0x0C" usage="0x224" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.volumeUp" label="音量加" short="音量 +" icon="volumeUp" kind="button" order="11" target="#key-volumeUp" original="true"><ak:source report="consumer" page="0x0C" usage="0xE9" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.volumeDown" label="音量减" short="音量 -" icon="volumeDown" kind="button" order="12" target="#key-volumeDown" original="true"><ak:source report="consumer" page="0x0C" usage="0xEA" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.channelUp" label="频道加" short="频道 +" icon="up" kind="button" order="13" target="#key-channelUp" original="true"><ak:source report="keyboard" page="0x07" usage="0x4B" /><ak:source report="keyboard-short" page="0x07" usage="0x4B" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.channelDown" label="频道减" short="频道 -" icon="down" kind="button" order="14" target="#key-channelDown" original="true"><ak:source report="keyboard" page="0x07" usage="0x4E" /><ak:source report="keyboard-short" page="0x07" usage="0x4E" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.home" label="主页键" short="主页" icon="home" kind="button" order="15" target="#key-home" original="true"><ak:source report="consumer" page="0x0C" usage="0x223" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.m" label="M 键" short="M" icon="m" kind="button" order="16" target="#key-m" original="true"><ak:source report="consumer" page="0x0C" usage="0xF0" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.digit1" label="数字 1" short="1" icon="number" kind="button" order="17" target="#key-digit1" original="true"><ak:source report="keyboard" page="0x07" usage="0x1e" /><ak:source report="keyboard-short" page="0x07" usage="0x1e" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.digit2" label="数字 2" short="2" icon="number" kind="button" order="18" target="#key-digit2" original="true"><ak:source report="keyboard" page="0x07" usage="0x1f" /><ak:source report="keyboard-short" page="0x07" usage="0x1f" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.digit3" label="数字 3" short="3" icon="number" kind="button" order="19" target="#key-digit3" original="true"><ak:source report="keyboard" page="0x07" usage="0x20" /><ak:source report="keyboard-short" page="0x07" usage="0x20" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.digit4" label="数字 4" short="4" icon="number" kind="button" order="20" target="#key-digit4" original="true"><ak:source report="keyboard" page="0x07" usage="0x21" /><ak:source report="keyboard-short" page="0x07" usage="0x21" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.digit5" label="数字 5" short="5" icon="number" kind="button" order="21" target="#key-digit5" original="true"><ak:source report="keyboard" page="0x07" usage="0x22" /><ak:source report="keyboard-short" page="0x07" usage="0x22" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.digit6" label="数字 6" short="6" icon="number" kind="button" order="22" target="#key-digit6" original="true"><ak:source report="keyboard" page="0x07" usage="0x23" /><ak:source report="keyboard-short" page="0x07" usage="0x23" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.digit7" label="数字 7" short="7" icon="number" kind="button" order="23" target="#key-digit7" original="true"><ak:source report="keyboard" page="0x07" usage="0x24" /><ak:source report="keyboard-short" page="0x07" usage="0x24" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.digit8" label="数字 8" short="8" icon="number" kind="button" order="24" target="#key-digit8" original="true"><ak:source report="keyboard" page="0x07" usage="0x25" /><ak:source report="keyboard-short" page="0x07" usage="0x25" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.digit9" label="数字 9" short="9" icon="number" kind="button" order="25" target="#key-digit9" original="true"><ak:source report="keyboard" page="0x07" usage="0x26" /><ak:source report="keyboard-short" page="0x07" usage="0x26" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.hash" label="# 键" short="#" icon="number" kind="button" order="26" target="#key-hash" original="false"><ak:source report="keyboard" page="0x07" usage="0xCC" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.digit0" label="数字 0" short="0" icon="number" kind="button" order="27" target="#key-digit0" original="true"><ak:source report="keyboard" page="0x07" usage="0x27" /><ak:source report="keyboard-short" page="0x07" usage="0x27" /></ak:input>
-        <ak:input id="china-mobile-4bf6ee.delete" label="删除键" short="删除" icon="delete" kind="button" order="28" target="#key-delete" original="false"><ak:source report="keyboard" page="0x07" usage="0x55" /></ak:input>
+        <ak:input id="gsR30d.power" label="电源键" short="电源" icon="power" kind="button" order="0" target="#key-power" original="true"><ak:source report="keyboard" page="0x07" usage="0x66" /><ak:source report="keyboard-short" page="0x07" usage="0x66" /></ak:input>
+        <ak:input id="gsR30d.settings" label="设置键" short="设置" icon="settings" kind="button" order="1" target="#key-settings" original="true"><ak:source report="consumer" page="0x0C" usage="0xEB" /></ak:input>
+        <ak:input id="gsR30d.mute" label="静音键" short="静音" icon="mute" kind="button" order="2" target="#key-mute" original="true"><ak:source report="consumer" page="0x0C" usage="0xE2" /></ak:input>
+        <ak:input id="gsR30d.up" label="方向上" short="上" icon="up" kind="button" order="3" target="#key-up" original="true"><ak:source report="keyboard" page="0x07" usage="0x52" /><ak:source report="keyboard-short" page="0x07" usage="0x52" /></ak:input>
+        <ak:input id="gsR30d.right" label="方向右" short="右" icon="right" kind="button" order="4" target="#key-right" original="true"><ak:source report="keyboard" page="0x07" usage="0x4F" /><ak:source report="keyboard-short" page="0x07" usage="0x4F" /></ak:input>
+        <ak:input id="gsR30d.down" label="方向下" short="下" icon="down" kind="button" order="5" target="#key-down" original="true"><ak:source report="keyboard" page="0x07" usage="0x51" /><ak:source report="keyboard-short" page="0x07" usage="0x51" /></ak:input>
+        <ak:input id="gsR30d.left" label="方向左" short="左" icon="left" kind="button" order="6" target="#key-left" original="true"><ak:source report="keyboard" page="0x07" usage="0x50" /><ak:source report="keyboard-short" page="0x07" usage="0x50" /></ak:input>
+        <ak:input id="gsR30d.confirm" label="确定键" short="确定" icon="center" kind="button" order="7" target="#key-confirm" original="true"><ak:source report="consumer" page="0x0C" usage="0x41" /></ak:input>
+        <ak:input id="gsR30d.menu" label="菜单键" short="菜单" icon="menu" kind="button" order="8" target="#key-menu" original="true"><ak:source report="keyboard" page="0x07" usage="0x65" /><ak:source report="keyboard-short" page="0x07" usage="0x65" /></ak:input>
+        <ak:input id="gsR30d.voice" label="语音键" short="语音" icon="mic" kind="button" order="9" target="#key-voice" original="false"><ak:source report="voice-edge" engine="cmiot-a15.voice-edge" field="state" equals="1" /></ak:input>
+        <ak:input id="gsR30d.back" label="返回键" short="返回" icon="back" kind="button" order="10" target="#key-back" original="true"><ak:source report="consumer" page="0x0C" usage="0x224" /></ak:input>
+        <ak:input id="gsR30d.volumeUp" label="音量加" short="音量 +" icon="volumeUp" kind="button" order="11" target="#key-volumeUp" original="true"><ak:source report="consumer" page="0x0C" usage="0xE9" /></ak:input>
+        <ak:input id="gsR30d.volumeDown" label="音量减" short="音量 -" icon="volumeDown" kind="button" order="12" target="#key-volumeDown" original="true"><ak:source report="consumer" page="0x0C" usage="0xEA" /></ak:input>
+        <ak:input id="gsR30d.channelUp" label="频道加" short="频道 +" icon="up" kind="button" order="13" target="#key-channelUp" original="true"><ak:source report="keyboard" page="0x07" usage="0x4B" /><ak:source report="keyboard-short" page="0x07" usage="0x4B" /></ak:input>
+        <ak:input id="gsR30d.channelDown" label="频道减" short="频道 -" icon="down" kind="button" order="14" target="#key-channelDown" original="true"><ak:source report="keyboard" page="0x07" usage="0x4E" /><ak:source report="keyboard-short" page="0x07" usage="0x4E" /></ak:input>
+        <ak:input id="gsR30d.home" label="主页键" short="主页" icon="home" kind="button" order="15" target="#key-home" original="true"><ak:source report="consumer" page="0x0C" usage="0x223" /></ak:input>
+        <ak:input id="gsR30d.m" label="M 键" short="M" icon="m" kind="button" order="16" target="#key-m" original="true"><ak:source report="consumer" page="0x0C" usage="0xF0" /></ak:input>
+        <ak:input id="gsR30d.digit1" label="数字 1" short="1" icon="number" kind="button" order="17" target="#key-digit1" original="true"><ak:source report="keyboard" page="0x07" usage="0x1e" /><ak:source report="keyboard-short" page="0x07" usage="0x1e" /></ak:input>
+        <ak:input id="gsR30d.digit2" label="数字 2" short="2" icon="number" kind="button" order="18" target="#key-digit2" original="true"><ak:source report="keyboard" page="0x07" usage="0x1f" /><ak:source report="keyboard-short" page="0x07" usage="0x1f" /></ak:input>
+        <ak:input id="gsR30d.digit3" label="数字 3" short="3" icon="number" kind="button" order="19" target="#key-digit3" original="true"><ak:source report="keyboard" page="0x07" usage="0x20" /><ak:source report="keyboard-short" page="0x07" usage="0x20" /></ak:input>
+        <ak:input id="gsR30d.digit4" label="数字 4" short="4" icon="number" kind="button" order="20" target="#key-digit4" original="true"><ak:source report="keyboard" page="0x07" usage="0x21" /><ak:source report="keyboard-short" page="0x07" usage="0x21" /></ak:input>
+        <ak:input id="gsR30d.digit5" label="数字 5" short="5" icon="number" kind="button" order="21" target="#key-digit5" original="true"><ak:source report="keyboard" page="0x07" usage="0x22" /><ak:source report="keyboard-short" page="0x07" usage="0x22" /></ak:input>
+        <ak:input id="gsR30d.digit6" label="数字 6" short="6" icon="number" kind="button" order="22" target="#key-digit6" original="true"><ak:source report="keyboard" page="0x07" usage="0x23" /><ak:source report="keyboard-short" page="0x07" usage="0x23" /></ak:input>
+        <ak:input id="gsR30d.digit7" label="数字 7" short="7" icon="number" kind="button" order="23" target="#key-digit7" original="true"><ak:source report="keyboard" page="0x07" usage="0x24" /><ak:source report="keyboard-short" page="0x07" usage="0x24" /></ak:input>
+        <ak:input id="gsR30d.digit8" label="数字 8" short="8" icon="number" kind="button" order="24" target="#key-digit8" original="true"><ak:source report="keyboard" page="0x07" usage="0x25" /><ak:source report="keyboard-short" page="0x07" usage="0x25" /></ak:input>
+        <ak:input id="gsR30d.digit9" label="数字 9" short="9" icon="number" kind="button" order="25" target="#key-digit9" original="true"><ak:source report="keyboard" page="0x07" usage="0x26" /><ak:source report="keyboard-short" page="0x07" usage="0x26" /></ak:input>
+        <ak:input id="gsR30d.hash" label="# 键" short="#" icon="number" kind="button" order="26" target="#key-hash" original="false"><ak:source report="keyboard" page="0x07" usage="0xCC" /><ak:source report="keyboard-short" page="0x07" usage="0xCC" /></ak:input>
+        <ak:input id="gsR30d.digit0" label="数字 0" short="0" icon="number" kind="button" order="27" target="#key-digit0" original="true"><ak:source report="keyboard" page="0x07" usage="0x27" /><ak:source report="keyboard-short" page="0x07" usage="0x27" /></ak:input>
+        <ak:input id="gsR30d.delete" label="删除键" short="删除" icon="delete" kind="button" order="28" target="#key-delete" original="false"><ak:source report="keyboard" page="0x07" usage="0x55" /><ak:source report="keyboard-short" page="0x07" usage="0x55" /></ak:input>
       </ak:inputs>
-      <ak:capabilities><ak:voice id="voice" trigger-key="china-mobile-4bf6ee.voice" transport="hid-report" engine="cmiot-a15.g7221" trigger-modes="hold" required="false" /></ak:capabilities>
+      <ak:capabilities><ak:voice id="voice" trigger-key="gsR30d.voice" transport="hid-report" engine="cmiot-a15.g7221" trigger-modes="hold" required="false" /></ak:capabilities>
     </ak:device>
   </metadata>
   <g data-ak-view="front">
     <path d="M 20 28 Q 200 -4 380 28 L 380 1328 Q 200 1344 20 1328 Z" fill="#17181a" stroke="#35373b" stroke-width="2"/>
     <circle cx="200" cy="115.3" r="6" fill="#050506" stroke="#3a3c40" stroke-width="1.5"/>
-    <g id="key-power" data-ak-key="china-mobile-4bf6ee.power" data-ak-role="input" aria-label="电源键" role="button" tabindex="0">
+    <g id="key-power" data-ak-key="gsR30d.power" data-ak-role="input" aria-label="电源键" role="button" tabindex="0">
       <path d="M 65.5 113.1 a 32.5 32.5 0 1 0 65 0 a 32.5 32.5 0 1 0 -65 0 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/><path d="M 89 101.1 A 16 16 0 1 0 107 101.1 M 98 94.1 V 112.1" fill="none" stroke="#d9433f" stroke-width="4" stroke-linecap="round"/>
     </g>
     <g>
       <path d="M 269.5 113.1 a 32.5 32.5 0 1 0 65 0 a 32.5 32.5 0 1 0 -65 0 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/><g fill="#eceef0"><path transform="translate(283.28 124.40) scale(0.0310 -0.0310)" d="M246 0H364V639H580V737H31V639H246Z"/><path transform="translate(302.22 124.40) scale(0.0310 -0.0310)" d="M229 0H366L597 737H478L370 355C345 271 328 199 302 114H297C272 199 255 271 230 355L121 737H-2Z"/></g>
     </g>
-    <g id="key-settings" data-ak-key="china-mobile-4bf6ee.settings" data-ak-role="input" aria-label="设置键" role="button" tabindex="0">
+    <g id="key-settings" data-ak-key="gsR30d.settings" data-ak-role="input" aria-label="设置键" role="button" tabindex="0">
       <path d="M 87 175 H 116 A 20 20 0 0 1 116 215 H 87 A 20 20 0 0 1 87 175 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/><g fill="#eceef0"><path transform="translate(79.47 203.31) scale(0.0220 -0.0220)" d="M112 771C166 723 235 655 266 611L331 678C298 720 228 784 174 828ZM40 533V442H171V108C171 61 141 27 121 13C138 -5 163 -44 170 -67C187 -45 217 -21 398 122C387 140 371 175 363 201L263 123V533ZM482 810V700C482 628 462 550 333 492C350 478 383 442 395 423C539 490 570 601 570 697V722H728V585C728 498 745 464 828 464C841 464 883 464 899 464C919 464 942 465 955 470C952 492 949 526 947 550C934 546 912 544 897 544C885 544 847 544 836 544C820 544 818 555 818 583V810ZM787 317C754 248 706 189 648 142C588 191 540 250 506 317ZM383 406V317H443L417 308C456 223 508 150 573 90C500 47 417 17 329 -1C345 -22 365 -59 373 -84C472 -59 565 -22 645 30C720 -23 809 -62 910 -86C922 -60 948 -23 968 -2C876 16 793 48 723 90C805 163 869 259 907 384L849 409L833 406Z"/><path transform="translate(101.47 203.31) scale(0.0220 -0.0220)" d="M657 742H802V666H657ZM428 742H570V666H428ZM202 742H341V666H202ZM181 427V13H54V-56H949V13H817V427H509L520 478H923V549H534L542 600H898V807H112V600H445L439 549H67V478H429L420 427ZM270 13V64H724V13ZM270 267H724V218H270ZM270 319V367H724V319ZM270 167H724V116H270Z"/></g>
     </g>
-    <g id="key-mute" data-ak-key="china-mobile-4bf6ee.mute" data-ak-role="input" aria-label="静音键" role="button" tabindex="0">
+    <g id="key-mute" data-ak-key="gsR30d.mute" data-ak-role="input" aria-label="静音键" role="button" tabindex="0">
       <path d="M 284 175 H 313 A 20 20 0 0 1 313 215 H 284 A 20 20 0 0 1 284 175 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/><g fill="#eceef0"><path transform="translate(276.53 203.31) scale(0.0220 -0.0220)" d="M607 845C575 750 518 658 453 597V640H307V690H474V758H307V844H219V758H54V690H219V640H75V574H219V521H36V451H485V521H307V574H453V588C472 575 501 553 515 539V500H637V406H471V327H637V231H510V153H637V20C637 7 633 3 620 3C606 3 563 2 516 4C529 -21 543 -58 546 -83C612 -83 657 -81 686 -66C717 -52 725 -26 725 19V153H826V114H911V327H970V406H911V578H771C804 622 837 673 859 717L801 755L788 751H660C672 775 682 800 691 825ZM622 678H741C722 644 700 608 678 578H553C578 608 601 642 622 678ZM826 231H725V327H826ZM826 406H725V500H826ZM176 209H352V149H176ZM176 274V332H352V274ZM93 403V-84H176V85H352V7C352 -4 349 -8 338 -8C327 -8 292 -8 255 -7C266 -28 277 -61 282 -84C340 -84 376 -83 403 -69C430 -57 437 -34 437 6V403Z"/><path transform="translate(298.53 203.31) scale(0.0220 -0.0220)" d="M425 837C439 814 452 785 461 758H109V673H670C657 629 632 567 610 525H379L392 528C384 568 360 628 332 671L240 652C261 615 281 564 290 525H53V440H948V525H713C733 563 756 609 776 652L680 673H900V758H567C558 789 541 825 522 853ZM279 123H728V30H279ZM279 197V285H728V197ZM185 364V-85H279V-49H728V-84H826V364Z"/></g>
     </g>
     <circle cx="200" cy="340.1" r="125.5" fill="#212225" stroke="#0a0a0b" stroke-width="3"/>
-    <g id="key-up" data-ak-key="china-mobile-4bf6ee.up" data-ak-role="input" aria-label="方向上" role="button" tabindex="0">
+    <g id="key-up" data-ak-key="gsR30d.up" data-ak-role="input" aria-label="方向上" role="button" tabindex="0">
       <path d="M 111.3 251.4 A 125.5 125.5 0 0 1 288.7 251.4 L 245.3 294.9 A 64 64 0 0 0 154.7 294.9 Z" fill="transparent"/><path transform="translate(200 246.1) rotate(0)" d="M 0 -9 L 10 8 H -10 Z" fill="#eceef0"/>
     </g>
-    <g id="key-right" data-ak-key="china-mobile-4bf6ee.right" data-ak-role="input" aria-label="方向右" role="button" tabindex="0">
+    <g id="key-right" data-ak-key="gsR30d.right" data-ak-role="input" aria-label="方向右" role="button" tabindex="0">
       <path d="M 288.7 251.4 A 125.5 125.5 0 0 1 288.7 428.9 L 245.3 385.4 A 64 64 0 0 0 245.3 294.9 Z" fill="transparent"/><path transform="translate(295 340.1) rotate(90)" d="M 0 -9 L 10 8 H -10 Z" fill="#eceef0"/>
     </g>
-    <g id="key-down" data-ak-key="china-mobile-4bf6ee.down" data-ak-role="input" aria-label="方向下" role="button" tabindex="0">
+    <g id="key-down" data-ak-key="gsR30d.down" data-ak-role="input" aria-label="方向下" role="button" tabindex="0">
       <path d="M 288.7 428.9 A 125.5 125.5 0 0 1 111.3 428.9 L 154.7 385.4 A 64 64 0 0 0 245.3 385.4 Z" fill="transparent"/><path transform="translate(200 434.1) rotate(180)" d="M 0 -9 L 10 8 H -10 Z" fill="#eceef0"/>
     </g>
-    <g id="key-left" data-ak-key="china-mobile-4bf6ee.left" data-ak-role="input" aria-label="方向左" role="button" tabindex="0">
+    <g id="key-left" data-ak-key="gsR30d.left" data-ak-role="input" aria-label="方向左" role="button" tabindex="0">
       <path d="M 111.3 428.9 A 125.5 125.5 0 0 1 111.3 251.4 L 154.7 294.9 A 64 64 0 0 0 154.7 385.4 Z" fill="transparent"/><path transform="translate(105 340.1) rotate(270)" d="M 0 -9 L 10 8 H -10 Z" fill="#eceef0"/>
     </g>
-    <g id="key-confirm" data-ak-key="china-mobile-4bf6ee.confirm" data-ak-role="input" aria-label="确定键" role="button" tabindex="0">
+    <g id="key-confirm" data-ak-key="gsR30d.confirm" data-ak-role="input" aria-label="确定键" role="button" tabindex="0">
       <path d="M 137 340.1 a 63 63 0 1 0 126 0 a 63 63 0 1 0 -126 0 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/><g fill="#eceef0"><path transform="translate(170.00 351.54) scale(0.0300 -0.0300)" d="M541 847C500 728 428 617 343 546C360 529 387 491 397 473C412 486 426 500 440 515V329C440 215 430 68 337 -35C358 -44 395 -70 411 -85C471 -19 501 69 515 156H638V-44H722V156H842V21C842 9 838 6 827 5C817 5 782 5 745 6C756 -17 765 -52 767 -76C827 -76 870 -75 897 -61C924 -47 932 -24 932 20V588H761C795 631 830 681 854 724L793 765L778 761H598C607 782 615 803 623 825ZM638 238H525C527 269 528 300 528 328V339H638ZM722 238V339H842V238ZM638 413H528V507H638ZM722 413V507H842V413ZM505 588H499C521 618 541 650 559 683H726C707 650 684 615 662 588ZM52 795V709H165C140 566 97 431 30 341C44 315 64 258 68 234C85 255 100 278 115 303V-38H195V40H367V485H196C220 556 239 632 254 709H395V795ZM195 402H288V124H195Z"/><path transform="translate(200.00 351.54) scale(0.0300 -0.0300)" d="M215 379C195 202 142 60 32 -23C54 -37 93 -70 108 -86C170 -32 217 38 251 125C343 -35 488 -69 687 -69H929C933 -41 949 5 964 27C906 26 737 26 692 26C641 26 592 28 548 35V212H837V301H548V446H787V536H216V446H450V62C379 93 323 147 288 242C297 283 305 325 311 370ZM418 826C433 798 448 765 459 735H77V501H170V645H826V501H923V735H568C557 770 533 817 512 853Z"/></g>
     </g>
-    <g id="key-menu" data-ak-key="china-mobile-4bf6ee.menu" data-ak-role="input" aria-label="菜单键" role="button" tabindex="0">
+    <g id="key-menu" data-ak-key="gsR30d.menu" data-ak-role="input" aria-label="菜单键" role="button" tabindex="0">
       <path d="M 91.2 478.1 H 114.2 A 23.5 23.5 0 0 1 114.2 525.1 H 91.2 A 23.5 23.5 0 0 1 91.2 478.1 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/><g fill="#eceef0"><path transform="translate(79.73 510.37) scale(0.0230 -0.0230)" d="M809 648C643 610 340 590 86 585C94 564 105 526 107 503C366 507 678 527 884 574ZM130 454C166 409 202 347 215 305L299 340C285 382 247 442 210 486ZM408 478C434 435 457 379 463 342L551 371C544 409 518 464 490 505ZM795 525C770 467 724 385 688 335L762 302C801 350 850 424 892 490ZM620 844V778H381V844H285V778H58V695H285V624H381V695H620V635H716V695H945V778H716V844ZM449 341V268H57V184H368C280 112 150 50 30 18C51 -2 80 -39 95 -64C221 -23 355 54 449 146V-84H547V149C638 55 772 -21 902 -60C916 -35 944 3 966 23C840 52 709 112 623 184H947V268H547V341Z"/><path transform="translate(102.73 510.37) scale(0.0230 -0.0230)" d="M235 430H449V340H235ZM547 430H770V340H547ZM235 594H449V504H235ZM547 594H770V504H547ZM697 839C675 788 637 721 603 672H371L414 693C394 734 348 796 308 840L227 803C260 763 296 712 318 672H143V261H449V178H51V91H449V-82H547V91H951V178H547V261H867V672H709C739 712 772 761 801 807Z"/></g>
     </g>
-    <g id="key-voice" data-ak-key="china-mobile-4bf6ee.voice" data-ak-role="input" aria-label="语音键" role="button" tabindex="0">
+    <g id="key-voice" data-ak-key="gsR30d.voice" data-ak-role="input" aria-label="语音键" role="button" tabindex="0">
       <path d="M 153.5 530 a 46.5 46.5 0 1 0 93 0 a 46.5 46.5 0 1 0 -93 0 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/><g fill="none" stroke="#3aa9b4" stroke-width="4" stroke-linecap="round"><rect x="192" y="507" width="16" height="31" rx="8" fill="#3aa9b4" stroke="none"/><path d="M 186 527 a 14 15 0 0 0 28 0 M 200 542 V 551 M 190 551 H 210"/></g>
     </g>
-    <g id="key-back" data-ak-key="china-mobile-4bf6ee.back" data-ak-role="input" aria-label="返回键" role="button" tabindex="0">
+    <g id="key-back" data-ak-key="gsR30d.back" data-ak-role="input" aria-label="返回键" role="button" tabindex="0">
       <path d="M 284.3 478.1 H 310.3 A 23.5 23.5 0 0 1 310.3 525.1 H 284.3 A 23.5 23.5 0 0 1 284.3 478.1 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/><g fill="#eceef0"><path transform="translate(274.27 510.37) scale(0.0230 -0.0230)" d="M65 765C111 713 174 642 204 600L284 657C252 698 187 766 140 814ZM260 477H44V388H165V119C124 103 75 66 26 16L91 -75C130 -18 173 42 204 42C227 42 262 12 309 -12C383 -50 471 -61 594 -61C696 -61 867 -55 938 -50C941 -23 956 24 967 50C866 37 710 29 598 29C486 29 394 35 326 70C298 84 278 98 260 109ZM485 407C531 368 584 324 635 279C575 224 506 183 432 158C450 139 474 103 485 80C566 113 640 158 704 218C760 167 810 119 844 82L916 148C879 186 825 234 766 284C829 363 878 460 907 578L848 598L831 595H475V694C637 702 814 721 942 756L863 832C751 801 553 782 381 774V554C381 431 371 266 276 150C298 139 340 112 356 96C448 210 471 378 474 510H792C769 448 736 391 696 343L551 461Z"/><path transform="translate(297.27 510.37) scale(0.0230 -0.0230)" d="M388 487H602V282H388ZM298 571V199H696V571ZM77 807V-83H175V-30H821V-83H924V807ZM175 59V710H821V59Z"/></g>
     </g>
     <path d="M 65.3 620.7 A 32.5 32.5 0 0 1 130.3 620.7 V 715.3 A 32.5 32.5 0 0 1 65.3 715.3 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/>
-    <g id="key-volumeUp" data-ak-key="china-mobile-4bf6ee.volumeUp" data-ak-role="input" aria-label="音量加" role="button" tabindex="0">
+    <g id="key-volumeUp" data-ak-key="gsR30d.volumeUp" data-ak-role="input" aria-label="音量加" role="button" tabindex="0">
       <path d="M 65.3 668 V 620.7 A 32.5 32.5 0 0 1 130.3 620.7 V 668 Z" fill="transparent"/><path d="M 86.8 621.6 h 22 M 97.8 610.6 v 22" stroke="#eceef0" stroke-width="3.5" fill="none"/>
     </g>
-    <g id="key-volumeDown" data-ak-key="china-mobile-4bf6ee.volumeDown" data-ak-role="input" aria-label="音量减" role="button" tabindex="0">
+    <g id="key-volumeDown" data-ak-key="gsR30d.volumeDown" data-ak-role="input" aria-label="音量减" role="button" tabindex="0">
       <path d="M 65.3 668 H 130.3 V 715.3 A 32.5 32.5 0 0 1 65.3 715.3 Z" fill="transparent"/><path d="M 86.8 719.3 h 22" stroke="#eceef0" stroke-width="3.5" fill="none"/>
     </g>
     <g pointer-events="none"><g fill="#eceef0"><path transform="translate(75.78 676.38) scale(0.0220 -0.0220)" d="M425 837C439 814 452 785 461 758H109V673H670C657 629 632 567 610 525H379L392 528C384 568 360 628 332 671L240 652C261 615 281 564 290 525H53V440H948V525H713C733 563 756 609 776 652L680 673H900V758H567C558 789 541 825 522 853ZM279 123H728V30H279ZM279 197V285H728V197ZM185 364V-85H279V-49H728V-84H826V364Z"/><path transform="translate(97.78 676.38) scale(0.0220 -0.0220)" d="M266 666H728V619H266ZM266 761H728V715H266ZM175 813V568H823V813ZM49 530V461H953V530ZM246 270H453V223H246ZM545 270H757V223H545ZM246 368H453V321H246ZM545 368H757V321H545ZM46 11V-60H957V11H545V60H871V123H545V169H851V422H157V169H453V123H132V60H453V11Z"/></g></g>
     <path d="M 269.7 620.7 A 32.5 32.5 0 0 1 334.7 620.7 V 715.3 A 32.5 32.5 0 0 1 269.7 715.3 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/>
-    <g id="key-channelUp" data-ak-key="china-mobile-4bf6ee.channelUp" data-ak-role="input" aria-label="频道加" role="button" tabindex="0">
+    <g id="key-channelUp" data-ak-key="gsR30d.channelUp" data-ak-role="input" aria-label="频道加" role="button" tabindex="0">
       <path d="M 269.7 668 V 620.7 A 32.5 32.5 0 0 1 334.7 620.7 V 668 Z" fill="transparent"/><path d="M 291.2 621.6 h 22 M 302.2 610.6 v 22" stroke="#eceef0" stroke-width="3.5" fill="none"/>
     </g>
-    <g id="key-channelDown" data-ak-key="china-mobile-4bf6ee.channelDown" data-ak-role="input" aria-label="频道减" role="button" tabindex="0">
+    <g id="key-channelDown" data-ak-key="gsR30d.channelDown" data-ak-role="input" aria-label="频道减" role="button" tabindex="0">
       <path d="M 269.7 668 H 334.7 V 715.3 A 32.5 32.5 0 0 1 269.7 715.3 Z" fill="transparent"/><path d="M 291.2 719.3 h 22" stroke="#eceef0" stroke-width="3.5" fill="none"/>
     </g>
     <g pointer-events="none"><g fill="#eceef0"><path transform="translate(280.22 676.38) scale(0.0220 -0.0220)" d="M695 491C693 150 685 42 447 -21C463 -37 485 -68 492 -88C753 -14 771 124 772 491ZM725 77C791 28 876 -42 916 -86L972 -28C929 16 842 83 778 129ZM121 399C102 327 71 252 31 202C50 192 84 171 99 159C140 214 178 299 200 382ZM540 607V135H619V535H845V138H928V607H752L790 704H953V786H516V704H700C691 672 678 637 667 607ZM419 387C398 301 368 229 324 170V455H503V539H342V649H480V728H342V845H258V539H180V757H104V539H35V455H237V152H310C247 74 159 20 40 -14C59 -33 79 -64 88 -87C321 -9 444 131 500 369Z"/><path transform="translate(302.22 676.38) scale(0.0220 -0.0220)" d="M56 760C108 708 170 636 197 590L274 642C245 689 181 758 129 806ZM471 364H778V293H471ZM471 230H778V158H471ZM471 498H778V427H471ZM382 566V89H871V566H636C647 588 658 614 669 640H950V717H773C795 748 819 784 841 818L750 844C734 807 704 755 678 717H503L557 741C544 771 513 817 487 850L407 817C430 787 454 747 468 717H312V640H567C561 616 554 589 547 566ZM269 486H48V398H178V103C134 85 83 47 35 0L92 -79C141 -19 192 36 228 36C252 36 284 8 328 -16C400 -54 486 -66 605 -66C702 -66 871 -60 941 -55C943 -29 957 13 967 37C870 25 719 17 608 17C500 17 411 24 345 59C312 76 289 93 269 103Z"/></g></g>
-    <g id="key-home" data-ak-key="china-mobile-4bf6ee.home" data-ak-role="input" aria-label="主页键" role="button" tabindex="0">
+    <g id="key-home" data-ak-key="gsR30d.home" data-ak-role="input" aria-label="主页键" role="button" tabindex="0">
       <path d="M 166 627.5 a 34 34 0 1 0 68 0 a 34 34 0 1 0 -68 0 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/><g fill="#eceef0"><path transform="translate(178.00 635.88) scale(0.0220 -0.0220)" d="M361 789C416 749 482 693 523 649H99V556H448V356H148V265H448V41H54V-51H950V41H552V265H855V356H552V556H899V649H578L628 685C587 733 503 799 439 843Z"/><path transform="translate(200.00 635.88) scale(0.0220 -0.0220)" d="M454 457V276C454 174 405 62 46 -8C67 -27 93 -65 104 -85C486 -4 552 135 552 275V457ZM541 103C656 51 809 -31 883 -86L941 -12C863 43 708 120 595 167ZM162 597V131H258V510H750V133H851V597H489C506 629 524 667 540 705H938V793H71V705H432C421 669 407 630 394 597Z"/></g>
     </g>
-    <g id="key-m" data-ak-key="china-mobile-4bf6ee.m" data-ak-role="input" aria-label="M 键" role="button" tabindex="0">
+    <g id="key-m" data-ak-key="gsR30d.m" data-ak-role="input" aria-label="M 键" role="button" tabindex="0">
       <path d="M 166 708.2 a 34 34 0 1 0 68 0 a 34 34 0 1 0 -68 0 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/><g fill="#eceef0"><path transform="translate(185.89 720.64) scale(0.0340 -0.0340)" d="M97 0H202V364C202 430 193 525 186 592H190L249 422L378 71H450L578 422L637 592H642C635 525 626 430 626 364V0H734V737H599L467 364C451 316 436 265 419 216H414C398 265 382 316 365 364L231 737H97Z"/></g>
     </g>
-    <g id="key-digit1" data-ak-key="china-mobile-4bf6ee.digit1" data-ak-role="input" aria-label="数字 1" role="button" tabindex="0">
+    <g id="key-digit1" data-ak-key="gsR30d.digit1" data-ak-role="input" aria-label="数字 1" role="button" tabindex="0">
       <path d="M 65.6 806.5 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/><g fill="#eceef0"><path transform="translate(87.76 820.37) scale(0.0380 -0.0380)" d="M85 0H506V95H363V737H276C233 710 184 692 115 680V607H247V95H85Z"/></g>
     </g>
-    <g id="key-digit2" data-ak-key="china-mobile-4bf6ee.digit2" data-ak-role="input" aria-label="数字 2" role="button" tabindex="0">
+    <g id="key-digit2" data-ak-key="gsR30d.digit2" data-ak-role="input" aria-label="数字 2" role="button" tabindex="0">
       <path d="M 167 806.5 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/><g fill="#eceef0"><path transform="translate(189.17 820.37) scale(0.0380 -0.0380)" d="M44 0H520V99H335C299 99 253 95 215 91C371 240 485 387 485 529C485 662 398 750 263 750C166 750 101 709 38 640L103 576C143 622 191 657 248 657C331 657 372 603 372 523C372 402 261 259 44 67Z"/></g>
     </g>
-    <g id="key-digit3" data-ak-key="china-mobile-4bf6ee.digit3" data-ak-role="input" aria-label="数字 3" role="button" tabindex="0">
+    <g id="key-digit3" data-ak-key="gsR30d.digit3" data-ak-role="input" aria-label="数字 3" role="button" tabindex="0">
       <path d="M 268.4 806.5 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/><g fill="#eceef0"><path transform="translate(290.58 820.37) scale(0.0380 -0.0380)" d="M268 -14C403 -14 514 65 514 198C514 297 447 361 363 383V387C441 416 490 475 490 560C490 681 396 750 264 750C179 750 112 713 53 661L113 589C156 630 203 657 260 657C330 657 373 617 373 552C373 478 325 424 180 424V338C346 338 397 285 397 204C397 127 341 82 258 82C182 82 128 119 84 162L28 88C78 33 152 -14 268 -14Z"/></g>
     </g>
-    <g id="key-digit4" data-ak-key="china-mobile-4bf6ee.digit4" data-ak-role="input" aria-label="数字 4" role="button" tabindex="0">
+    <g id="key-digit4" data-ak-key="gsR30d.digit4" data-ak-role="input" aria-label="数字 4" role="button" tabindex="0">
       <path d="M 65.6 888.7 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/><g fill="#eceef0"><path transform="translate(87.76 902.63) scale(0.0380 -0.0380)" d="M339 0H447V198H540V288H447V737H313L20 275V198H339ZM339 288H137L281 509C302 547 322 585 340 623H344C342 582 339 520 339 480Z"/></g>
     </g>
-    <g id="key-digit5" data-ak-key="china-mobile-4bf6ee.digit5" data-ak-role="input" aria-label="数字 5" role="button" tabindex="0">
+    <g id="key-digit5" data-ak-key="gsR30d.digit5" data-ak-role="input" aria-label="数字 5" role="button" tabindex="0">
       <path d="M 167 888.7 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/><g fill="#eceef0"><path transform="translate(189.17 902.63) scale(0.0380 -0.0380)" d="M268 -14C397 -14 516 79 516 242C516 403 415 476 292 476C253 476 223 467 191 451L208 639H481V737H108L86 387L143 350C185 378 213 391 260 391C344 391 400 335 400 239C400 140 337 82 255 82C177 82 124 118 82 160L27 85C79 34 152 -14 268 -14Z"/></g>
     </g>
-    <g id="key-digit6" data-ak-key="china-mobile-4bf6ee.digit6" data-ak-role="input" aria-label="数字 6" role="button" tabindex="0">
+    <g id="key-digit6" data-ak-key="gsR30d.digit6" data-ak-role="input" aria-label="数字 6" role="button" tabindex="0">
       <path d="M 268.4 888.7 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/><g fill="#eceef0"><path transform="translate(290.58 902.63) scale(0.0380 -0.0380)" d="M308 -14C427 -14 528 82 528 229C528 385 444 460 320 460C267 460 203 428 160 375C165 584 243 656 337 656C380 656 425 633 452 601L515 671C473 715 413 750 331 750C186 750 53 636 53 354C53 104 167 -14 308 -14ZM162 290C206 353 257 376 300 376C377 376 420 323 420 229C420 133 370 75 306 75C227 75 174 144 162 290Z"/></g>
     </g>
-    <g id="key-digit7" data-ak-key="china-mobile-4bf6ee.digit7" data-ak-role="input" aria-label="数字 7" role="button" tabindex="0">
+    <g id="key-digit7" data-ak-key="gsR30d.digit7" data-ak-role="input" aria-label="数字 7" role="button" tabindex="0">
       <path d="M 65.6 971.3 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/><g fill="#eceef0"><path transform="translate(87.76 985.22) scale(0.0380 -0.0380)" d="M193 0H311C323 288 351 450 523 666V737H50V639H395C253 440 206 269 193 0Z"/></g>
     </g>
-    <g id="key-digit8" data-ak-key="china-mobile-4bf6ee.digit8" data-ak-role="input" aria-label="数字 8" role="button" tabindex="0">
+    <g id="key-digit8" data-ak-key="gsR30d.digit8" data-ak-role="input" aria-label="数字 8" role="button" tabindex="0">
       <path d="M 167 971.3 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/><g fill="#eceef0"><path transform="translate(189.17 985.22) scale(0.0380 -0.0380)" d="M286 -14C429 -14 524 71 524 180C524 280 466 338 400 375V380C446 414 497 478 497 553C497 668 417 748 290 748C169 748 79 673 79 558C79 480 123 425 177 386V381C110 345 46 280 46 183C46 68 148 -14 286 -14ZM335 409C252 441 182 478 182 558C182 624 227 665 287 665C359 665 400 614 400 547C400 497 378 450 335 409ZM289 70C209 70 148 121 148 195C148 258 183 313 234 348C334 307 415 273 415 184C415 114 364 70 289 70Z"/></g>
     </g>
-    <g id="key-digit9" data-ak-key="china-mobile-4bf6ee.digit9" data-ak-role="input" aria-label="数字 9" role="button" tabindex="0">
+    <g id="key-digit9" data-ak-key="gsR30d.digit9" data-ak-role="input" aria-label="数字 9" role="button" tabindex="0">
       <path d="M 268.4 971.3 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/><g fill="#eceef0"><path transform="translate(290.58 985.22) scale(0.0380 -0.0380)" d="M244 -14C385 -14 517 104 517 393C517 637 403 750 262 750C143 750 42 654 42 508C42 354 126 276 249 276C305 276 367 309 409 361C403 153 328 82 238 82C192 82 147 103 118 137L55 65C98 21 158 -14 244 -14ZM408 450C366 386 314 360 269 360C192 360 150 415 150 508C150 604 200 661 264 661C343 661 397 595 408 450Z"/></g>
     </g>
-    <g id="key-hash" data-ak-key="china-mobile-4bf6ee.hash" data-ak-role="input" aria-label="# 键" role="button" tabindex="0">
+    <g id="key-hash" data-ak-key="gsR30d.hash" data-ak-role="input" aria-label="# 键" role="button" tabindex="0">
       <path d="M 65.6 1056 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/><g fill="#eceef0"><path transform="translate(87.76 1069.89) scale(0.0380 -0.0380)" d="M100 0H171L199 224H337L310 0H382L409 224H514V301H418L438 454H537V532H447L471 731H400L375 532H236L261 731H190L165 532H62V454H155L136 301H39V224H127ZM207 301 226 454H365L346 301Z"/></g>
     </g>
-    <g id="key-digit0" data-ak-key="china-mobile-4bf6ee.digit0" data-ak-role="input" aria-label="数字 0" role="button" tabindex="0">
+    <g id="key-digit0" data-ak-key="gsR30d.digit0" data-ak-role="input" aria-label="数字 0" role="button" tabindex="0">
       <path d="M 167 1056 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/><g fill="#eceef0"><path transform="translate(189.17 1069.89) scale(0.0380 -0.0380)" d="M286 -14C429 -14 523 115 523 371C523 625 429 750 286 750C141 750 47 626 47 371C47 115 141 -14 286 -14ZM286 78C211 78 158 159 158 371C158 582 211 659 286 659C360 659 413 582 413 371C413 159 360 78 286 78Z"/></g>
     </g>
-    <g id="key-delete" data-ak-key="china-mobile-4bf6ee.delete" data-ak-role="input" aria-label="删除键" role="button" tabindex="0">
+    <g id="key-delete" data-ak-key="gsR30d.delete" data-ak-role="input" aria-label="删除键" role="button" tabindex="0">
       <path d="M 268.4 1056 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" fill="#212225" stroke="#0a0a0b" stroke-width="3"/><g fill="#eceef0"><path transform="translate(278.41 1064.72) scale(0.0230 -0.0230)" d="M701 737V162H776V737ZM846 828V18C846 3 841 -1 827 -2C813 -2 769 -2 721 0C733 -24 745 -62 748 -84C816 -84 861 -82 889 -67C917 -54 927 -30 927 18V828ZM40 458V372H100V322C100 200 96 56 36 -41C54 -50 89 -74 103 -88C169 17 178 189 178 323V372H254V24C254 12 250 9 241 8C230 8 199 8 167 9C177 -13 187 -50 189 -73C243 -73 277 -71 301 -56C325 -42 332 -17 332 22V372H391C390 239 384 71 334 -45C353 -53 388 -73 402 -86C457 39 467 228 468 372H544V24C544 12 540 9 530 8C520 8 489 8 457 9C467 -13 477 -50 479 -73C532 -73 567 -71 591 -56C615 -42 622 -17 622 23V372H667V458H622V811H391V458H332V811H100V458ZM178 729H254V458H178ZM468 729H544V458H468Z"/><path transform="translate(301.41 1064.72) scale(0.0230 -0.0230)" d="M465 220C433 150 382 77 331 27C351 15 386 -11 402 -25C453 30 510 116 548 197ZM762 192C814 129 873 41 899 -16L974 27C946 82 887 166 833 228ZM72 804V-81H156V719H262C242 653 217 567 192 501C258 425 274 359 274 307C274 276 269 252 254 241C247 235 236 233 224 232C210 231 191 231 171 234C184 210 192 174 192 151C215 150 241 150 260 153C282 156 300 162 316 173C345 195 357 237 357 297C357 358 341 429 273 510C305 589 341 689 370 773L308 808L295 804ZM655 853C589 733 465 622 341 558C363 540 389 511 402 489C422 501 442 513 461 527V456H626V351H374V265H626V20C626 7 622 3 607 2C593 2 546 2 496 4C509 -21 523 -58 527 -83C597 -83 644 -81 676 -67C708 -52 718 -28 718 19V265H956V351H718V456H860V534L916 497C930 522 957 554 980 572C894 618 802 679 711 783L734 822ZM478 539C547 589 610 649 664 717C729 639 792 583 853 539Z"/></g>
     </g>
   </g>
   <g data-ak-regions="true" fill="transparent" pointer-events="none">
-    <path data-ak-region="china-mobile-4bf6ee.power" data-ak-anchor="98 113.1" d="M 65.5 113.1 a 32.5 32.5 0 1 0 65 0 a 32.5 32.5 0 1 0 -65 0 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.settings" data-ak-anchor="101.5 195" d="M 87 175 H 116 A 20 20 0 0 1 116 215 H 87 A 20 20 0 0 1 87 175 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.mute" data-ak-anchor="298.5 195" d="M 284 175 H 313 A 20 20 0 0 1 313 215 H 284 A 20 20 0 0 1 284 175 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.up" data-ak-anchor="200 246.1" d="M 111.3 251.4 A 125.5 125.5 0 0 1 288.7 251.4 L 245.3 294.9 A 64 64 0 0 0 154.7 294.9 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.right" data-ak-anchor="295 340.1" d="M 288.7 251.4 A 125.5 125.5 0 0 1 288.7 428.9 L 245.3 385.4 A 64 64 0 0 0 245.3 294.9 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.down" data-ak-anchor="200 434.1" d="M 288.7 428.9 A 125.5 125.5 0 0 1 111.3 428.9 L 154.7 385.4 A 64 64 0 0 0 245.3 385.4 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.left" data-ak-anchor="105 340.1" d="M 111.3 428.9 A 125.5 125.5 0 0 1 111.3 251.4 L 154.7 294.9 A 64 64 0 0 0 154.7 385.4 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.confirm" data-ak-anchor="200 340.1" d="M 137 340.1 a 63 63 0 1 0 126 0 a 63 63 0 1 0 -126 0 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.menu" data-ak-anchor="102.7 501.6" d="M 91.2 478.1 H 114.2 A 23.5 23.5 0 0 1 114.2 525.1 H 91.2 A 23.5 23.5 0 0 1 91.2 478.1 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.voice" data-ak-anchor="200 530" d="M 153.5 530 a 46.5 46.5 0 1 0 93 0 a 46.5 46.5 0 1 0 -93 0 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.back" data-ak-anchor="297.3 501.6" d="M 284.3 478.1 H 310.3 A 23.5 23.5 0 0 1 310.3 525.1 H 284.3 A 23.5 23.5 0 0 1 284.3 478.1 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.volumeUp" data-ak-anchor="97.8 621.6" d="M 65.3 668 V 620.7 A 32.5 32.5 0 0 1 130.3 620.7 V 668 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.volumeDown" data-ak-anchor="97.8 719.3" d="M 65.3 668 H 130.3 V 715.3 A 32.5 32.5 0 0 1 65.3 715.3 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.channelUp" data-ak-anchor="302.2 621.6" d="M 269.7 668 V 620.7 A 32.5 32.5 0 0 1 334.7 620.7 V 668 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.channelDown" data-ak-anchor="302.2 719.3" d="M 269.7 668 H 334.7 V 715.3 A 32.5 32.5 0 0 1 269.7 715.3 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.home" data-ak-anchor="200 627.5" d="M 166 627.5 a 34 34 0 1 0 68 0 a 34 34 0 1 0 -68 0 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.m" data-ak-anchor="200 708.2" d="M 166 708.2 a 34 34 0 1 0 68 0 a 34 34 0 1 0 -68 0 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.digit1" data-ak-anchor="98.6 806.5" d="M 65.6 806.5 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.digit2" data-ak-anchor="200 806.5" d="M 167 806.5 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.digit3" data-ak-anchor="301.4 806.5" d="M 268.4 806.5 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.digit4" data-ak-anchor="98.6 888.7" d="M 65.6 888.7 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.digit5" data-ak-anchor="200 888.7" d="M 167 888.7 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.digit6" data-ak-anchor="301.4 888.7" d="M 268.4 888.7 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.digit7" data-ak-anchor="98.6 971.3" d="M 65.6 971.3 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.digit8" data-ak-anchor="200 971.3" d="M 167 971.3 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.digit9" data-ak-anchor="301.4 971.3" d="M 268.4 971.3 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.hash" data-ak-anchor="98.6 1056" d="M 65.6 1056 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.digit0" data-ak-anchor="200 1056" d="M 167 1056 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
-    <path data-ak-region="china-mobile-4bf6ee.delete" data-ak-anchor="301.4 1056" d="M 268.4 1056 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
+    <path data-ak-region="gsR30d.power" data-ak-anchor="98 113.1" d="M 65.5 113.1 a 32.5 32.5 0 1 0 65 0 a 32.5 32.5 0 1 0 -65 0 Z" />
+    <path data-ak-region="gsR30d.settings" data-ak-anchor="101.5 195" d="M 87 175 H 116 A 20 20 0 0 1 116 215 H 87 A 20 20 0 0 1 87 175 Z" />
+    <path data-ak-region="gsR30d.mute" data-ak-anchor="298.5 195" d="M 284 175 H 313 A 20 20 0 0 1 313 215 H 284 A 20 20 0 0 1 284 175 Z" />
+    <path data-ak-region="gsR30d.up" data-ak-anchor="200 246.1" d="M 111.3 251.4 A 125.5 125.5 0 0 1 288.7 251.4 L 245.3 294.9 A 64 64 0 0 0 154.7 294.9 Z" />
+    <path data-ak-region="gsR30d.right" data-ak-anchor="295 340.1" d="M 288.7 251.4 A 125.5 125.5 0 0 1 288.7 428.9 L 245.3 385.4 A 64 64 0 0 0 245.3 294.9 Z" />
+    <path data-ak-region="gsR30d.down" data-ak-anchor="200 434.1" d="M 288.7 428.9 A 125.5 125.5 0 0 1 111.3 428.9 L 154.7 385.4 A 64 64 0 0 0 245.3 385.4 Z" />
+    <path data-ak-region="gsR30d.left" data-ak-anchor="105 340.1" d="M 111.3 428.9 A 125.5 125.5 0 0 1 111.3 251.4 L 154.7 294.9 A 64 64 0 0 0 154.7 385.4 Z" />
+    <path data-ak-region="gsR30d.confirm" data-ak-anchor="200 340.1" d="M 137 340.1 a 63 63 0 1 0 126 0 a 63 63 0 1 0 -126 0 Z" />
+    <path data-ak-region="gsR30d.menu" data-ak-anchor="102.7 501.6" d="M 91.2 478.1 H 114.2 A 23.5 23.5 0 0 1 114.2 525.1 H 91.2 A 23.5 23.5 0 0 1 91.2 478.1 Z" />
+    <path data-ak-region="gsR30d.voice" data-ak-anchor="200 530" d="M 153.5 530 a 46.5 46.5 0 1 0 93 0 a 46.5 46.5 0 1 0 -93 0 Z" />
+    <path data-ak-region="gsR30d.back" data-ak-anchor="297.3 501.6" d="M 284.3 478.1 H 310.3 A 23.5 23.5 0 0 1 310.3 525.1 H 284.3 A 23.5 23.5 0 0 1 284.3 478.1 Z" />
+    <path data-ak-region="gsR30d.volumeUp" data-ak-anchor="97.8 621.6" d="M 65.3 668 V 620.7 A 32.5 32.5 0 0 1 130.3 620.7 V 668 Z" />
+    <path data-ak-region="gsR30d.volumeDown" data-ak-anchor="97.8 719.3" d="M 65.3 668 H 130.3 V 715.3 A 32.5 32.5 0 0 1 65.3 715.3 Z" />
+    <path data-ak-region="gsR30d.channelUp" data-ak-anchor="302.2 621.6" d="M 269.7 668 V 620.7 A 32.5 32.5 0 0 1 334.7 620.7 V 668 Z" />
+    <path data-ak-region="gsR30d.channelDown" data-ak-anchor="302.2 719.3" d="M 269.7 668 H 334.7 V 715.3 A 32.5 32.5 0 0 1 269.7 715.3 Z" />
+    <path data-ak-region="gsR30d.home" data-ak-anchor="200 627.5" d="M 166 627.5 a 34 34 0 1 0 68 0 a 34 34 0 1 0 -68 0 Z" />
+    <path data-ak-region="gsR30d.m" data-ak-anchor="200 708.2" d="M 166 708.2 a 34 34 0 1 0 68 0 a 34 34 0 1 0 -68 0 Z" />
+    <path data-ak-region="gsR30d.digit1" data-ak-anchor="98.6 806.5" d="M 65.6 806.5 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
+    <path data-ak-region="gsR30d.digit2" data-ak-anchor="200 806.5" d="M 167 806.5 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
+    <path data-ak-region="gsR30d.digit3" data-ak-anchor="301.4 806.5" d="M 268.4 806.5 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
+    <path data-ak-region="gsR30d.digit4" data-ak-anchor="98.6 888.7" d="M 65.6 888.7 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
+    <path data-ak-region="gsR30d.digit5" data-ak-anchor="200 888.7" d="M 167 888.7 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
+    <path data-ak-region="gsR30d.digit6" data-ak-anchor="301.4 888.7" d="M 268.4 888.7 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
+    <path data-ak-region="gsR30d.digit7" data-ak-anchor="98.6 971.3" d="M 65.6 971.3 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
+    <path data-ak-region="gsR30d.digit8" data-ak-anchor="200 971.3" d="M 167 971.3 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
+    <path data-ak-region="gsR30d.digit9" data-ak-anchor="301.4 971.3" d="M 268.4 971.3 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
+    <path data-ak-region="gsR30d.hash" data-ak-anchor="98.6 1056" d="M 65.6 1056 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
+    <path data-ak-region="gsR30d.digit0" data-ak-anchor="200 1056" d="M 167 1056 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
+    <path data-ak-region="gsR30d.delete" data-ak-anchor="301.4 1056" d="M 268.4 1056 a 33 33 0 1 0 66 0 a 33 33 0 1 0 -66 0 Z" />
   </g>
 </svg>

@@ -1,6 +1,6 @@
 # 中国移动 GS-R30D 接入记录
 
-正式描述符：[gs-r30d.svg](../../public/device-descriptors/gs-r30d.svg)。设备 ID `china-mobile-4bf6ee`、`kind` `chinaMobile4bf6ee` 在查明型号前生成，为保留已有映射而不改名。
+正式描述符：[gs-r30d.svg](../../public/device-descriptors/gs-r30d.svg)。设备 ID `china-mobile.gs-r30d`，`kind` `gsR30d`，输入 ID 前缀 `gsR30d.`。
 
 ## 身份
 

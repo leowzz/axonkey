@@ -1560,6 +1560,18 @@ mod tests {
     }
 
     #[test]
+    fn gs_r30d_software_version_selects_model_from_any_mobile_series_kind() {
+        let software = Some("CMZDB30_B304_1601_R01_11588");
+        for kind in ["cmiotA15", "xmBt29", "rc313", "gsR30d"] {
+            assert_eq!(kind_for_software(kind, software), Some("gsR30d"));
+        }
+        assert_eq!(
+            kind_for_software("cmiotA15", Some("XFRSD0D_M_R01_761")),
+            Some("xmBt29")
+        );
+    }
+
+    #[test]
     fn retries_three_times_then_backs_off_and_resets_after_success() {
         let failed = DeviceInformation {
             error: Some("设备信息读取超时".into()),
