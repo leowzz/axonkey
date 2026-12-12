@@ -1,0 +1,560 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Axonkey · 3D 系统架构</title>
+  <style>
+    * { box-sizing: border-box }
+    :root {
+      --bg: #090e16; --fg: #edf4ff; --muted: #98a9c0; --faint: #8294ac; --line: #243041;
+      --blue: #72b6ff; --mono: 'SFMono-Regular',Consolas,'Liberation Mono',monospace;
+      font: 14px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;
+      background: var(--bg); color: var(--fg);
+    }
+    body, h1, h2, h3, p { margin: 0 }
+    body { height: 100dvh; display: flex; flex-direction: column }
+    button, a { color: inherit; text-decoration: none }
+    button { font: inherit; border: none; padding: 0; cursor: pointer; background: none }
+    button:hover, a:hover { color: white; background: #ffffff0d }
+    :focus-visible { outline: 2px solid #87caff; outline-offset: 3px }
+    .icon { width: 18px; height: 18px; flex: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; fill: none; stroke: currentColor }
+    .row, header, nav, .tools, .guide, .brand, .chip, .square, .item, .source, .tag { display: flex; align-items: center }
+    header { padding: 0 28px; min-height: 70px; gap: 20px; border-bottom: 1px solid var(--line); background: #0c121c }
+    .brand { gap: 10px; font-size: 21px; font-weight: 650; letter-spacing: -.7px }
+    .brand svg { width: 35px; height: 35px }
+    h1 { padding-left: 19px; border-left: 1px solid #334157; font-size: 16px; font-weight: 500 }
+    .grow { flex: 1 }
+    .version, .micro, .tag, code, .num, .chip, #zoom { font-family: var(--mono); font-variant-numeric: tabular-nums }
+    .version { font-size: 12px; gap: 9px; color: var(--muted) }
+    .version .icon { width: 15px }
+    .chip { padding: 3px 8px; border-radius: 5px; color: #99caff; background: #14243a; font-size: 12px }
+    .square { width: 34px; height: 34px; justify-content: center; border-radius: 6px; color: #b2c3d8; flex: none }
+    main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(310px,24vw,390px) }
+    .workspace { position: relative; min-width: 0; display: flex; flex-direction: column; overflow: hidden;
+      background: radial-gradient(ellipse at 50% 44%,#13233e88,transparent 72%),radial-gradient(#869ec81c .8px,transparent 1px) 0 0 / 22px 22px }
+    nav { align-self: center; margin: 22px 12px 0; padding: 4px; gap: 3px; border-radius: 11px; background: #101925; border: 1px solid #2a384a; box-shadow: 0 4px 18px #0002 }
+    nav button { color: #a8b9d1; border-radius: 7px; font-size: 13px; font-weight: 500; white-space: nowrap; padding: 7px clamp(10px,1.2vw,21px) }
+    nav button[aria-pressed=true] { color: #e7f5ff; background: #213853; box-shadow: inset 0 0 0 1px #426288 }
+    #stage { position: relative; min-height: 0; flex: 1; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none }
+    #stage:active { cursor: grabbing }
+    #scene { position: absolute; width: 100%; height: 100%; overflow: hidden; display: block }
+    .module { cursor: pointer; outline: none; transition: opacity .2s }
+    .module:hover .rim, .module:focus-visible .rim, .module.selected .rim { stroke: #fff; stroke-width: 2.2; filter: url(#glow) }
+    .module:hover, .module:focus-visible { opacity: 1 }
+    .module text { pointer-events: none }
+    .signal { animation: flow 2.6s linear infinite }
+    @keyframes flow { to { stroke-dashoffset: -100 } }
+    .still .signal { animation-play-state: paused }
+    footer { justify-content: space-between; padding: 0 24px 20px; gap: 10px }
+    .guide { color: var(--faint); font-size: 12px; gap: 9px }
+    .guide .icon { width: 16px }
+    .tools { background: #111a27; border: 1px solid #2a3649; border-radius: 9px; padding: 3px; gap: 2px }
+    #zoom { color: #c0d2ed; min-width: 46px; font-size: 12px; text-align: center }
+    .divider { height: 18px; width: 1px; background: #2b394c; margin: 0 4px }
+    aside { border-left: 1px solid var(--line); background: #0e1520; display: flex; flex-direction: column; min-height: 0 }
+    #details { flex: 1; padding: 30px clamp(20px,2vw,34px) 14px; overflow: auto; scrollbar-width: thin; scrollbar-color: #344056 transparent }
+    .micro { color: var(--blue); font-size: 11px; font-weight: 600; letter-spacing: 1.8px; text-transform: uppercase; gap: 9px }
+    .micro:before { content: ''; display: inline-block; width: 18px; height: 2px; background: currentColor }
+    h2 { font-size: clamp(23px,1.8vw,30px); font-weight: 610; line-height: 1.4; margin: 13px 0 10px; letter-spacing: -.5px }
+    #details p, dialog p { font-size: 14px; color: #acbad0; line-height: 1.85; text-wrap: pretty }
+    h3 { margin: 25px 0 8px; color: var(--faint); font-size: 12px; font-weight: 500; letter-spacing: .8px }
+    .item { width: 100%; gap: 12px; text-align: left; border-radius: 7px; padding: 12px 0 }
+    .item strong { font-size: 14px; font-weight: 550; display: block; line-height: 1.6 }
+    .item small { display: block; color: var(--muted); line-height: 1.6; font-size: 12px; margin-top: 3px }
+    .item > .icon, .source > .icon { color: var(--faint); width: 15px; margin-left: auto }
+    .item:hover > .icon, .source:hover > .icon { color: white }
+    .num { align-self: flex-start; font-size: 12px; font-weight: 600; color: var(--tone); padding: 4px 7px; border: 1px solid color-mix(in srgb,var(--tone) 25%,transparent); background: color-mix(in srgb,var(--tone) 9%,transparent); border-radius: 7px; min-width: 32px; text-align: center }
+    .num .icon { display: block; margin: 2px auto }
+    .tag { font-size: 12px; color: var(--muted); gap: 8px; letter-spacing: .1px }
+    .tag:hover { background: transparent }
+    .tag .icon { width: 15px }
+    .rule { border-top: 1px solid var(--line); margin: 21px 0 }
+    .source { padding: 10px 0; gap: 6px; word-break: break-word; color: #b9d8fa; font: 12px/1.65 var(--mono); border-bottom: 1px solid #233044 }
+    .source:hover { color: white; background: transparent }
+    .index { justify-content: space-between; margin: 0; padding: 19px clamp(20px,2vw,34px); font-size: 13px; border-top: 1px solid var(--line); gap: 10px; color: #b2c3d9 }
+    .index .icon:last-child { margin-left: auto; width: 15px }
+    dialog { width: min(520px,92vw); padding: 26px; border: 1px solid #35455b; border-radius: 16px; background: #111b2a; color: inherit; max-height: 85dvh }
+    dialog::backdrop { background: #030710bc; backdrop-filter: blur(5px) }
+    dialog h2 { margin: 0; font-size: 20px }
+    dialog h3 { margin-top: 18px }
+    dialog p { font-size: 13px }
+    @media(max-width:1080px) { .guide { font-size: 11px } footer { padding: 0 12px 12px } .guide .icon { display: none } }
+    @media(max-width:900px) {
+      body { height: auto; min-height: 100dvh } header { min-height: 58px; padding: 0 16px; gap: 12px }
+      h1 { font-size: 14px; padding-left: 12px } .version { display: none }
+      main { display: block } .workspace { height: clamp(440px,85vw,760px) }
+      aside { border-left: none; border-top: 1px solid var(--line) } #details { padding: 23px; overflow: visible }
+      nav { margin: 12px 0 0; gap: 0 } nav button { font-size: 12px; padding: 6px clamp(5px,2vw,15px) }
+    }
+    @media(max-width:580px) {
+      .brand { font-size: 17px; gap: 6px } .brand svg { width: 29px; height: 29px } .chip { display: none }
+      .workspace { height: clamp(390px,100vw,570px) } .guide { display: none } footer { justify-content: center }
+      nav { max-width: 98%; overflow-x: auto } nav button { padding: 6px 1.7vw } .square { width: 33px; height: 31px }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 1024 1024" aria-hidden="true">
+        <rect x="35" y="35" width="954" height="954" rx="230" fill="#202b3a"/>
+        <path d="M367 260a290 290 0 0 1 290 0M764 367a290 290 0 0 1 0 290M657 764a290 290 0 0 1-290 0M260 657a290 290 0 0 1 0-290" fill="none" stroke="#f4f6f5" stroke-width="104" stroke-linecap="round"/>
+        <rect x="390" y="390" width="244" height="244" rx="68" fill="#1478e8"/>
+        <path d="M512 564V468M463 517L512 468L561 517" fill="none" stroke="white" stroke-width="42" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>Axonkey
+    </div>
+    <h1>3D 系统架构</h1><div class="grow"></div>
+    <span class="chip">v1.9.27</span>
+    <a id="revision" class="row version" target="_blank" rel="noopener"><span data-icon="git"></span>main / a3138a5</a>
+    <button class="square" id="full" aria-label="进入全屏" title="进入全屏" data-icon="expand"></button>
+  </header>
+  <main>
+    <section class="workspace" aria-label="交互架构图">
+      <nav aria-label="选择链路"></nav>
+      <div id="stage">
+        <svg id="scene" role="group" aria-label="四层架构，点击模块查看详情。方向键旋转，加减键缩放，0 复位。" tabindex="0" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="3" result="light"/><feMerge><feMergeNode in="light"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+            <linearGradient id="shine" x2="0.35" y2="1"><stop stop-color="white" stop-opacity=".09"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient>
+            <linearGradient id="shade" x2="0" y2="1"><stop stop-color="#030916" stop-opacity=".04"/><stop offset="1" stop-color="#030916" stop-opacity=".42"/></linearGradient>
+            <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#b5dcff" opacity=".15" fill="none"/><circle r="1.4" fill="#cfeaff" opacity=".4"/></pattern>
+          </defs>
+          <g id="model"></g>
+        </svg>
+      </div>
+      <footer class="row">
+        <div class="guide"><span data-icon="drag"></span>拖动旋转 · Shift 拖动平移 · 滚轮缩放 · 点击模块查看源码</div>
+        <div class="tools">
+          <button class="square" id="out" aria-label="缩小" title="缩小 (-)" data-icon="minus"></button>
+          <span id="zoom"></span>
+          <button class="square" id="in" aria-label="放大" title="放大 (+)" data-icon="plus"></button>
+          <div class="divider"></div>
+          <button class="square" id="reset" aria-label="重置视角" title="重置视角 (0)" data-icon="reset"></button>
+          <button class="square" id="motion"></button>
+        </div>
+      </footer>
+    </section>
+    <aside>
+      <section id="details" aria-live="polite"></section>
+      <button id="index" class="row index"><span data-icon="folder"></span>仓库索引<span data-icon="arrow"></span></button>
+    </aside>
+  </main>
+  <dialog aria-labelledby="indexTitle">
+    <div class="row"><h2 class="grow" id="indexTitle">仓库索引</h2><button class="square" id="close" aria-label="关闭" data-icon="close"></button></div>
+    <div id="folders"></div>
+  </dialog>
+  <script>
+    const revision = 'a3138a53ac6624776cd707b1fdcf2df1483ba22b'
+    const repo = 'https://github.com/leowzz/axonkey'
+    const select = selector => document.querySelector(selector)
+    const icons = {
+      git: 'M6 3v12M8 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M20 5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M17.5 8c0 7-11 4-11 8',
+      expand: 'M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5', shrink: 'M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5',
+      drag: 'M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3m14-6 3 3-3 3',
+      minus: 'M5 12h14', plus: 'M5 12h14M12 5v14', reset: 'M4 10a8 8 0 1 1 1 7M4 4v6h6',
+      pause: 'M8 5v14M16 5v14', play: 'M6 4l13 8-13 8z', arrow: 'm9 6 6 6-6 6', back: 'M20 12H4m6-6-6 6 6 6',
+      link: 'M7 17 18 6M8 6h10v10', close: 'm6 6 12 12M6 18 18 6', folder: 'M2 6q0-2 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2zM2 10h20',
+      ui: 'M4 3h16q2 0 2 2v11q0 2-2 2H4q-2 0-2-2V5q0-2 2-2M2 8h20M9 8v10M12 18v3m-5 0h10',
+      host: 'M12 2 2 7l10 5 10-5zM2 12l10 5 10-5M2 17l10 5 10-5',
+      store: 'M3 6a9 3.5 0 1 0 18 0 9 3.5 0 1 0-18 0v12a9 3.5 0 0 0 18 0V6M3 12a9 3.5 0 0 0 18 0',
+      cloud: 'M7 18H6a5 5 0 0 1-1-10 7 7 0 0 1 13 1 4.5 4.5 0 0 1 0 9h-1M12 22V12m-4 4 4-4 4 4',
+      mouse: 'M5 10a7 7 0 0 1 14 0v5a7 7 0 0 1-14 0zM5 11h14M12 3v8',
+      hid: 'M7 5h10q4 0 5 9t-6 3l-1-1H9l-1 1q-7 6-6-3T7 5M5 11h5m-2.5-2.5v5m8.5-1.5h.3m2-3h.3',
+      phone: 'M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2M10 18h4M9 7h1m4 0h1m-6 4h1m4 0h1',
+      voice: 'M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6',
+      pointer: 'M4 3l17 8-8 2-3 8zM14 14l6 6',
+      mapping: 'M8 4H5Q3 4 3 6v3q0 2 2 2h3q2 0 2-2V6q0-2-2-2M19 14h-3q-2 0-2 2v3q0 2 2 2h3q2 0 2-2v-3q0-2-2-2M14 6h6v5M4 15v4h6m-3-3 3 3-3 3',
+      mobile: 'M3 8a14 14 0 0 1 18 0M6 12a9.5 9.5 0 0 1 12 0M9 16a5 5 0 0 1 6 0M11 20h2',
+      audio: 'M2 10v4m4-8v12m4-16v20m4-15v10m4-13v16m4-10v4',
+      overlay: 'M7 7V4q0-1 1-1h12q1 0 1 1v11q0 1-1 1h-3M4 8h11q1 0 1 1v11q0 1-1 1H4q-1 0-1-1V9q0-1 1-1M3 13h13M9 13v8',
+      actions: 'M8 9V6a3 3 0 1 0-3 3h14a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H5a3 3 0 1 0 3 3z',
+      app: 'M3 5q0-2 2-2h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2zM3 8h18M7 14h2m3-3v6m3-4v2m2-1h.5',
+      mic: 'M4 10v3a8 8 0 0 0 16 0v-3M12 21v2M8 6a4 4 0 0 1 8 0v6a4 4 0 0 1-8 0zM8 7h3m-3 4h3'
+    }
+    const icon = name => `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="${icons[name]}"/></svg>`
+    document.querySelectorAll('[data-icon]').forEach(element => element.innerHTML = icon(element.dataset.icon))
+    select('#revision').href = `${repo}/tree/${revision}`
+
+    const layers = [
+      ['桌面控制', '编辑配置、保存到本机，按需同步', '#68b5ff', '#18395e'],
+      ['输入来源', '鼠标、HID 设备、手机和语音流', '#42decd', '#104642'],
+      ['原生服务', '按设备处理输入、手势和音频', '#b5a0ff', '#33285d'],
+      ['系统输出', '浮窗、系统动作和虚拟麦克风', '#ffb974', '#543322']
+    ]
+    const rust = 'src-tauri/src/'
+    const input = rust + 'input_service/'
+    const modules = [
+      ['ui', '桌面工作台', 'React · TypeScript', '在 React 工作台编辑设备配置和行为序列。设备实例通过 Tauri 命令保存；常规 CLI 请求由文件桥转给同一套前端逻辑处理。', ['src/app/AppController.tsx:1344', 'src/devices/integration/useDeviceInstances.ts:183', 'src/useCliRequests.ts:43', rust + 'bin/axonkey-cli.rs:127']],
+      ['host', '桌面宿主', 'Tauri 2 · Rust', 'Rust 主进程注册命令并管理设备、鼠标、手机和音频服务。更新设备实例时，它将新快照同步给音频服务和手机会话；全局设置另行下发。', [rust + 'lib.rs:2501', rust + 'lib.rs:2252', rust + 'lib.rs:2302', rust + 'lib.rs:2592']],
+      ['store', '本地配置', 'JSON · App Data', '应用设置写入 app-config.json，设备绑定与各实例配置由 DeviceManager 单独写入 device-instances.json。手机配对与面板也有独立文件。', [rust + 'app_storage.rs:295', rust + 'lib.rs:2505', input + 'managed/mod.rs:1153', rust + 'mobile_host/mod.rs:128']],
+      ['cloud', 'Relay 云端', 'HTTPS · 外部服务', '仓库包含 Relay 客户端，不包含服务端。登录后可主动上传或恢复配置，自动同步默认关闭。云端还提供设备目录和行为库，本地映射无需联网。', ['src/cloud/useCloudSync.ts:49', rust + 'relay.rs:70', 'src/cloud/useDeviceModelCatalog.ts:95', 'docs/CLOUD_SYNC.md:3']],
+      ['mouse', '系统鼠标', 'Pointer · Wheel', '直接使用操作系统的鼠标事件。屏幕边缘、侧键、点击与滚轮可以触发不同映射，不需要先添加遥控器。', [input + 'mouse.rs:83', input + 'mouse_windows.rs:102', input + 'mouse_macos.rs:158']],
+      ['hid', '遥控器与手柄', 'USB · Bluetooth HID', '受支持的遥控器、手柄和小键盘通过各自的输入适配器接入。SVG 描述设备类型与报告布局；图稿用于前端，Rust 也读取描述符来解码。', ['scripts/generate-device-descriptors.mjs:109', rust + 'devices/descriptor_registry.rs:611', rust + 'devices/engine.rs:96', input + 'managed/mod.rs:2615']],
+      ['phone', '手机控制端', 'LAN · UDP / WSS', '手机是局域网内的外部客户端。桌面端发布配对信息，响应 UDP 发现，并通过加密 WebSocket 接收面板操作和指针事件，不经过 Relay。', [rust + 'mobile_host/mod.rs:218', rust + 'mobile_host/mod.rs:474', 'docs/MOBILE_PROTOCOL_V1.md:1']],
+      ['voice', '遥控器语音', 'RC003 · BLE ATVV', '以小米 RC003 为例，麦克风通过蓝牙 ATVV 通道发送音频包。它和同一支遥控器的 HID 按键报告属于两条不同的数据流。', [rust + 'devices/xiaomi_remote/voice/macos.rs:648', rust + 'devices/xiaomi_remote/voice/windows.rs:646', 'docs/ARCHITECTURE.md:30']],
+      ['pointer', '鼠标服务', 'MouseService', '独立的捕获线程监听系统鼠标，动作线程读取当前配置，执行映射或进入快捷交互模式。它不依赖遥控器的 HID 解码器。', [input + 'mouse.rs:259', input + 'mouse.rs:313', input + 'mouse.rs:371']],
+      ['mapping', '设备与映射', 'DeviceManager', '按实例维护绑定和配置，结合前台应用选择映射。平台适配器与通用读取器分别处理受支持的设备，将按键变化识别为单击、双击或长按，再调度动作。', [input + 'managed/app_profiles.rs:13', input + 'managed/mod.rs:2601', input + 'managed/gesture.rs:43', input + 'remote_actions.rs:364']],
+      ['mobile', '手机会话', 'Mobile Host', '桌面端维护配对、Deck 布局和活动会话。面板按键由会话解析为本机动作，指针由移动输入后端执行。Windows 还可接收手机 PCM 音频。', [rust + 'mobile_host/session.rs:123', rust + 'mobile_host/session.rs:1371', input + 'mobile.rs:31', rust + 'mobile_host/session.rs:914']],
+      ['audio', '音频服务', 'AudioServiceManager', '按设备实例管理音频会话。以 RC003 为例，Rust 累积蓝牙分包并解码 IMA ADPCM，生成 PCM 样本，交给对应平台的音频输出。', [rust + 'audio_service/mod.rs:171', rust + 'devices/xiaomi_remote/voice/atvv.rs:27', rust + 'devices/xiaomi_remote/voice/windows.rs:210', rust + 'devices/xiaomi_remote/voice/macos.rs:648']],
+      ['overlay', '快捷浮窗', 'Quick Overlay', '触发快捷交互或剪贴板行为后，Rust 创建会话并向单独的 WebView 发送显示内容及按键状态。浮窗与主配置窗口使用不同的 React 入口。', [input + 'quick_mode.rs:390', rust + 'quick_overlay.rs:226', 'src/main.tsx:39']],
+      ['actions', '系统动作', 'macOS · Windows', '系统后端执行快捷键、鼠标动作、文本输入或打开应用。macOS 通过原生适配器输出，Windows 按来源和动作选择 Quarbor 或 SendInput。', [input + 'macos.rs:1887', input + 'windows.rs:129', input + 'windows.rs:1895', input + 'launch.rs:1']],
+      ['app', '录音应用', '输入法 · 录音软件', '用户在输入法或录音软件里选用虚拟麦克风。Axonkey 负责转发音频，语音转文字由消费音频的应用完成。', ['README.md:34', 'docs/ARCHITECTURE.md:34']],
+      ['mic', '虚拟麦克风', 'MiRemoteV · Quarbor', 'macOS 通过 AVAudioEngine 写到 MiRemoteV 2ch。Windows 混合并重采样各路 PCM，写入 Quarbor Virtual Microphone。', ['src-tauri/native/devices/xiaomi_remote/macos_audio.m:1098', rust + 'windows_vmic/mod.rs:164']]
+    ].map(([id, name, sub, text, sources], index) => ({ id, name, sub, text, sources, layer: Math.floor(index / 4), column: index % 4 }))
+    const byId = Object.fromEntries(modules.map(node => [node.id, node]))
+    const edges = [
+      ['ui', 'host', '通过 invoke 提交配置'], ['host', 'store', '保存应用设置'], ['host', 'cloud', '经 Rust 客户端请求 Relay'],
+      ['host', 'mapping', '更新设备实例与全局开关'], ['host', 'pointer', '应用鼠标设置'], ['mapping', 'store', '保存设备实例'],
+      ['mouse', 'pointer', '捕获鼠标事件'], ['hid', 'mapping', '按描述符解码报告'], ['phone', 'mobile', '已配对会话通过 WSS 发送指令'], ['voice', 'audio', '接收 ATVV 音频包'],
+      ['pointer', 'overlay', '触发浮窗行为'], ['pointer', 'actions', '执行鼠标映射'], ['mapping', 'overlay', '触发浮窗行为'], ['mapping', 'actions', '调度按键行为'],
+      ['mobile', 'actions', '注入键鼠或执行行为'], ['mobile', 'mic', '仅 Windows：转发手机 PCM'], ['audio', 'mic', '输出 PCM'], ['mic', 'app', '应用选用虚拟麦克风']
+    ]
+    const views = [
+      ['全景', '系统全景', 'Axonkey 在本机把设备输入转换成系统动作。按键和语音走不同通道，断网后仍可使用本地映射。'],
+      ['按键映射', '从按键到动作', '以遥控器单击为例。编辑时由工作台下发配置；按键触发后，原生服务直接处理，不需要前端逐次决策。', ['hid', 'mapping', 'actions'], '设备发送 HID 报告'],
+      ['鼠标操作', '从鼠标到浮窗', '以鼠标侧键绑定快捷浮窗为例。普通快捷键映射则由鼠标服务直接交给系统动作后端。', ['mouse', 'pointer', 'overlay'], '按下已配置的侧键'],
+      ['手机控制', '从手机到桌面', '手机与桌面配对后，在局域网内直接通信。这里展示点按手机面板执行电脑快捷键的路径。', ['phone', 'mobile', 'actions'], '点按手机上的面板按钮'],
+      ['语音转发', '从收音到录音', '以 RC003 为例。音频经过解码后进入虚拟麦克风，最终由输入法或录音软件读取。', ['voice', 'audio', 'mic', 'app'], '遥控器开始采集语音'],
+      ['配置同步', '本地保存与云端同步', '工作台通过 Tauri 保存本机设置。登录后，手动同步或开启自动同步才会上传配置。Relay 不直接读取本机文件。', ['ui', 'host', 'store', 'cloud'], '编辑配置或请求同步']
+    ]
+    const folders = [
+      ['桌面界面', 'src/app/AppController.tsx:245', 'React 页面、设备工作区与配置编辑。'],
+      ['原生运行时', rust + 'lib.rs:2501', 'Tauri 命令、输入、音频与平台适配。'],
+      ['命令行', rust + 'bin/axonkey-cli.rs:127', '常规请求经文件 IPC 交给桌面端；capture 单独处理。'],
+      ['设备协议', 'public/device-descriptors/', '内置 SVG 同时描述外观、输入区和报告布局。'],
+      ['固件与工具', 'tools/', 'K18、G17 Touch 固件、遥控器桥接和诊断工具。'],
+      ['官网与更新', 'website/index.html:18', '独立官网链接到 GitHub Releases。桌面更新按主版本查询清单。'],
+      ['更新检查', rust + 'release_update.rs:19', 'Tauri Updater 负责检查与安装。'],
+      ['架构决策', 'docs/adr/README.md:1', '设备、平台与数据兼容性的设计取舍。']
+    ]
+
+    let view = 0
+    let focusId = null
+    let paused = matchMedia('(prefers-reduced-motion: reduce)').matches
+    const scene = select('#scene')
+    const stage = select('#stage')
+    const details = select('#details')
+    const tabBar = select('nav')
+    const initial = { yaw: .24, pitch: .45, zoom: 1, panX: 0, panY: 0 }
+    const camera = { ...initial }
+
+    function sourceLink(source) {
+      const [path, line] = source.split(':')
+      const url = `${repo}/${line ? 'blob' : 'tree'}/${revision}/${path}${line ? '#L' + line : ''}`
+      return `<a class="source" target="_blank" rel="noopener" href="${url}"><span>${source.replaceAll('/', '/<wbr>')}</span>${icon('link')}</a>`
+    }
+
+    function item(id, title, subtitle, badge, tone) {
+      return `<button class="item" data-id="${id}"><span class="num" style="--tone:${tone}">${badge}</span><span><strong>${title}</strong><small>${subtitle}</small></span>${icon('arrow')}</button>`
+    }
+
+    function renderDetails() {
+      const [label, title, text, path, start] = views[view]
+      const node = byId[focusId]
+      const layer = layers[node?.layer]
+      const back = `<button class="tag" data-back>${icon('back')}返回${label}</button>`
+      const eyebrow = node ? `${back}<div class="rule"></div><div class="row micro" style="color:${layer[2]}">0${node.layer + 1} · ${layer[0]}</div>` : `<div class="row micro">${view ? 'Path / 0' + view : 'Architecture'}</div>`
+      let html = `${eyebrow}<h2>${node?.name ?? title}</h2><p>${node?.text ?? text}</p>`
+      if (node) {
+        html += '<h3>直接关联</h3>'
+        for (const [from, to, relation] of edges) {
+          if (from !== focusId && to !== focusId) continue
+          const next = byId[from === focusId ? to : from]
+          html += item(next.id, `${byId[from].name} → ${byId[to].name}`, relation, icon(next.id), layers[next.layer][2])
+        }
+        html += '<h3>源码与文档 · a3138a5</h3>' + node.sources.map(sourceLink).join('')
+      } else if (path) {
+        html += `<h3>${view === 5 ? '两个去向' : '沿途模块'}</h3>`
+        path.forEach((id, index) => {
+          const current = byId[id]
+          const step = edges.find(([from, to]) => path.includes(from) && to === id)
+          const badge = view === 5 && index > 1 ? (index === 2 ? '3A' : '3B') : '0' + (index + 1)
+          html += item(id, current.name, step?.[2] ?? start, badge, layers[current.layer][2])
+        })
+        html += `<div class="rule"></div><button class="tag" data-overview>${icon('back')}返回全景</button>`
+      } else {
+        html += '<h3>按层浏览</h3>' + layers.map(([name, note, tone], index) => item('layer' + index, name, note, '0' + (index + 1), tone)).join('')
+        html += '<div class="rule"></div><p>四层表示职责分组。箭头标出主要流向，虚线表示配置或可选路径。</p>'
+      }
+      details.innerHTML = html
+      details.scrollTop = 0
+    }
+
+    function showNode(id) {
+      focusId = id
+      renderDetails()
+      draw()
+    }
+
+    function changeView(index) {
+      view = index
+      tabBar.querySelectorAll('button').forEach((button, position) => button.setAttribute('aria-pressed', index === position))
+      showNode(null)
+    }
+
+    function showLayer(index) {
+      const [name, note, tone] = layers[index]
+      focusId = 'layer' + index
+      details.innerHTML = `<button class="tag" data-back>${icon('back')}返回${views[view][0]}</button><div class="rule"></div>
+        <div class="row micro" style="color:${tone}">Layer / 0${index + 1}</div><h2>${name}</h2><p>${note}。</p><h3>本层模块</h3>` +
+        modules.filter(node => node.layer === index).map(node => item(node.id, node.name, node.sub, icon(node.id), tone)).join('')
+      details.scrollTop = 0
+      draw()
+    }
+
+    tabBar.innerHTML = views.map(([label]) => `<button>${label}</button>`).join('')
+    tabBar.onclick = event => {
+      const button = event.target.closest('button')
+      if (button) changeView([...tabBar.children].indexOf(button))
+    }
+    details.onclick = event => {
+      const button = event.target.closest('button')
+      if (!button) return
+      const id = button.dataset.id
+      if (id?.startsWith('layer')) showLayer(Number(id.slice(-1)))
+      else if (id) showNode(id)
+      else if (button.hasAttribute('data-overview')) changeView(0)
+      else showNode(null)
+    }
+    const dialog = select('dialog')
+    select('#folders').innerHTML = folders.map(([name, path, description]) => `<h3>${name}</h3><p>${description}</p>${sourceLink(path)}`).join('')
+    select('#index').onclick = () => dialog.showModal()
+    select('#close').onclick = () => dialog.close()
+
+    const spacing = 175
+    const floor = level => (1.5 - level) * spacing
+    const center = node => (node.column - 1.5) * 211 + 55
+    const polygon = (points, fill, stroke = 'none', extra = '') => `<polygon points="${points.join(' ')}" fill="${fill}" stroke="${stroke}" ${extra}/>`
+
+    function projection(yaw, pitch) {
+      const cos = Math.cos(yaw), sin = Math.sin(yaw)
+      const rise = Math.sin(pitch), height = Math.cos(pitch)
+      const point = (across, depth, up) => [across * cos - depth * sin, (across * sin + depth * cos) * rise - up * height]
+      const front = (across, depth, up) => `matrix(${cos} ${sin * rise} 0 ${height} ${point(across, depth, up).join(' ')})`
+      const top = up => `matrix(${cos} ${sin * rise} ${-sin} ${cos * rise} 0 ${-up * height})`
+      return { point, front, top }
+    }
+
+    function drawDeck(level, project, active) {
+      const { point, front, top } = project
+      const base = floor(level)
+      const [name, , tone, color] = layers[level]
+      const edge = camera.yaw > 0 ? 493 : -493
+      const side = [point(edge,-73,base), point(edge,73,base), point(edge,73,base-7), point(edge,-73,base-7)]
+      return `<g opacity="${active ? 1 : .23}">
+        ${polygon(side, color, tone, 'stroke-opacity=".45"')}
+        <g transform="${front(-493,73,base)}">
+          <rect width="986" height="7" fill="${color}" stroke="${tone}" stroke-opacity=".54"/>
+          <path d="M0 0H986" stroke="${tone}" stroke-width="1.6"/>
+          <path d="M14 3h63m6 0h7m6 0h7" stroke="${tone}" stroke-width="1.8"/>
+        </g>
+        <g transform="${top(base)}">
+          <rect x="-493" y="-73" width="986" height="146" fill="${color}" fill-opacity=".66" stroke="${tone}" stroke-opacity=".65"/>
+          <rect x="-493" y="-73" width="986" height="146" fill="url(#grid)"/>
+          <path d="M-482 -52v-10h16m931 0h16v10M-482 51v10h16m931 0h16V51" stroke="${tone}" fill="none" stroke-width="2"/>
+        </g>
+        <g transform="${front(-478,39,base + 60)}" fill="${tone}">
+          <text font-size="15" font-family="var(--mono)" letter-spacing="2" font-weight="600">0${level + 1}</text>
+          <text y="31" font-size="20" font-weight="600">${name}</text>
+        </g>
+      </g>`
+    }
+
+    function drawModule(node, project, active) {
+      const { front, top, point } = project
+      const across = center(node), base = floor(node.layer), roof = base + 66
+      const [, , tone, color] = layers[node.layer]
+      const sideX = across + (camera.yaw > 0 ? 87 : -87)
+      const side = [point(sideX,-42,base), point(sideX,42,base), point(sideX,42,roof), point(sideX,-42,roof)]
+      const selected = focusId === node.id
+      return `<g class="module${selected ? ' selected' : ''}" data-node="${node.id}" role="button" aria-label="${node.name}，${node.sub}" tabindex="0" opacity="${active ? 1 : .24}">
+        <g transform="${top(base)}"><rect x="${across-90}" y="-40" width="180" height="92" rx="5" fill="#020711" opacity=".72"/></g>
+        ${polygon(side, color, tone, 'stroke-opacity=".7"')}${polygon(side, '#040b1766')}
+        <g transform="${top(roof)}">
+          <rect x="${across-87}" y="-42" width="174" height="84" fill="${color}" stroke="${tone}" stroke-opacity=".85"/>
+          <rect x="${across-87}" y="-42" width="174" height="84" fill="url(#shine)"/>
+          <path d="M${across-75} -30h18m-18 0v17m150 27v16h-17" fill="none" stroke="${tone}" opacity=".5" stroke-width="2"/>
+          <g transform="translate(${across-21} -21) scale(1.75)" fill="none" stroke="${tone}" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[node.id]}"/></g>
+        </g>
+        <g transform="${front(across-87,42,roof)}">
+          <rect class="rim" width="174" height="66" fill="${color}" stroke="${tone}" stroke-opacity=".8"/>
+          <rect width="174" height="66" fill="url(#shade)"/>
+          <text x="87" y="28" font-size="20" text-anchor="middle" font-weight="600" fill="#f6faff">${node.name}</text>
+          <text x="87" y="51" font-size="14" text-anchor="middle" font-family="var(--mono)" fill="${tone}">${node.sub}</text>
+        </g>
+      </g>`
+    }
+
+    function drawEdge([from, to], project, highlight) {
+      const { point } = project
+      const source = byId[from], target = byId[to]
+      const start = center(source), end = center(target)
+      const base = floor(source.layer), dest = floor(target.layer)
+      const tone = layers[source.layer][2]
+      const optional = source.layer === 0 || target.layer === 0 || (from === 'mobile' && to === 'mic')
+      let points
+      if (from === 'host' && to === 'cloud') {
+        points = [point(start+33,-20,base+66),point(start+33,-20,base+113),point(end,-20,base+113),point(end,-20,base+66)]
+      } else if (base === dest) {
+        const offset = Math.sign(end - start) * 87
+        points = [point(start+offset,40,base+32),point(end-offset,40,base+32)]
+      } else if (Math.abs(source.layer - target.layer) === 2) {
+        const lane = from === 'mapping' ? 55 : -156
+        const sign = Math.sign(base - dest)
+        points = [point(start-sign*62,0,base - (sign === 1 ? 24 : -66)),point(lane,0,base - (sign === 1 ? 50 : -110)),
+          point(lane,0,dest + (sign === 1 ? 115 : -50)),point(end+Math.sign(lane-end)*65,0,dest + (sign === 1 ? 78 : -24))]
+      } else {
+        const offset = Math.sign(end - start) * 54
+        const middle = (base + dest + 65) / 2 + (from === 'mapping' && to === 'overlay' ? -9 : 0)
+        points = [point(start+offset,0,base-29),point(start+offset,0,middle),point(end-offset,0,middle),point(end-offset,0,dest+83)]
+      }
+      const last = points.at(-1), prev = points.at(-2)
+      const angle = Math.atan2(last[1]-prev[1], last[0]-prev[0]) * 180 / Math.PI
+      const line = `M${points.join(' L')}`
+      return `<g opacity="${highlight ? 1 : .79}" fill="${tone}" pointer-events="none">
+        <path d="${line}" stroke="#091220" fill="none" stroke-width="6"/>
+        <path d="${line}" stroke="${tone}" fill="none" stroke-width="${highlight ? 2.9 : 2}" ${optional ? 'stroke-dasharray="6 5"' : ''}/>
+        <path class="signal" d="${line}" stroke="#efffff" stroke-width="3.2" fill="none" pathLength="100" stroke-dasharray="6 94" stroke-linecap="round"/>
+        <circle cx="${points[0][0]}" cy="${points[0][1]}" r="3"/>
+        <path d="M0 0L-10 -5V5Z" transform="translate(${last.join(' ')}) rotate(${angle})"/>
+      </g>`
+    }
+
+    function draw() {
+      const { yaw, pitch, zoom, panX, panY } = camera
+      const project = projection(yaw, pitch)
+      const width = stage.clientWidth, height = stage.clientHeight
+      const far = Math.sign(yaw) || 1
+      const upper = Math.min(project.point(-far * 493, -73, floor(0) + 66)[1],
+        project.point(far > 0 ? -17.5 : 371.5, -20, floor(0) + 113)[1])
+      const lower = project.point(far * 493, 73, floor(3) - 7)[1]
+      const fit = Math.min(width / 1040, height / (lower - upper + 48))
+      const path = views[view][3]
+      const layer = focusId?.startsWith('layer') ? Number(focusId.slice(-1)) : null
+      const visible = edges.filter(([from, to]) => {
+        if (layer !== null) return byId[from].layer === layer && byId[to].layer === layer
+        if (focusId) return from === focusId || to === focusId
+        if (path) return path.includes(from) && path.includes(to)
+        if (from === 'host' && to === 'mapping') return true
+        if (from === 'mapping' && to === 'overlay') return false
+        return Math.abs(byId[from].layer - byId[to].layer) <= 1
+      })
+      const active = node => {
+        if (layer !== null) return node.layer === layer
+        if (focusId) return node.id === focusId || visible.some(edge => edge.slice(0,2).includes(node.id))
+        return !path || path.includes(node.id)
+      }
+      let content = ''
+      for (let level = 3; level >= 0; level--) {
+        const row = modules.filter(node => node.layer === level)
+        if (yaw < 0) row.reverse()
+        content += drawDeck(level, project, row.some(active))
+        content += row.map(node => drawModule(node, project, active(node))).join('')
+      }
+      content += visible.map(edge => drawEdge(edge, project, view || focusId)).join('')
+      const model = select('#model')
+      const focused = document.activeElement.dataset.node
+      model.setAttribute('transform', `translate(${width/2 + panX} ${height/2 + panY}) scale(${fit*zoom}) translate(0 ${-(upper+lower)/2})`)
+      model.innerHTML = content
+      if (focused) model.querySelector(`[data-node="${focused}"]`).focus({ preventScroll: true })
+      select('#zoom').textContent = `${Math.round(zoom*100)}%`
+    }
+
+    const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
+    function rotate(horizontal, vertical) {
+      camera.yaw = clamp(camera.yaw + horizontal, -.65, .65)
+      camera.pitch = clamp(camera.pitch + vertical, .19, .65)
+      draw()
+    }
+    function zoomBy(amount, offsetX = 0, offsetY = 0) {
+      const next = clamp(camera.zoom * amount, .65, 3)
+      const ratio = next / camera.zoom
+      camera.panX = offsetX + (camera.panX - offsetX) * ratio
+      camera.panY = offsetY + (camera.panY - offsetY) * ratio
+      camera.zoom = next
+      draw()
+    }
+    function reset() {
+      Object.assign(camera, initial)
+      draw()
+    }
+    function motion() {
+      const button = select('#motion')
+      scene.classList.toggle('still', paused)
+      button.innerHTML = icon(paused ? 'play' : 'pause')
+      button.title = paused ? '播放流向动画' : '暂停流向动画'
+      button.setAttribute('aria-label', button.title)
+    }
+    select('#in').onclick = () => zoomBy(1.2)
+    select('#out').onclick = () => zoomBy(1 / 1.2)
+    select('#reset').onclick = reset
+    select('#motion').onclick = () => { paused = !paused; motion() }
+    const full = select('#full')
+    full.hidden = !document.fullscreenEnabled
+    if (!document.fullscreenEnabled) full.style.display = 'none'
+    full.onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()
+    document.onfullscreenchange = () => {
+      full.title = document.fullscreenElement ? '退出全屏' : '进入全屏'
+      full.setAttribute('aria-label', full.title)
+      full.innerHTML = icon(document.fullscreenElement ? 'shrink' : 'expand')
+    }
+    const pointers = new Map()
+    let picked = null, moved = false
+    const distance = () => {
+      const [first, second] = pointers.values()
+      return Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY)
+    }
+    stage.onpointerdown = event => {
+      stage.setPointerCapture(event.pointerId)
+      pointers.set(event.pointerId, event)
+      picked = event.target.closest('[data-node]')?.dataset.node
+      moved = pointers.size > 1
+    }
+    stage.onpointermove = event => {
+      const previous = pointers.get(event.pointerId)
+      if (!previous) return
+      const dx = event.clientX - previous.clientX, dy = event.clientY - previous.clientY
+      if (!moved && Math.hypot(dx, dy) < 4) return
+      moved = true
+      const pinch = pointers.size === 2 ? distance() : 0
+      pointers.set(event.pointerId, event)
+      if (pinch) zoomBy(distance() / pinch)
+      else if (event.shiftKey || event.buttons === 2 || (event.pointerType === 'touch' && camera.zoom > 1.1)) {
+        camera.panX += dx
+        camera.panY += dy
+        draw()
+      } else rotate(dx * .004, dy * .003)
+    }
+    stage.onpointerup = event => {
+      pointers.delete(event.pointerId)
+      if (!moved && event.button === 0) showNode(picked === focusId ? null : picked ?? null)
+    }
+    stage.onpointercancel = event => pointers.delete(event.pointerId)
+    stage.oncontextmenu = event => event.preventDefault()
+    stage.addEventListener('wheel', event => {
+      event.preventDefault()
+      const rect = stage.getBoundingClientRect()
+      zoomBy(Math.exp(-event.deltaY * .002), event.clientX - rect.left - rect.width/2, event.clientY - rect.top - rect.height/2)
+    }, { passive: false })
+    scene.onkeydown = event => {
+      const key = event.key, id = event.target.dataset.node
+      if (id && (key === 'Enter' || key === ' ')) showNode(id)
+      else if (key === 'ArrowLeft') rotate(-.08, 0)
+      else if (key === 'ArrowRight') rotate(.08, 0)
+      else if (key === 'ArrowDown') rotate(0, .06)
+      else if (key === 'ArrowUp') rotate(0, -.06)
+      else if (key === '-' || key === '+') zoomBy(key === '-' ? 1/1.2 : 1.2)
+      else if (key === '0') reset()
+      else if (key === 'Escape') showNode(null)
+      else return
+      event.preventDefault()
+    }
+    new ResizeObserver(draw).observe(stage)
+    motion()
+    changeView(0)
+  </script>
+  </script>
+</body>
+</html>

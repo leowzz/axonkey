@@ -1,5 +1,7 @@
 # Architecture
 
+[交互式 3D 架构图](architecture-3d.html)（下载后用浏览器打开，基于 v1.9.27 的源码快照）。
+
 See the [architecture decision records](adr/README.md) for the trade-offs behind
 long-lived design choices.
 
@@ -11,8 +13,8 @@ below describe the RC003 integration.
 Issue #58 的内置设备描述实现见 [SVG 设备描述协议](DEVICE_DESCRIPTOR_SVG.md)。SVG
 描述设备类型、报告布局和能力；实例绑定、平台权限、驱动句柄、用户映射及语音后端仍由应用管理。
 
-手机等网络来源、连续触摸和独立音频流的拟议边界见[设备输入源设计](DEVICE_INPUT_SOURCES.md)
-及 [ADR 0003](adr/0003-transport-independent-device-input.md)。它们尚未实施；下面仍描述现有运行链路。
+手机端已通过 [Mobile Host](../src-tauri/src/mobile_host/mod.rs) 接入，见[手机协议](MOBILE_PROTOCOL_V1.md)。
+统一输入源抽象仍是[设计提案](adr/0003-transport-independent-device-input.md)；下面以 RC003 为例。
 
 ```text
 Windows
