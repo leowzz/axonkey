@@ -57,7 +57,7 @@
     stroke-width: 0.8px;
   }
   .remote-key.mapped .remote-key-surface {
-    fill: rgb(37 99 235 / 4.5%);
+    fill: rgb(37 99 235 / 6%);
   }
   .remote-key.warning:not(.selected):not(:is(.pressed, .keyboard-pressed, .pointer-pressed)) .remote-key-halo {
     stroke: rgb(245 158 11 / 26%);
