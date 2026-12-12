@@ -662,7 +662,7 @@ function createUiHarness({ native = false, storage, invokeImpl } = {}) {
     },
   })
   function compile(path, imports = {}) {
-    const resolveFileRequire = createFileRequire(path, require)
+    const resolveFileRequire = createFileRequire(path, require, target => compile(target, imports))
     const source = ts.transpileModule(
       readFileSync(path, 'utf8').replaceAll('import.meta.url', JSON.stringify(`file://${process.cwd()}/${path}`)),
       {

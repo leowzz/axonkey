@@ -23,12 +23,18 @@ export function resolveRelativeModule(fromFile, specifier) {
   return base
 }
 
-export function createFileRequire(fromFile, fallbackRequire) {
+export function createFileRequire(fromFile, fallbackRequire, compileModule) {
   const localRequire = createRequire(resolve(fromFile))
   return specifier => {
     if (specifier.endsWith('.css')) return {}
     if (specifier.endsWith('.svg')) return { default: specifier }
-    if (specifier.startsWith('.')) return localRequire(resolveRelativeModule(fromFile, specifier))
+    if (specifier.startsWith('.')) {
+      const target = resolveRelativeModule(fromFile, specifier)
+      if (compileModule && (target.endsWith('.tsx') || (specifier.startsWith('./') && target.endsWith('.ts')))) {
+        return compileModule(target)
+      }
+      return localRequire(target)
+    }
     return fallbackRequire ? fallbackRequire(specifier) : localRequire(specifier)
   }
 }

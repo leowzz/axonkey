@@ -66,7 +66,7 @@ test('macOS build embeds packages and requires Installer signing for signed rele
 })
 
 test('runtime installation and forwarding do not reference the reference repository', () => {
-  const backend = read('src-tauri/src/lib.rs')
+  const backend = `${read('src-tauri/src/lib.rs')}\n${read('src-tauri/src/commands/driver.rs')}`
   const nativeAudio = read('src-tauri/native/devices/xiaomi_remote/macos_audio.m')
   assert.match(backend, /\/usr\/sbin\/installer -pkg/)
   assert.match(nativeAudio, /AB5E0003-5A21-4F05-BC7D-AF01F617B664/)

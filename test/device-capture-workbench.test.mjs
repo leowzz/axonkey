@@ -120,7 +120,7 @@ function createCaptureHarness({ invokeImpl, saveDialogImpl, native = true } = {}
   }
 
   function evalModule(path, extraImports = {}) {
-    const resolveFileRequire = createFileRequire(path, require)
+    const resolveFileRequire = createFileRequire(path, require, target => evalModule(target, extraImports))
     const code = transpileTsFile(path)
     const module = { exports: {} }
     vm.runInNewContext(code, {

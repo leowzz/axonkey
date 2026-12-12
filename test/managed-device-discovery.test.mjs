@@ -13,7 +13,7 @@ import { createFileRequire } from './helpers/resolve-compiled-require.mjs'
 const require = createRequire(import.meta.url)
 const text = node => typeof node === 'string' ? node : (Array.isArray(node) ? node : node?.children ?? []).map(text).join('')
 function compile(path, imports = {}, globals = {}) {
-  const resolveFileRequire = createFileRequire(path, require)
+  const resolveFileRequire = createFileRequire(path, require, target => compile(target, imports, globals))
   const source = ts.transpileModule(readFileSync(path, 'utf8').replaceAll('import.meta.url', JSON.stringify(`file://${process.cwd()}/${path}`)), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX },
   }).outputText

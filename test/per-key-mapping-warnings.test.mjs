@@ -29,6 +29,9 @@ function compile(file, stubs = {}, globals = {}) {
   const module = { exports: {} }
   const localRequire = id => {
     if (id in stubs) return stubs[id]
+    if (id === './DeviceInfoPanel') return compile('src/devices/integration/DeviceInfoPanel.tsx', stubs, globals)
+    if (id === './useVoiceAmplitude') return compile('src/devices/integration/useVoiceAmplitude.ts', stubs, globals)
+    if (id === './useInstanceMappingState') return compile('src/devices/integration/useInstanceMappingState.ts', stubs, globals)
     if (id === 'react') return React
     if (id === 'react/jsx-runtime') return require('react/jsx-runtime')
     if (id === 'lucide-react') return require('lucide-react')

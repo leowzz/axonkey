@@ -30,7 +30,7 @@ function load(file) {
   const localRequire = name => {
     if (name === 'react-dom') return { createPortal: node => node }
     if (name === './WorkflowStepDialog') return { WorkflowStepDialog: props => React.createElement('profile-confirm', props, props.children) }
-    if (name === '../clipboard') return { readClipboardText: () => clipboardRead() }
+    if (name === '../clipboard' || name === '../../clipboard') return { readClipboardText: () => clipboardRead() }
     if (name === '@tauri-apps/plugin-clipboard-manager') return nativeClipboard
     if (name === '@tauri-apps/api/webviewWindow') return {
       getCurrentWebviewWindow: () => ({
