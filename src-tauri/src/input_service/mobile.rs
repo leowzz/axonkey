@@ -4,8 +4,116 @@ use super::{
 };
 use std::collections::HashMap;
 use std::sync::Mutex;
+#[cfg(windows)]
+use std::sync::{mpsc, OnceLock};
+#[cfg(windows)]
+use std::time::{Duration, Instant};
 
 const MAX_PRESS_ID_BYTES: usize = 128;
+const MAX_MOTION_DELTA: f64 = 4096.0;
+#[cfg(windows)]
+const MAX_DELAY_MS: u64 = 10_000;
+#[cfg(windows)]
+const MAX_SCHEDULED_DELAYS: usize = 64;
+
+#[cfg(windows)]
+struct DelayedSequence {
+    wake_at: Instant,
+    remaining: Vec<NativeBehavior>,
+    index: usize,
+}
+
+#[cfg(windows)]
+fn execute_single_windows_behavior(behavior: &NativeBehavior) -> Result<(), String> {
+    #[cfg(not(test))]
+    if super::mobile_quarbor::try_execute_behavior(behavior) {
+        return Ok(());
+    }
+    super::windows::try_execute_mouse_behavior(behavior, 0)
+}
+
+#[cfg(windows)]
+fn delay_scheduler() -> &'static mpsc::SyncSender<DelayedSequence> {
+    static SCHEDULER: OnceLock<mpsc::SyncSender<DelayedSequence>> = OnceLock::new();
+    SCHEDULER.get_or_init(|| {
+        let (tx, rx) = mpsc::sync_channel::<DelayedSequence>(MAX_SCHEDULED_DELAYS);
+        let _ = std::thread::Builder::new()
+            .name("axonkey-mobile-delay".into())
+            .spawn(move || {
+                let mut pending: Vec<DelayedSequence> = Vec::new();
+                loop {
+                    let now = Instant::now();
+                    let mut i = 0;
+                    while i < pending.len() {
+                        if pending[i].wake_at <= now {
+                            let mut seq = pending.swap_remove(i);
+                            if let Some(next_wake) = run_delayed_sequence(&mut seq) {
+                                seq.wake_at = next_wake;
+                                pending.push(seq);
+                            }
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    let next_item = if let Some(earliest) = pending.iter().map(|s| s.wake_at).min()
+                    {
+                        let wait = earliest.saturating_duration_since(Instant::now());
+                        match rx.recv_timeout(wait) {
+                            Ok(item) => Some(item),
+                            Err(mpsc::RecvTimeoutError::Timeout) => None,
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        }
+                    } else {
+                        match rx.recv() {
+                            Ok(item) => Some(item),
+                            Err(_) => break,
+                        }
+                    };
+                    if let Some(item) = next_item {
+                        if pending.len() < MAX_SCHEDULED_DELAYS {
+                            pending.push(item);
+                        } else {
+                            log::warn!(
+                                target: "axonkey::mobile",
+                                "Mobile delay queue full; dropping delayed behavior sequence"
+                            );
+                        }
+                    }
+                }
+            });
+        tx
+    })
+}
+
+#[cfg(windows)]
+fn run_delayed_sequence(seq: &mut DelayedSequence) -> Option<Instant> {
+    while seq.index < seq.remaining.len() {
+        let behavior = &seq.remaining[seq.index];
+        seq.index += 1;
+        if !behavior.enabled() {
+            continue;
+        }
+        if let NativeBehavior::Delay { ms, .. } = behavior {
+            let clamped = (*ms).min(MAX_DELAY_MS);
+            if clamped > 0
+                && seq.remaining[seq.index..]
+                    .iter()
+                    .any(NativeBehavior::enabled)
+            {
+                return Some(Instant::now() + Duration::from_millis(clamped));
+            }
+            continue;
+        }
+        if let Err(err) = execute_single_windows_behavior(behavior) {
+            log::warn!(
+                target: "axonkey::mobile",
+                "Mobile delayed behavior failed: {err}"
+            );
+            return None;
+        }
+    }
+    None
+}
 
 #[derive(Default, Debug)]
 struct SessionAccumulators {
@@ -31,20 +139,28 @@ impl MobileInputBackend for SystemMobileBackend {
     fn execute_behaviors(&self, behaviors: &[NativeBehavior]) -> Result<(), String> {
         #[cfg(windows)]
         {
-            for behavior in behaviors {
+            for (index, behavior) in behaviors.iter().enumerate() {
                 if !behavior.enabled() {
                     continue;
                 }
                 match behavior {
                     NativeBehavior::Delay { ms, .. } => {
-                        std::thread::sleep(std::time::Duration::from_millis((*ms).min(10_000)));
+                        let clamped = (*ms).min(MAX_DELAY_MS);
+                        let rest = &behaviors[index + 1..];
+                        if clamped > 0 && rest.iter().any(NativeBehavior::enabled) {
+                            let seq = DelayedSequence {
+                                wake_at: Instant::now() + Duration::from_millis(clamped),
+                                remaining: rest.to_vec(),
+                                index: 0,
+                            };
+                            delay_scheduler()
+                                .try_send(seq)
+                                .map_err(|_| "移动端延时队列已满，请稍后重试".to_string())?;
+                            return Ok(());
+                        }
                     }
                     _ => {
-                        #[cfg(not(test))]
-                        if super::mobile_quarbor::try_execute_behavior(behavior) {
-                            continue;
-                        }
-                        super::windows::execute_mouse_behavior(behavior, 0);
+                        execute_single_windows_behavior(behavior)?;
                     }
                 }
             }
@@ -162,7 +278,6 @@ impl<B: MobileInputBackend> MobileInputController<B> {
     }
 
     pub fn execute_behaviors(&self, behaviors: &[NativeBehavior]) -> Result<(), String> {
-        let _guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         self.backend.execute_behaviors(behaviors)
     }
 
@@ -173,17 +288,25 @@ impl<B: MobileInputBackend> MobileInputController<B> {
         dy: f64,
         sensitivity: f64,
     ) -> Result<(), String> {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let acc = state.accumulators.entry(session_id.to_owned()).or_default();
-        acc.ptr_x += dx * sensitivity;
-        acc.ptr_y += dy * sensitivity;
-        let step_x = acc.ptr_x.trunc() as i32;
-        let step_y = acc.ptr_y.trunc() as i32;
-        if step_x == 0 && step_y == 0 {
-            return Ok(());
+        if !dx.is_finite() || !dy.is_finite() || !sensitivity.is_finite() {
+            return Err("相对位移包含非有限浮点数".into());
         }
-        acc.ptr_x -= f64::from(step_x);
-        acc.ptr_y -= f64::from(step_y);
+        let scaled_dx = (dx * sensitivity).clamp(-MAX_MOTION_DELTA, MAX_MOTION_DELTA);
+        let scaled_dy = (dy * sensitivity).clamp(-MAX_MOTION_DELTA, MAX_MOTION_DELTA);
+        let (step_x, step_y) = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let acc = state.accumulators.entry(session_id.to_owned()).or_default();
+            acc.ptr_x = (acc.ptr_x + scaled_dx).clamp(-MAX_MOTION_DELTA, MAX_MOTION_DELTA);
+            acc.ptr_y = (acc.ptr_y + scaled_dy).clamp(-MAX_MOTION_DELTA, MAX_MOTION_DELTA);
+            let step_x = acc.ptr_x.trunc() as i32;
+            let step_y = acc.ptr_y.trunc() as i32;
+            if step_x == 0 && step_y == 0 {
+                return Ok(());
+            }
+            acc.ptr_x -= f64::from(step_x);
+            acc.ptr_y -= f64::from(step_y);
+            (step_x, step_y)
+        };
         self.backend.inject_relative_motion(step_x, step_y)
     }
 
@@ -191,10 +314,12 @@ impl<B: MobileInputBackend> MobileInputController<B> {
         if !u.is_finite() || !v.is_finite() {
             return Err("绝对坐标包含非有限浮点数".into());
         }
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(acc) = state.accumulators.get_mut(session_id) {
-            acc.ptr_x = 0.0;
-            acc.ptr_y = 0.0;
+        {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(acc) = state.accumulators.get_mut(session_id) {
+                acc.ptr_x = 0.0;
+                acc.ptr_y = 0.0;
+            }
         }
         let u_clamped = u.clamp(0.0, 1.0);
         let v_clamped = v.clamp(0.0, 1.0);
@@ -208,19 +333,31 @@ impl<B: MobileInputBackend> MobileInputController<B> {
         y: f64,
         sensitivity: f64,
     ) -> Result<(), String> {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let acc = state.accumulators.entry(session_id.to_owned()).or_default();
+        if !x.is_finite() || !y.is_finite() || !sensitivity.is_finite() {
+            return Err("滚轮位移包含非有限浮点数".into());
+        }
         // 120 = WHEEL_DELTA on Windows; scale logical units smoothly while preserving remainder.
-        acc.scroll_x += x * sensitivity * 12.0;
-        acc.scroll_y += y * sensitivity * 12.0;
-        let step_x = acc.scroll_x.trunc() as i32;
-        let step_y = acc.scroll_y.trunc() as i32;
+        let scaled_x = (x * sensitivity * 12.0).clamp(-MAX_MOTION_DELTA, MAX_MOTION_DELTA);
+        let scaled_y = (y * sensitivity * 12.0).clamp(-MAX_MOTION_DELTA, MAX_MOTION_DELTA);
+        let (step_x, step_y) = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let acc = state.accumulators.entry(session_id.to_owned()).or_default();
+            acc.scroll_x = (acc.scroll_x + scaled_x).clamp(-MAX_MOTION_DELTA, MAX_MOTION_DELTA);
+            acc.scroll_y = (acc.scroll_y + scaled_y).clamp(-MAX_MOTION_DELTA, MAX_MOTION_DELTA);
+            let step_x = acc.scroll_x.trunc() as i32;
+            let step_y = acc.scroll_y.trunc() as i32;
+            if step_y != 0 {
+                acc.scroll_y -= f64::from(step_y);
+            }
+            if step_x != 0 {
+                acc.scroll_x -= f64::from(step_x);
+            }
+            (step_x, step_y)
+        };
         if step_y != 0 {
-            acc.scroll_y -= f64::from(step_y);
             self.backend.inject_wheel(step_y, false)?;
         }
         if step_x != 0 {
-            acc.scroll_x -= f64::from(step_x);
             self.backend.inject_wheel(step_x, true)?;
         }
         Ok(())
@@ -306,7 +443,6 @@ impl<B: MobileInputBackend> MobileInputController<B> {
     }
 
     pub fn text_commit(&self, text: &str, paste_mode: bool, submit: bool) -> Result<(), String> {
-        let _guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut behaviors = Vec::with_capacity(2);
         if paste_mode {
             behaviors.push(NativeBehavior::Paste {
@@ -370,20 +506,33 @@ mod tests {
     #[derive(Default)]
     struct MockBackend {
         fail_key: Mutex<Option<String>>,
+        fail_behaviors: Mutex<Option<String>>,
         events: Mutex<Vec<(String, bool)>>,
+        motions: Mutex<Vec<(i32, i32)>>,
+        wheels: Mutex<Vec<(i32, bool)>>,
+        behaviors_executed: Mutex<Vec<NativeBehavior>>,
     }
 
     impl MobileInputBackend for MockBackend {
-        fn execute_behaviors(&self, _behaviors: &[NativeBehavior]) -> Result<(), String> {
+        fn execute_behaviors(&self, behaviors: &[NativeBehavior]) -> Result<(), String> {
+            if let Some(err) = self.fail_behaviors.lock().unwrap().clone() {
+                return Err(err);
+            }
+            self.behaviors_executed
+                .lock()
+                .unwrap()
+                .extend(behaviors.iter().cloned());
             Ok(())
         }
-        fn inject_relative_motion(&self, _dx: i32, _dy: i32) -> Result<(), String> {
+        fn inject_relative_motion(&self, dx: i32, dy: i32) -> Result<(), String> {
+            self.motions.lock().unwrap().push((dx, dy));
             Ok(())
         }
         fn inject_absolute_pointer(&self, _u: f64, _v: f64) -> Result<(), String> {
             Ok(())
         }
-        fn inject_wheel(&self, _delta: i32, _horizontal: bool) -> Result<(), String> {
+        fn inject_wheel(&self, delta: i32, horizontal: bool) -> Result<(), String> {
+            self.wheels.lock().unwrap().push((delta, horizontal));
             Ok(())
         }
         fn inject_mouse_button(&self, button: MouseButton, down: bool) -> Result<(), String> {
@@ -406,7 +555,7 @@ mod tests {
     fn failed_hold_rolls_back_lease_and_partial_presses() {
         let backend = MockBackend {
             fail_key: Mutex::new(Some("A".into())),
-            events: Mutex::new(Vec::new()),
+            ..Default::default()
         };
         let controller = MobileInputController::new(backend);
 
@@ -450,6 +599,60 @@ mod tests {
         assert_eq!(
             controller.state.lock().unwrap().ledger.held_count("s1"),
             MAX_LEASES_PER_OWNER
+        );
+    }
+
+    #[test]
+    fn pointer_motion_and_scroll_reject_non_finite_and_clamp_large_deltas() {
+        let controller = MobileInputController::new(MockBackend::default());
+
+        // Non-finite inputs must error without poisoning accumulators.
+        assert!(controller.pointer_motion("s1", f64::NAN, 1.0, 1.0).is_err());
+        assert!(controller
+            .pointer_motion("s1", 1.0, f64::INFINITY, 1.0)
+            .is_err());
+        assert!(controller
+            .pointer_motion("s1", 1.0, 1.0, f64::NEG_INFINITY)
+            .is_err());
+        assert!(controller.pointer_scroll("s1", f64::NAN, 1.0, 1.0).is_err());
+        assert!(controller
+            .pointer_scroll("s1", 0.0, f64::INFINITY, 1.0)
+            .is_err());
+
+        // Subsequent finite motion works normally (accumulator was not poisoned).
+        controller.pointer_motion("s1", 3.5, -2.5, 1.0).unwrap();
+        assert_eq!(*controller.backend.motions.lock().unwrap(), vec![(3, -2)]);
+
+        // Extreme finite values clamp cleanly to -4096..=4096.
+        controller
+            .pointer_motion("s1", 1_000_000.0, -1_000_000.0, 10.0)
+            .unwrap();
+        assert_eq!(
+            *controller.backend.motions.lock().unwrap(),
+            vec![(3, -2), (4096, -4096)]
+        );
+
+        controller
+            .pointer_scroll("s1", 50_000.0, -50_000.0, 10.0)
+            .unwrap();
+        assert_eq!(
+            *controller.backend.wheels.lock().unwrap(),
+            vec![(-4096, false), (4096, true)]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn text_commit_does_not_send_enter_when_clipboard_paste_fails() {
+        let controller = MobileInputController::default();
+        super::super::windows::take_test_keyboard_batches();
+        super::super::text_output::FAIL_NEXT_CLIPBOARD_WRITE
+            .with(|cell| *cell.borrow_mut() = Some("clipboard busy".into()));
+        let err = controller.text_commit("secret", true, true).unwrap_err();
+        assert!(err.contains("clipboard busy"));
+        assert!(
+            super::super::windows::take_test_keyboard_batches().is_empty(),
+            "Enter must not be sent when Paste fails"
         );
     }
 }

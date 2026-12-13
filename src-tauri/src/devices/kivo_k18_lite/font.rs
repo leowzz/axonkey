@@ -140,6 +140,7 @@ fn render_native_unicode_line(text: &str, out: &mut [u8]) -> bool {
 
 #[cfg(windows)]
 fn render_native_unicode_line(text: &str, out: &mut [u8]) -> bool {
+    use std::cell::RefCell;
     use windows::{
         core::w,
         Win32::{
@@ -149,95 +150,149 @@ fn render_native_unicode_line(text: &str, out: &mut [u8]) -> bool {
                 DrawTextW, GdiFlush, SelectObject, SetBkMode, SetTextColor, ANTIALIASED_QUALITY,
                 BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET,
                 DIB_RGB_COLORS, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, FW_MEDIUM,
-                OUT_DEFAULT_PRECIS, TRANSPARENT,
+                HBITMAP, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, TRANSPARENT,
             },
         },
     };
 
-    unsafe {
-        let dc = CreateCompatibleDC(None);
-        if dc.0.is_null() {
-            return false;
-        }
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: LINE_WIDTH as i32,
-                biHeight: -(LINE_HEIGHT as i32),
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut bits = std::ptr::null_mut();
-        let Ok(bitmap) = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0)
-        else {
-            let _ = DeleteDC(dc);
-            return false;
-        };
-        if bits.is_null() {
-            let _ = DeleteObject(bitmap.into());
-            let _ = DeleteDC(dc);
-            return false;
-        }
-        let pixel_bytes = LINE_WIDTH * LINE_HEIGHT * 4;
-        let pixels = std::slice::from_raw_parts_mut(bits.cast::<u8>(), pixel_bytes);
-        pixels.fill(0);
+    struct GdiLineContext {
+        dc: HDC,
+        bitmap: HBITMAP,
+        old_bmp: HGDIOBJ,
+        font: HFONT,
+        old_font: HGDIOBJ,
+        bits: *mut u8,
+        wide_buf: Vec<u16>,
+    }
 
-        let old_bmp = SelectObject(dc, bitmap.into());
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, COLORREF(0x00ff_ffff));
-        let font = CreateFontW(
-            -12,
-            0,
-            0,
-            0,
-            FW_MEDIUM.0 as i32,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS,
-            ANTIALIASED_QUALITY,
-            0,
-            w!("Microsoft YaHei UI"),
-        );
-        let old_font = SelectObject(dc, font.into());
-        let mut wide: Vec<u16> = text.encode_utf16().collect();
-        let mut rect = RECT {
-            left: X_PADDING as i32,
-            top: 0,
-            right: (LINE_WIDTH - X_PADDING) as i32,
-            bottom: LINE_HEIGHT as i32,
-        };
-        let _ = DrawTextW(
-            dc,
-            &mut wide,
-            &mut rect,
-            DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
-        );
-        let _ = GdiFlush();
-
-        for y in 0..LINE_HEIGHT {
-            for x in 0..LINE_WIDTH {
-                let idx = (y * LINE_WIDTH + x) * 4;
-                let lum = pixels[idx].max(pixels[idx + 1]).max(pixels[idx + 2]);
-                if lum >= 96 {
-                    set_pixel(out, x, y);
+    impl GdiLineContext {
+        fn new() -> Option<Self> {
+            unsafe {
+                let dc = CreateCompatibleDC(None);
+                if dc.0.is_null() {
+                    return None;
                 }
+                let info = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: LINE_WIDTH as i32,
+                        biHeight: -(LINE_HEIGHT as i32),
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB.0,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                let mut bits = std::ptr::null_mut();
+                let Ok(bitmap) =
+                    CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0)
+                else {
+                    let _ = DeleteDC(dc);
+                    return None;
+                };
+                if bits.is_null() {
+                    let _ = DeleteObject(bitmap.into());
+                    let _ = DeleteDC(dc);
+                    return None;
+                }
+                let old_bmp = SelectObject(dc, bitmap.into());
+                SetBkMode(dc, TRANSPARENT);
+                SetTextColor(dc, COLORREF(0x00ff_ffff));
+                let font = CreateFontW(
+                    -12,
+                    0,
+                    0,
+                    0,
+                    FW_MEDIUM.0 as i32,
+                    0,
+                    0,
+                    0,
+                    DEFAULT_CHARSET,
+                    OUT_DEFAULT_PRECIS,
+                    CLIP_DEFAULT_PRECIS,
+                    ANTIALIASED_QUALITY,
+                    0,
+                    w!("Microsoft YaHei UI"),
+                );
+                if font.0.is_null() {
+                    SelectObject(dc, old_bmp);
+                    let _ = DeleteObject(bitmap.into());
+                    let _ = DeleteDC(dc);
+                    return None;
+                }
+                let old_font = SelectObject(dc, font.into());
+                Some(Self {
+                    dc,
+                    bitmap,
+                    old_bmp,
+                    font,
+                    old_font,
+                    bits: bits.cast::<u8>(),
+                    wide_buf: Vec::with_capacity(64),
+                })
             }
         }
 
-        SelectObject(dc, old_font);
-        let _ = DeleteObject(font.into());
-        SelectObject(dc, old_bmp);
-        let _ = DeleteObject(bitmap.into());
-        let _ = DeleteDC(dc);
-        true
+        fn render(&mut self, text: &str, out: &mut [u8]) -> bool {
+            unsafe {
+                let pixel_bytes = LINE_WIDTH * LINE_HEIGHT * 4;
+                let pixels = std::slice::from_raw_parts_mut(self.bits, pixel_bytes);
+                pixels.fill(0);
+
+                self.wide_buf.clear();
+                self.wide_buf.extend(text.encode_utf16());
+                let mut rect = RECT {
+                    left: X_PADDING as i32,
+                    top: 0,
+                    right: (LINE_WIDTH - X_PADDING) as i32,
+                    bottom: LINE_HEIGHT as i32,
+                };
+                let _ = DrawTextW(
+                    self.dc,
+                    &mut self.wide_buf,
+                    &mut rect,
+                    DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
+                );
+                let _ = GdiFlush();
+
+                for y in 0..LINE_HEIGHT {
+                    for x in 0..LINE_WIDTH {
+                        let idx = (y * LINE_WIDTH + x) * 4;
+                        let lum = pixels[idx].max(pixels[idx + 1]).max(pixels[idx + 2]);
+                        if lum >= 96 {
+                            set_pixel(out, x, y);
+                        }
+                    }
+                }
+                true
+            }
+        }
     }
+
+    impl Drop for GdiLineContext {
+        fn drop(&mut self) {
+            unsafe {
+                SelectObject(self.dc, self.old_font);
+                let _ = DeleteObject(self.font.into());
+                SelectObject(self.dc, self.old_bmp);
+                let _ = DeleteObject(self.bitmap.into());
+                let _ = DeleteDC(self.dc);
+            }
+        }
+    }
+
+    thread_local! {
+        static GDI_CONTEXT: RefCell<Option<GdiLineContext>> = const { RefCell::new(None) };
+    }
+
+    GDI_CONTEXT.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        if guard.is_none() {
+            *guard = GdiLineContext::new();
+        }
+        guard.as_mut().is_some_and(|ctx| ctx.render(text, out))
+    })
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]

@@ -59,11 +59,19 @@ enum Stage {
     Reports,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct NegotiatedReportIds {
+    keyboard: u8,
+    media: u8,
+    mouse: u8,
+}
+
 pub(super) struct Client {
     pipe: Option<NamedPipeClient>,
     instance_id: String,
     stage: Stage,
     report_ids: [u8; 32],
+    negotiated_report_ids: NegotiatedReportIds,
     frame: Box<[u8; MAX_MESSAGE + 4]>,
     offset: usize,
     target: usize,
@@ -98,13 +106,18 @@ fn physical_output_command(data: &[u8]) -> proto::client_message::Body {
     })
 }
 
-fn synthetic_usage_supported(page: u16, usage: u16, report_ids: &[u8; 32]) -> bool {
-    let report_id: usize = match page {
+fn synthetic_usage_supported(
+    page: u16,
+    usage: u16,
+    negotiated: NegotiatedReportIds,
+    report_ids: &[u8; 32],
+) -> bool {
+    let report_id: u8 = match page {
         0x07 if (0x04..=0xA4).contains(&usage)
             || (0xB0..=0xDD).contains(&usage)
             || (0xE0..=0xE7).contains(&usage) =>
         {
-            1
+            negotiated.keyboard
         }
         0x0C if matches!(
             usage,
@@ -130,12 +143,12 @@ fn synthetic_usage_supported(page: u16, usage: u16, report_ids: &[u8; 32]) -> bo
                 | 0x022A
         ) =>
         {
-            2
+            negotiated.media
         }
-        0x09 if (1..=3).contains(&usage) => 3,
+        0x09 if (1..=3).contains(&usage) => negotiated.mouse,
         _ => return false,
     };
-    report_ids[report_id / 8] & (1 << (report_id % 8)) != 0
+    report_id != 0 && (report_ids[report_id as usize / 8] & (1 << (report_id % 8)) != 0)
 }
 
 fn invalid() -> io::Error {
@@ -152,6 +165,7 @@ fn pipe_runtime() -> io::Result<&'static Runtime> {
             Builder::new_multi_thread()
                 .worker_threads(1)
                 .enable_io()
+                .enable_time()
                 .thread_name("Axonkey Universal pipe IO")
                 .build()
         })
@@ -182,6 +196,7 @@ impl Client {
             instance_id: instance_id.into(),
             stage: Stage::Hello,
             report_ids: [0; 32],
+            negotiated_report_ids: NegotiatedReportIds::default(),
             frame: Box::new([0; MAX_MESSAGE + 4]),
             offset: 0,
             target: 4,
@@ -205,11 +220,13 @@ impl Client {
     pub fn supports_key(&self, page: u16, usage: u16) -> bool {
         self.ready()
             && self.key_injection
-            && synthetic_usage_supported(page, usage, &self.report_ids)
+            && synthetic_usage_supported(page, usage, self.negotiated_report_ids, &self.report_ids)
     }
 
     pub fn supports_mouse_move(&self) -> bool {
-        self.ready() && self.mouse_injection && synthetic_usage_supported(0x09, 1, &self.report_ids)
+        self.ready()
+            && self.mouse_injection
+            && synthetic_usage_supported(0x09, 1, self.negotiated_report_ids, &self.report_ids)
     }
 
     pub fn send_key(&mut self, page: u16, usage: u16, down: bool) -> io::Result<u64> {
@@ -371,9 +388,59 @@ impl Client {
         self.pending
             .push_back((request_id, Instant::now(), description));
         self.flush().inspect_err(|_| {
-            self.pipe = None;
+            self.reset_transport();
         })?;
         Ok(request_id)
+    }
+
+    fn reset_transport(&mut self) {
+        self.pipe = None;
+        self.frame.fill(0);
+        self.offset = 0;
+        self.target = 4;
+        self.started = None;
+        self.outgoing.clear();
+        self.pending.clear();
+    }
+
+    /// Flush outbound frames without reading from the pipe so shared writers
+    /// never steal interleaved physical HID reports.
+    pub fn flush_outgoing(&mut self) -> io::Result<()> {
+        self.flush().inspect_err(|_| {
+            self.reset_transport();
+        })
+    }
+
+    /// Wait until the pipe becomes readable, an optional notifier fires, or `timeout` elapses.
+    pub fn wait_readable(&self, timeout: Duration, wake: Option<&tokio::sync::Notify>) {
+        if timeout.is_zero() {
+            return;
+        }
+        let Some(pipe) = self.pipe.as_ref() else {
+            return;
+        };
+        if tokio::runtime::Handle::try_current().is_ok() {
+            std::thread::sleep(timeout.min(Duration::from_millis(2)));
+            return;
+        }
+        let Ok(runtime) = pipe_runtime() else {
+            std::thread::sleep(timeout.min(Duration::from_millis(8)));
+            return;
+        };
+        runtime.block_on(async {
+            match wake {
+                Some(notify) => {
+                    tokio::select! {
+                        _ = pipe.readable() => {}
+                        _ = notify.notified() => {}
+                        _ = tokio::time::sleep(timeout) => {}
+                    }
+                }
+                None => {
+                    let _ = tokio::time::timeout(timeout, pipe.readable()).await;
+                }
+            }
+        });
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -413,10 +480,7 @@ impl Client {
     pub fn poll(&mut self) -> io::Result<Option<Event>> {
         let result = self.flush().and_then(|_| self.poll_frame());
         if result.is_err() {
-            self.pipe = None;
-            self.frame.fill(0);
-            self.outgoing.clear();
-            self.pending.clear();
+            self.reset_transport();
         }
         result
     }
@@ -457,7 +521,12 @@ impl Client {
                 continue;
             }
             if self.target == 4 {
-                let size = u32::from_le_bytes(self.frame[..4].try_into().unwrap()) as usize;
+                let size = u32::from_le_bytes([
+                    self.frame[0],
+                    self.frame[1],
+                    self.frame[2],
+                    self.frame[3],
+                ]) as usize;
                 let max = self.max_payload.min(MAX_MESSAGE);
                 if !(1..=max).contains(&size) {
                     return Err(invalid());
@@ -529,6 +598,11 @@ impl Client {
                 self.report_ids[report_id as usize / 8] |= 1 << (report_id % 8);
             }
         }
+        self.negotiated_report_ids = NegotiatedReportIds {
+            keyboard: info.keyboard_report_id as u8,
+            media: info.media_report_id as u8,
+            mouse: info.mouse_report_id as u8,
+        };
         self.key_injection = info.supports_keysend;
         self.mouse_injection = info.supports_mouse_move;
         self.physical_write = info.supports_physical_write;
@@ -667,17 +741,144 @@ mod tests {
 
     #[test]
     fn recognizes_the_independent_output_usage_ranges() {
+        let negotiated = NegotiatedReportIds {
+            keyboard: 1,
+            media: 2,
+            mouse: 3,
+        };
         let mut report_ids = [0; 32];
         report_ids[0] = (1 << 1) | (1 << 2) | (1 << 3);
-        assert!(synthetic_usage_supported(0x07, 0x04, &report_ids));
-        assert!(synthetic_usage_supported(0x07, 0xE7, &report_ids));
-        assert!(synthetic_usage_supported(0x0C, 0x00E9, &report_ids));
-        assert!(synthetic_usage_supported(0x09, 0x0001, &report_ids));
-        assert!(synthetic_usage_supported(0x09, 0x0003, &report_ids));
-        assert!(!synthetic_usage_supported(0x09, 0x0004, &report_ids));
-        assert!(!synthetic_usage_supported(0x07, 0x00A5, &report_ids));
-        assert!(!synthetic_usage_supported(0x07, 0xF1, &report_ids));
-        assert!(!synthetic_usage_supported(0x0C, 0x0001, &report_ids));
+        assert!(synthetic_usage_supported(
+            0x07,
+            0x04,
+            negotiated,
+            &report_ids
+        ));
+        assert!(synthetic_usage_supported(
+            0x07,
+            0xE7,
+            negotiated,
+            &report_ids
+        ));
+        assert!(synthetic_usage_supported(
+            0x0C,
+            0x00E9,
+            negotiated,
+            &report_ids
+        ));
+        assert!(synthetic_usage_supported(
+            0x09,
+            0x0001,
+            negotiated,
+            &report_ids
+        ));
+        assert!(synthetic_usage_supported(
+            0x09,
+            0x0003,
+            negotiated,
+            &report_ids
+        ));
+        assert!(!synthetic_usage_supported(
+            0x09,
+            0x0004,
+            negotiated,
+            &report_ids
+        ));
+        assert!(!synthetic_usage_supported(
+            0x07,
+            0x00A5,
+            negotiated,
+            &report_ids
+        ));
+        assert!(!synthetic_usage_supported(
+            0x07,
+            0xF1,
+            negotiated,
+            &report_ids
+        ));
+        assert!(!synthetic_usage_supported(
+            0x0C,
+            0x0001,
+            negotiated,
+            &report_ids
+        ));
+    }
+
+    #[test]
+    fn honors_non_default_negotiated_report_ids() {
+        let negotiated = NegotiatedReportIds {
+            keyboard: 9,
+            media: 12,
+            mouse: 15,
+        };
+        let mut report_ids = [0; 32];
+        report_ids[9 / 8] |= 1 << (9 % 8);
+        report_ids[12 / 8] |= 1 << (12 % 8);
+        report_ids[15 / 8] |= 1 << (15 % 8);
+        assert!(synthetic_usage_supported(
+            0x07,
+            0x04,
+            negotiated,
+            &report_ids
+        ));
+        assert!(synthetic_usage_supported(
+            0x0C,
+            0x00E9,
+            negotiated,
+            &report_ids
+        ));
+        assert!(synthetic_usage_supported(
+            0x09,
+            0x0001,
+            negotiated,
+            &report_ids
+        ));
+
+        let missing_media = NegotiatedReportIds {
+            keyboard: 9,
+            media: 0,
+            mouse: 15,
+        };
+        assert!(!synthetic_usage_supported(
+            0x0C,
+            0x00E9,
+            missing_media,
+            &report_ids
+        ));
+    }
+
+    #[test]
+    fn reset_transport_clears_pipe_frame_outgoing_and_pending() {
+        let mut client = Client {
+            pipe: None,
+            instance_id: "test-instance".into(),
+            stage: Stage::Reports,
+            report_ids: [0; 32],
+            negotiated_report_ids: NegotiatedReportIds::default(),
+            frame: Box::new([0xAA; MAX_MESSAGE + 4]),
+            offset: 12,
+            target: 64,
+            started: Some(Instant::now()),
+            key_injection: true,
+            mouse_injection: true,
+            physical_write: false,
+            physical_write_max_bytes: 0,
+            physical_output_report_bytes: 0,
+            next_request: 3,
+            max_payload: MAX_MESSAGE,
+            outgoing: VecDeque::from([(vec![1, 2, 3, 4], 1)]),
+            pending: VecDeque::from([(2, Instant::now(), "SendKey".into())]),
+        };
+        assert!(client.has_pending_work());
+        client.reset_transport();
+        assert!(!client.ready());
+        assert!(!client.has_pending_work());
+        assert!(client.outgoing.is_empty());
+        assert!(client.pending.is_empty());
+        assert_eq!(client.offset, 0);
+        assert_eq!(client.target, 4);
+        assert!(client.started.is_none());
+        assert!(client.frame.iter().all(|&b| b == 0));
     }
 
     #[test]

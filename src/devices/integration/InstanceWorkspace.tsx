@@ -1,9 +1,21 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import {
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+} from 'react'
 import { createPortal } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
 import { ChevronDown, Info, RefreshCw, Settings2, TriangleAlert } from 'lucide-react'
 import type { MacPermissions, ManagedDriverAction, MappingEditorStyle, MappingInput, Platform } from '../../appTypes'
 import type { CatalogDeviceModel } from '../../cloud/deviceModelCatalog'
+import { AppErrorBoundary } from '../../components/AppErrorBoundary'
 import { ApplicationProfileToolbar } from '../../components/ApplicationProfileToolbar'
 import { BatteryIndicator } from '../../components/BatteryIndicator'
 import { BehaviorHistoryActions } from '../../components/BehaviorHistoryActions'
@@ -18,7 +30,6 @@ import { ProfileSwitchConfirmDialog } from '../../components/ProfileSwitchConfir
 import { ProfileSwitchDeleteDialog } from '../../components/ProfileSwitchDeleteDialog'
 import { QuickOverlayConfigurator } from '../../components/QuickOverlayConfigurator'
 import { SettingsHelp } from '../../components/SettingsHelp'
-import { WorkflowAxonkey } from '../../components/WorkflowAxonkey'
 import { defaultWorkflowSplitRatio } from '../../components/workflowSplitLayout'
 import { getStoredDeviceInput, storeDeviceInput } from '../../deviceInputSelection'
 import { reportTencentEvent } from '../../telemetry'
@@ -64,6 +75,64 @@ import { useVoiceAmplitude } from './useVoiceAmplitude'
 const MobileDeviceConnectionCard = lazy(() =>
   import('../axonkey-mobile/MobileDeviceConnectionCard').then(mod => ({ default: mod.MobileDeviceConnectionCard })),
 )
+const WorkflowAxonkey = lazy(() =>
+  import('../../components/WorkflowAxonkey').then(mod => ({ default: mod.WorkflowAxonkey })),
+) as typeof import('../../components/WorkflowAxonkey').WorkflowAxonkey
+
+type InstanceVoiceStripProps = {
+  native: boolean
+  instanceId: string
+  recording: boolean
+  audioGainDb: number
+  canToggleRecording: boolean
+  onToggleRecording: () => void
+  disabled: boolean
+  idleLabel: string
+  title: string
+  showCalibrationButton: boolean
+  onOpenAudioCalibration: (instanceId: string) => void
+}
+
+const InstanceVoiceStrip = memo(function InstanceVoiceStrip({
+  native,
+  instanceId,
+  recording,
+  audioGainDb,
+  canToggleRecording,
+  onToggleRecording,
+  disabled,
+  idleLabel,
+  title,
+  showCalibrationButton,
+  onOpenAudioCalibration,
+}: InstanceVoiceStripProps) {
+  const { bars: voiceAmplitudes, tone: voiceTone } = useVoiceAmplitude(native, instanceId, recording, audioGainDb)
+  return (
+    <div className={`rail-voice-strip${recording ? ` is-recording tone-${voiceTone}` : ''}`}>
+      <DeviceRecordingStatus
+        recording={recording}
+        onToggle={canToggleRecording ? onToggleRecording : undefined}
+        disabled={disabled}
+        idleLabel={idleLabel}
+        title={title}
+        amplitudes={voiceAmplitudes}
+        levelTone={voiceTone}
+      />
+      {showCalibrationButton && (
+        <button
+          type="button"
+          className="managed-audio-calibration"
+          aria-label="校准音量"
+          disabled={!native}
+          title={!native ? '请在桌面应用中校准音量' : '校准音量'}
+          onClick={native ? () => onOpenAudioCalibration(instanceId) : undefined}
+        >
+          校准
+        </button>
+      )}
+    </div>
+  )
+})
 
 type Props = {
   mappingStyle: MappingEditorStyle
@@ -113,7 +182,10 @@ export function InstanceWorkspace({
   const singleLaneWorkspace = usesSingleLaneWorkspace(instance.kind)
   const voice = pkg.remoteView?.voice
   const voiceModes = voice?.triggerModes ?? []
-  const analogInputs = pkg.remoteView?.buttons.filter(button => button.kind === 'trigger') ?? []
+  const analogInputs = useMemo(
+    () => pkg.remoteView?.buttons.filter(button => button.kind === 'trigger') ?? [],
+    [pkg.remoteView?.buttons],
+  )
   const [splitRatio, setSplitRatio] = useState(defaultWorkflowSplitRatio)
   const MappingEditor = mappingStyle === 'legacy' ? LegacyMappingEditor : WorkflowAxonkey
   const [railMode, setRailMode] = useState<'diagram' | 'list'>('diagram')
@@ -186,12 +258,6 @@ export function InstanceWorkspace({
   const sonyMicSelected = instance.kind === 'rmfTx800c' && selectedInput.id === 'rmf-tx800c.voice'
   const status = controller.snapshot.runtime[instance.id]
   const recording = native && !!status?.recording
-  const { bars: voiceAmplitudes, tone: voiceTone } = useVoiceAmplitude(
-    native && Boolean(voice),
-    instance.id,
-    recording,
-    instance.audioGainDb ?? 0,
-  )
   const boundDevice = instance.binding
     ? controller.snapshot.discovered.find(device => device.id === instance.binding)
     : undefined
@@ -216,15 +282,23 @@ export function InstanceWorkspace({
       reportTencentEvent('voice_recording_start')
     recordingRef.current = { instanceId: instance.id, recording }
   }, [instance.id, status?.recording])
-  const availableDevices = controller.snapshot.discovered.filter(
-    device =>
-      deviceMatchesKind(device, instance.kind) &&
-      !controller.snapshot.store.instances.some(item => item.id !== instance.id && item.binding === device.id),
+  const availableDevices = useMemo(
+    () =>
+      controller.snapshot.discovered.filter(
+        device =>
+          deviceMatchesKind(device, instance.kind) &&
+          !controller.snapshot.store.instances.some(item => item.id !== instance.id && item.binding === device.id),
+      ),
+    [controller.snapshot.discovered, controller.snapshot.store.instances, instance.id, instance.kind],
   )
-  const update = (change: (item: DeviceInstance) => DeviceInstance) => {
-    void controller.update(instance.id, change).catch(() => {})
-  }
-  const toggleRecording = async () => {
+  const update = useCallback(
+    (change: (item: DeviceInstance) => DeviceInstance) =>
+      controller.update(instance.id, change).catch(error => {
+        onToast?.(`保存配置失败：${error instanceof Error ? error.message : String(error)}`)
+      }),
+    [controller, instance.id, onToast],
+  )
+  const toggleRecording = useCallback(async () => {
     setRecordingPending(true)
     try {
       await controller.toggleRecording(instance.id)
@@ -233,7 +307,7 @@ export function InstanceWorkspace({
     } finally {
       setRecordingPending(false)
     }
-  }
+  }, [controller, instance.id])
   const unbindDevice = () => {
     setPendingPhysicalAction('unbind')
     void onUnbindDevice(instance.id)
@@ -291,16 +365,19 @@ export function InstanceWorkspace({
     onToast,
   })
 
-  const mapped = Object.keys(activeBehaviors).filter(id =>
-    Object.values(activeBehaviors[id]).some(sequence => sequence.some(b => b.enabled)),
+  const mapped = useMemo(
+    () =>
+      Object.keys(activeBehaviors).filter(id =>
+        Object.values(activeBehaviors[id]).some(sequence => sequence.some(b => b.enabled)),
+      ),
+    [activeBehaviors],
   )
-  const overviewItems = buildRailOverviewItems(
-    pkg.inputs,
-    activeBehaviors,
-    platform,
-    pkg.remoteView?.buttons,
-    inputWarnings,
+  const overviewItems = useMemo(
+    () => buildRailOverviewItems(pkg.inputs, activeBehaviors, platform, pkg.remoteView?.buttons, inputWarnings),
+    [activeBehaviors, inputWarnings, pkg.inputs, pkg.remoteView?.buttons, platform],
   )
+  const configuredInputCount = useMemo(() => countConfiguredInputs(activeBehaviors, false), [activeBehaviors])
+  const quickProfiles = useMemo(() => instance.profiles.filter(item => item.quick), [instance.profiles])
   const diagramTabLabel = instance.kind === 'xboxBluetooth' ? '手柄' : singleLaneWorkspace ? '控制器' : '遥控器'
   const isNetworkDevice = isNetworkManagedKind(instance.kind)
   const showCalibrationButton =
@@ -368,15 +445,23 @@ export function InstanceWorkspace({
         onBindTrigger={(nextInputId, nextTrigger) => {
           const hadExisting =
             Boolean(nextInputId) && hasExistingNonQuickBehavior(permanentProfile, nextInputId, nextTrigger, profile.id)
-          update(item =>
-            bindQuickOverlayTrigger(item, profile.id, permanentProfile.id, nextInputId || null, nextTrigger),
-          )
-          if (!nextInputId) {
-            onToast?.('已解除快捷交互窗唤起按键')
-            return
-          }
-          const keyLabel = pkg.inputs.find(item => item.id === nextInputId)?.label ?? nextInputId
-          onToast?.(hadExisting ? `已将「${keyLabel}」切换为快捷交互窗唤起键` : `已绑定「${keyLabel}」唤起快捷交互窗`)
+          void controller
+            .update(instance.id, item =>
+              bindQuickOverlayTrigger(item, profile.id, permanentProfile.id, nextInputId || null, nextTrigger),
+            )
+            .then(() => {
+              if (!nextInputId) {
+                onToast?.('已解除快捷交互窗唤起按键')
+                return
+              }
+              const keyLabel = pkg.inputs.find(item => item.id === nextInputId)?.label ?? nextInputId
+              onToast?.(
+                hadExisting ? `已将「${keyLabel}」切换为快捷交互窗唤起键` : `已绑定「${keyLabel}」唤起快捷交互窗`,
+              )
+            })
+            .catch(error => {
+              onToast?.(`绑定唤起按键失败：${error instanceof Error ? error.message : String(error)}`)
+            })
         }}
         onTogglePromptMode={toggleQuickPromptMode}
         onRename={renameProfile}
@@ -385,7 +470,9 @@ export function InstanceWorkspace({
             .then(id => {
               if (id) setEditingQuickProfileId(id)
             })
-            .catch(() => {})
+            .catch(error => {
+              onToast?.(`复制快捷配置失败：${error instanceof Error ? error.message : String(error)}`)
+            })
         }}
         onDelete={deleteProfile}
         onClose={() => setEditingQuickProfileId(null)}
@@ -394,7 +481,6 @@ export function InstanceWorkspace({
     )
   }
 
-  const quickProfiles = instance.profiles.filter(item => item.quick)
   return (
     <div
       ref={workspaceRef}
@@ -448,7 +534,9 @@ export function InstanceWorkspace({
                   .then(id => {
                     if (id) setEditingQuickProfileId(id)
                   })
-                  .catch(() => {})
+                  .catch(error => {
+                    onToast?.(`创建快捷配置失败：${error instanceof Error ? error.message : String(error)}`)
+                  })
               }}
               quickProfileCount={quickProfiles.length}
               onOpenQuickOverlay={() => {
@@ -461,7 +549,9 @@ export function InstanceWorkspace({
                   .then(id => {
                     if (id) setEditingQuickProfileId(id)
                   })
-                  .catch(() => {})
+                  .catch(error => {
+                    onToast?.(`创建快捷配置失败：${error instanceof Error ? error.message : String(error)}`)
+                  })
               }}
               onOpenPresets={devicePresets.length > 0 ? () => setPresetDialogOpen(true) : undefined}
               onDuplicateProfile={() =>
@@ -633,45 +723,37 @@ export function InstanceWorkspace({
             </div>
           )}
           {voice && (
-            <div className={`rail-voice-strip${recording ? ` is-recording tone-${voiceTone}` : ''}`}>
-              <DeviceRecordingStatus
-                recording={recording}
-                onToggle={voice.engine === 'cmiot-a15.g7221' ? () => void toggleRecording() : undefined}
-                disabled={
-                  !native ||
-                  !instance.enabled ||
-                  (!informationAvailable && !isNetworkDevice) ||
-                  !ready ||
-                  recordingPending
-                }
-                idleLabel={standbyVoiceLabel}
-                title={voiceDeviceTitle}
-                amplitudes={voiceAmplitudes}
-                levelTone={voiceTone}
-              />
-              {showCalibrationButton && (
-                <button
-                  type="button"
-                  className="managed-audio-calibration"
-                  aria-label="校准音量"
-                  disabled={!native}
-                  title={!native ? '请在桌面应用中校准音量' : '校准音量'}
-                  onClick={native ? () => onOpenAudioCalibration(instance.id) : undefined}
-                >
-                  校准
-                </button>
-              )}
-            </div>
+            <InstanceVoiceStrip
+              native={native}
+              instanceId={instance.id}
+              recording={recording}
+              audioGainDb={instance.audioGainDb ?? 0}
+              canToggleRecording={voice.engine === 'cmiot-a15.g7221'}
+              onToggleRecording={() => void toggleRecording()}
+              disabled={
+                !native ||
+                !instance.enabled ||
+                (!informationAvailable && !isNetworkDevice) ||
+                !ready ||
+                recordingPending
+              }
+              idleLabel={standbyVoiceLabel}
+              title={voiceDeviceTitle}
+              showCalibrationButton={showCalibrationButton}
+              onOpenAudioCalibration={onOpenAudioCalibration}
+            />
           )}
           {instance.kind === 'axonkeyMobile' && (
-            <Suspense fallback={null}>
-              <MobileDeviceConnectionCard
-                native={native}
-                instanceId={instance.id}
-                controller={controller}
-                onToast={onToast}
-              />
-            </Suspense>
+            <AppErrorBoundary>
+              <Suspense fallback={null}>
+                <MobileDeviceConnectionCard
+                  native={native}
+                  instanceId={instance.id}
+                  controller={controller}
+                  onToast={onToast}
+                />
+              </Suspense>
+            </AppErrorBoundary>
           )}
         </aside>
         <MappingColumnSplitter panel="diagram" onResize={width => panelLayout.resize('diagram', width)} />
@@ -704,26 +786,23 @@ export function InstanceWorkspace({
               )}
             </div>
           )}
-          {!isScreenSelected &&
-            !profile.quick &&
-            countConfiguredInputs(activeBehaviors, false) === 0 &&
-            defaultPreset && (
-              <div className="preset-blank-banner" role="region" aria-label="预制配置建议">
-                <span>当前配置为空，可直接套用开箱方案快速上手。</span>
-                <div className="preset-blank-banner-actions">
-                  <button
-                    type="button"
-                    className="preset-blank-apply"
-                    onClick={() => applyPresetToCurrent(defaultPreset)}
-                  >
-                    一键套用「{defaultPreset.name}」
-                  </button>
-                  <button type="button" className="preset-blank-browse" onClick={() => setPresetDialogOpen(true)}>
-                    查看全部预制
-                  </button>
-                </div>
+          {!isScreenSelected && !profile.quick && configuredInputCount === 0 && defaultPreset && (
+            <div className="preset-blank-banner" role="region" aria-label="预制配置建议">
+              <span>当前配置为空，可直接套用开箱方案快速上手。</span>
+              <div className="preset-blank-banner-actions">
+                <button
+                  type="button"
+                  className="preset-blank-apply"
+                  onClick={() => applyPresetToCurrent(defaultPreset)}
+                >
+                  一键套用「{defaultPreset.name}」
+                </button>
+                <button type="button" className="preset-blank-browse" onClick={() => setPresetDialogOpen(true)}>
+                  查看全部预制
+                </button>
               </div>
-            )}
+            </div>
+          )}
           {isScreenSelected ? (
             <KivoScreenEditor
               instance={instance}
@@ -733,62 +812,66 @@ export function InstanceWorkspace({
               onUpdate={update}
             />
           ) : (
-            <MappingEditor
-              header={
-                <section className="key-picker">
-                  <div className="key-picker-head">
-                    <div className="key-picker-heading">
-                      <h2>{selectedInput.label}</h2>
-                      {sonyMicSelected ? (
-                        <span className="key-picker-voice-guidance">此键只报告点按，语音快捷键请配在「单击」</span>
-                      ) : (
-                        selectedInput.icon === 'mic' && (
-                          <span
-                            className="key-picker-voice-guidance"
-                            title="要按住说话，请将语音快捷键配在「单击」，「双击」「长按」留空。这样按下即保持、松开即释放；「长按」表示按住一段时间后触发行为。"
-                          >
-                            要按住说话，请将语音快捷键配在「单击」，「双击」「长按」留空
-                          </span>
-                        )
+            <AppErrorBoundary>
+              <Suspense fallback={null}>
+                <MappingEditor
+                  header={
+                    <section className="key-picker">
+                      <div className="key-picker-head">
+                        <div className="key-picker-heading">
+                          <h2>{selectedInput.label}</h2>
+                          {sonyMicSelected ? (
+                            <span className="key-picker-voice-guidance">此键只报告点按，语音快捷键请配在「单击」</span>
+                          ) : (
+                            selectedInput.icon === 'mic' && (
+                              <span
+                                className="key-picker-voice-guidance"
+                                title="要按住说话，请将语音快捷键配在「单击」，「双击」「长按」留空。这样按下即保持、松开即释放；「长按」表示按住一段时间后触发行为。"
+                              >
+                                要按住说话，请将语音快捷键配在「单击」，「双击」「长按」留空
+                              </span>
+                            )
+                          )}
+                        </div>
+                        <div className="key-picker-actions">
+                          <BehaviorHistoryActions
+                            canUndo={canUndo}
+                            canRedo={canRedo}
+                            onUndo={undoBehaviorChange}
+                            onRedo={redoBehaviorChange}
+                          />
+                        </div>
+                      </div>
+                      {inputWarnings[selected] && (
+                        <div className="key-picker-mapping-warning" role="status">
+                          <TriangleAlert size={14} aria-hidden="true" />
+                          <span>{inputWarnings[selected]}，已自动跳过无效项</span>
+                          {selectedHasDroppedItems && (
+                            <button type="button" onClick={() => cleanInvalidInput(selected)}>
+                              清理无效项
+                            </button>
+                          )}
+                        </div>
                       )}
-                    </div>
-                    <div className="key-picker-actions">
-                      <BehaviorHistoryActions
-                        canUndo={canUndo}
-                        canRedo={canRedo}
-                        onUndo={undoBehaviorChange}
-                        onRedo={redoBehaviorChange}
-                      />
-                    </div>
-                  </div>
-                  {inputWarnings[selected] && (
-                    <div className="key-picker-mapping-warning" role="status">
-                      <TriangleAlert size={14} aria-hidden="true" />
-                      <span>{inputWarnings[selected]}，已自动跳过无效项</span>
-                      {selectedHasDroppedItems && (
-                        <button type="button" onClick={() => cleanInvalidInput(selected)}>
-                          清理无效项
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </section>
-              }
-              splitRatio={splitRatio}
-              onSplitRatioChange={setSplitRatio}
-              platform={platform}
-              button={selectedInput}
-              sequences={activeBehaviors[selected] ?? emptyTriggers()}
-              libraryWidth={panelLayout.widths.library}
-              onLibraryWidthChange={width => panelLayout.resize('library', width)}
-              onChange={changeSequence}
-              onRequestProfileSwitch={(inputId, trigger, behavior, additionItemId) =>
-                setPendingSwitch({ inputId, trigger, behavior, additionItemId })
-              }
-              toolboxCategory={toolboxCategory}
-              onToolboxCategoryChange={setToolboxCategory}
-              quickOverlayContext={quickOverlayContext}
-            />
+                    </section>
+                  }
+                  splitRatio={splitRatio}
+                  onSplitRatioChange={setSplitRatio}
+                  platform={platform}
+                  button={selectedInput}
+                  sequences={activeBehaviors[selected] ?? emptyTriggers()}
+                  libraryWidth={panelLayout.widths.library}
+                  onLibraryWidthChange={width => panelLayout.resize('library', width)}
+                  onChange={changeSequence}
+                  onRequestProfileSwitch={(inputId, trigger, behavior, additionItemId) =>
+                    setPendingSwitch({ inputId, trigger, behavior, additionItemId })
+                  }
+                  toolboxCategory={toolboxCategory}
+                  onToolboxCategoryChange={setToolboxCategory}
+                  quickOverlayContext={quickOverlayContext}
+                />
+              </Suspense>
+            </AppErrorBoundary>
           )}
         </section>
       </div>

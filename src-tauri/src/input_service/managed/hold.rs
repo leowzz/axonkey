@@ -163,11 +163,7 @@ fn platform_chord(behavior: &NativeBehavior) -> Option<Vec<PlatformHoldKey>> {
     }
 }
 
-fn emit_platform_edges(edges: &[(PlatformHoldKey, bool)]) {
-    if edges.is_empty() {
-        return;
-    }
-    let _guard = output_lock();
+fn emit_platform_edges_locked(edges: &[(PlatformHoldKey, bool)]) {
     for &(ref key, down) in edges {
         #[cfg(target_os = "macos")]
         super::super::macos::post_managed_held_key(*key, down);
@@ -197,13 +193,18 @@ impl ManagedHolds {
         mapping: &TriggerBehaviors,
     ) -> HoldOutcome {
         if !down {
-            let released = self.pool.lock().unwrap().release(instance_id, input_key);
-            if let Some(edges) = released {
-                emit_platform_edges(&edges);
+            // Acquire output_lock() before self.pool so refcount updates and OS key
+            // injection are strictly ordered across concurrent disconnect/edge threads.
+            let _output = output_lock();
+            let mut pool = self.pool.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(edges) = pool.release(instance_id, input_key) {
+                emit_platform_edges_locked(&edges);
                 return HoldOutcome::Handled {
                     triggered_summary: None,
                 };
             }
+            drop(pool);
+            drop(_output);
             if hold_behavior(mapping).and_then(platform_chord).is_some() {
                 return HoldOutcome::Handled {
                     triggered_summary: None,
@@ -219,19 +220,27 @@ impl ManagedHolds {
             return HoldOutcome::PassToGestures;
         };
         let tokens = behavior_tokens(behavior);
-        let acquired = self.pool.lock().unwrap().press(
-            instance_id,
-            input_key,
-            chord,
-            tokens,
-            cfg!(target_os = "macos"),
-        );
-        if let Some((edges, summary)) = acquired {
+        let summary = {
+            let _output = output_lock();
+            let mut pool = self.pool.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((edges, summary)) = pool.press(
+                instance_id,
+                input_key,
+                chord,
+                tokens,
+                cfg!(target_os = "macos"),
+            ) {
+                emit_platform_edges_locked(&edges);
+                Some(summary)
+            } else {
+                None
+            }
+        };
+        if let Some(summary) = summary {
             crate::library_usage::record_trigger(
                 &format!("{instance_id}:{input_key}"),
                 &mapping.click_sources,
             );
-            emit_platform_edges(&edges);
             HoldOutcome::Handled {
                 triggered_summary: Some(summary),
             }
@@ -243,15 +252,17 @@ impl ManagedHolds {
     }
 
     pub fn release_instance(&self, instance_id: &str) {
-        let edges = self.pool.lock().unwrap().release_instance(instance_id);
-        emit_platform_edges(&edges);
+        let _output = output_lock();
+        let mut pool = self.pool.lock().unwrap_or_else(|e| e.into_inner());
+        let edges = pool.release_instance(instance_id);
+        emit_platform_edges_locked(&edges);
     }
 
     #[cfg(test)]
     pub fn has_leases_for_test(&self, instance_id: &str) -> bool {
         self.pool
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .leases
             .iter()
             .any(|lease| lease.instance_id == instance_id)
@@ -509,5 +520,43 @@ mod tests {
             ]
         );
         clear_managed_held_keys_for_test();
+    }
+
+    #[test]
+    fn managed_holds_acquires_output_lock_before_pool_mutation() {
+        let _serial = test_platform_hold_lock();
+        let holds = std::sync::Arc::new(ManagedHolds::default());
+        let mapping = parse_mapping(json!({"click": [{"type": "key", "key": "Shift"}]}));
+
+        // While output_lock() is held, try_edge() must block before mutating self.pool.
+        let guard = output_lock();
+        let holds_press = std::sync::Arc::clone(&holds);
+        let mapping_press = mapping.clone();
+        let press_thread = std::thread::spawn(move || {
+            holds_press.try_edge("inst-lock-order", "k01", true, &mapping_press);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(
+            !holds.has_leases_for_test("inst-lock-order"),
+            "pool must not be mutated before output_lock() is acquired"
+        );
+        drop(guard);
+        press_thread.join().unwrap();
+        assert!(holds.has_leases_for_test("inst-lock-order"));
+
+        // Likewise, release_instance() must wait for output_lock() before decrementing pool.
+        let guard = output_lock();
+        let holds_rel = std::sync::Arc::clone(&holds);
+        let rel_thread = std::thread::spawn(move || {
+            holds_rel.release_instance("inst-lock-order");
+        });
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(
+            holds.has_leases_for_test("inst-lock-order"),
+            "release_instance must not mutate pool before output_lock() is acquired"
+        );
+        drop(guard);
+        rel_thread.join().unwrap();
+        assert!(!holds.has_leases_for_test("inst-lock-order"));
     }
 }

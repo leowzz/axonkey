@@ -7,10 +7,16 @@ pub(crate) fn initialize(app: tauri::AppHandle) {
     let _ = APP.set(app);
 }
 
-pub(super) fn paste_with(text: &str, send_shortcut: impl FnOnce()) {
+pub(super) fn paste_with(text: &str, send_shortcut: impl FnOnce()) -> Result<(), String> {
     match write_clipboard(text) {
-        Ok(()) => send_shortcut(),
-        Err(error) => log::warn!(target: "axonkey::input", "Mapped paste failed: {error}"),
+        Ok(()) => {
+            send_shortcut();
+            Ok(())
+        }
+        Err(error) => {
+            log::warn!(target: "axonkey::input", "Mapped paste failed: {error}");
+            Err(error)
+        }
     }
 }
 
@@ -62,10 +68,39 @@ fn write_clipboard(text: &str) -> Result<(), String> {
 #[cfg(test)]
 thread_local! {
     pub(super) static CLIPBOARD: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    pub(super) static FAIL_NEXT_CLIPBOARD_WRITE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
 fn write_clipboard(text: &str) -> Result<(), String> {
+    if let Some(error) = FAIL_NEXT_CLIPBOARD_WRITE.with(|cell| cell.borrow_mut().take()) {
+        return Err(error);
+    }
     CLIPBOARD.with(|value| *value.borrow_mut() = text.into());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paste_with_propagates_clipboard_error_without_sending_shortcut() {
+        CLIPBOARD.with(|value| *value.borrow_mut() = "kept".into());
+        FAIL_NEXT_CLIPBOARD_WRITE.with(|cell| *cell.borrow_mut() = Some("clipboard locked".into()));
+        let mut sent = false;
+        let err = paste_with("new text", || sent = true).unwrap_err();
+        assert_eq!(err, "clipboard locked");
+        assert!(!sent);
+        CLIPBOARD.with(|value| assert_eq!(*value.borrow(), "kept"));
+    }
+
+    #[test]
+    fn paste_with_writes_clipboard_and_sends_shortcut_on_success() {
+        FAIL_NEXT_CLIPBOARD_WRITE.with(|cell| *cell.borrow_mut() = None);
+        let mut sent = false;
+        paste_with("hello", || sent = true).unwrap();
+        assert!(sent);
+        CLIPBOARD.with(|value| assert_eq!(*value.borrow(), "hello"));
+    }
 }

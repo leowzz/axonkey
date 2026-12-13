@@ -113,6 +113,17 @@ pub(crate) struct SourceDescriptor {
 }
 
 pub(crate) fn parse_svg(svg: &str) -> Result<DeviceDescriptor, DescriptorError> {
+    parse_svg_with_options(svg, false)
+}
+
+pub(super) fn parse_bundled_svg(svg: &str) -> Result<DeviceDescriptor, DescriptorError> {
+    parse_svg_with_options(svg, true)
+}
+
+fn parse_svg_with_options(
+    svg: &str,
+    allow_bundled_style: bool,
+) -> Result<DeviceDescriptor, DescriptorError> {
     if svg.len() > MAX_SVG_BYTES {
         return Err(DescriptorError("SVG descriptor exceeds size limit".into()));
     }
@@ -137,7 +148,7 @@ pub(crate) fn parse_svg(svg: &str) -> Result<DeviceDescriptor, DescriptorError> 
             Event::Start(element) => {
                 let name = local_name(element.name().as_ref());
                 let attrs = attributes(&element)?;
-                validate_element(&name, &attrs)?;
+                validate_element(&name, &attrs, allow_bundled_style)?;
                 if let Some(id) = attrs.get("id") {
                     svg_ids.insert(id.clone());
                 }
@@ -185,7 +196,7 @@ pub(crate) fn parse_svg(svg: &str) -> Result<DeviceDescriptor, DescriptorError> 
             Event::Empty(element) => {
                 let name = local_name(element.name().as_ref());
                 let attrs = attributes(&element)?;
-                validate_element(&name, &attrs)?;
+                validate_element(&name, &attrs, allow_bundled_style)?;
                 if let Some(id) = attrs.get("id") {
                     svg_ids.insert(id.clone());
                 }
@@ -237,7 +248,12 @@ pub(crate) fn parse_svg(svg: &str) -> Result<DeviceDescriptor, DescriptorError> 
                     open_input = None;
                 }
             }
-            Event::Eof => break,
+            Event::Eof => {
+                if let Some(unclosed) = stack.last() {
+                    return Err(DescriptorError(format!("unclosed SVG element: {unclosed}")));
+                }
+                break;
+            }
             Event::DocType(_) => return Err(DescriptorError("DOCTYPE is not allowed".into())),
             Event::GeneralRef(reference) => {
                 let bytes: &[u8] = reference.as_ref();
@@ -300,6 +316,7 @@ pub(crate) fn parse_svg(svg: &str) -> Result<DeviceDescriptor, DescriptorError> 
                     input.id
                 )));
             }
+            validate_source_floats(&input.id, source)?;
         }
         if let Some(target) = &input.target {
             if !target.starts_with('#') || target.len() == 1 {
@@ -524,8 +541,14 @@ fn validate_reports(reports: &BTreeMap<String, ReportDescriptor>) -> Result<(), 
                         report.id
                     )));
                 }
+                let required_len = width
+                    .checked_mul(count)
+                    .and_then(|total| offset.checked_add(total))
+                    .ok_or_else(|| {
+                        DescriptorError(format!("report {} slot layout overflows", report.id))
+                    })?;
                 if let Some(length) = report.length {
-                    if length < offset + width * count {
+                    if length < required_len {
                         return Err(DescriptorError(format!(
                             "report {} length is shorter than payload",
                             report.id
@@ -560,11 +583,48 @@ fn parse_usize_attr(
         .map(|value| value.unwrap_or(default))
 }
 
-fn validate_element(name: &str, attrs: &BTreeMap<String, String>) -> Result<(), DescriptorError> {
+fn validate_source_floats(
+    input_id: &str,
+    source: &SourceDescriptor,
+) -> Result<(), DescriptorError> {
+    let mut min_val = None;
+    let mut max_val = None;
+    for key in ["threshold", "release-threshold", "min", "max", "deadzone"] {
+        if let Some(raw) = source.attributes.get(key) {
+            let parsed = raw.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+            let Some(value) = parsed else {
+                return Err(DescriptorError(format!(
+                    "input {input_id} has invalid finite float attribute {key}: {raw}"
+                )));
+            };
+            if key == "min" {
+                min_val = Some(value);
+            } else if key == "max" {
+                max_val = Some(value);
+            }
+        }
+    }
+    if let (Some(min), Some(max)) = (min_val, max_val) {
+        if max <= min {
+            return Err(DescriptorError(format!(
+                "input {input_id} has invalid axis range: min ({min}) must be less than max ({max})"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_element(
+    name: &str,
+    attrs: &BTreeMap<String, String>,
+    allow_bundled_style: bool,
+) -> Result<(), DescriptorError> {
+    let lower_name = name.to_ascii_lowercase();
     if matches!(
-        name.to_ascii_lowercase().as_str(),
+        lower_name.as_str(),
         "script"
             | "foreignobject"
+            | "handler"
             | "iframe"
             | "object"
             | "embed"
@@ -582,28 +642,33 @@ fn validate_element(name: &str, attrs: &BTreeMap<String, String>) -> Result<(), 
             | "mpath"
             | "a"
             | "feimage"
-    ) {
+    ) || (!allow_bundled_style && lower_name == "style")
+    {
         return Err(DescriptorError(format!("{name} elements are not allowed")));
     }
-    if attrs.keys().any(|key| {
+    for (key, value) in attrs {
         let lower = key.to_ascii_lowercase();
-        lower.starts_with("on")
-            || lower
-                .rsplit(':')
-                .next()
-                .is_some_and(|local| local.starts_with("on"))
-    }) {
-        return Err(DescriptorError(
-            "SVG event attributes are not allowed".into(),
-        ));
-    }
-    if let Some(href) = attrs.get("href").or_else(|| attrs.get("xlink:href")) {
-        let trimmed = href.trim();
-        if !trimmed.starts_with('#') || trimmed.len() <= 1 || trimmed.contains(char::is_whitespace)
-        {
+        let local = key.rsplit(':').next().unwrap_or(key);
+        if lower.starts_with("on") || local.to_ascii_lowercase().starts_with("on") {
             return Err(DescriptorError(
-                "external SVG references are not allowed".into(),
+                "SVG event attributes are not allowed".into(),
             ));
+        }
+        if key.eq_ignore_ascii_case("href")
+            || key.eq_ignore_ascii_case("xlink:href")
+            || key.eq_ignore_ascii_case("src")
+            || local.eq_ignore_ascii_case("href")
+            || local.eq_ignore_ascii_case("src")
+        {
+            let trimmed = value.trim();
+            if !trimmed.starts_with('#')
+                || trimmed.len() <= 1
+                || trimmed.contains(char::is_whitespace)
+            {
+                return Err(DescriptorError(
+                    "external SVG references are not allowed".into(),
+                ));
+            }
         }
     }
     Ok(())
@@ -619,7 +684,7 @@ fn local_name(name: &[u8]) -> String {
 
 fn attributes(element: &BytesStart<'_>) -> Result<BTreeMap<String, String>, DescriptorError> {
     let mut result = BTreeMap::new();
-    for attribute in element.attributes().with_checks(false) {
+    for attribute in element.attributes() {
         let attribute = attribute
             .map_err(|error| DescriptorError(format!("invalid SVG attribute: {error}")))?;
         let key = String::from_utf8_lossy(attribute.key.as_ref()).into_owned();
@@ -627,7 +692,9 @@ fn attributes(element: &BytesStart<'_>) -> Result<BTreeMap<String, String>, Desc
             .normalized_value(XmlVersion::default())
             .map_err(|error| DescriptorError(format!("invalid SVG attribute value: {error}")))?
             .into_owned();
-        result.insert(key, value);
+        if result.insert(key.clone(), value).is_some() {
+            return Err(DescriptorError(format!("duplicate SVG attribute: {key}")));
+        }
     }
     Ok(result)
 }
@@ -743,5 +810,73 @@ mod tests {
     fn rejects_unknown_report_reference() {
         let svg = RC003.replace("report=\"keyboard\"", "report=\"unknown\"");
         assert!(parse_svg(&svg).is_err());
+    }
+
+    #[test]
+    fn rejects_duplicate_attributes_and_case_insensitive_external_refs() {
+        let dup_href = RC003.replace(
+            "<use href=\"#black-round-button\"/>",
+            "<use href=\"https://evil.invalid/x.svg\" href=\"#black-round-button\"/>",
+        );
+        assert!(parse_svg(&dup_href).is_err());
+
+        let upper_href = RC003.replace(
+            "<use href=\"#black-round-button\"/>",
+            "<use HREF=\"https://evil.invalid/x.svg\"/>",
+        );
+        assert!(parse_svg(&upper_href).is_err());
+
+        let upper_xlink = RC003.replace(
+            "<use href=\"#black-round-button\"/>",
+            "<use XLINK:HREF=\"javascript:alert(1)\"/>",
+        );
+        assert!(parse_svg(&upper_xlink).is_err());
+
+        let external_src = RC003.replace(
+            "</svg>",
+            "<image SRC=\"https://evil.invalid/pixel.png\" width=\"1\" height=\"1\" /></svg>",
+        );
+        assert!(parse_svg(&external_src).is_err());
+    }
+
+    #[test]
+    fn rejects_dangerous_elements_including_style_handler_and_foreign_object() {
+        for snippet in [
+            "<foreignObject width=\"10\" height=\"10\"></foreignObject>",
+            "<style>svg { fill: red; }</style>",
+            "<handler type=\"application/ecmascript\"></handler>",
+            "<script>alert(1)</script>",
+            "<animate attributeName=\"x\" from=\"0\" to=\"10\" dur=\"1s\" />",
+            "<set attributeName=\"fill\" to=\"red\" />",
+            "<feImage href=\"#ok\" />",
+            "<a href=\"#ok\"></a>",
+        ] {
+            let svg = RC003.replace("</svg>", &format!("{snippet}</svg>"));
+            assert!(
+                parse_svg(&svg).is_err(),
+                "expected parse_svg to reject {snippet}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_non_finite_float_attributes_and_unclosed_xml_and_slot_overflow() {
+        let nan_threshold = RC003.replace(
+            "usage=\"0x0052\" />",
+            "usage=\"0x0052\" threshold=\"NaN\" />",
+        );
+        assert_ne!(nan_threshold, RC003);
+        assert!(parse_svg(&nan_threshold).is_err());
+
+        let inf_min = RC003.replace("usage=\"0x0052\" />", "usage=\"0x0052\" min=\"inf\" />");
+        assert_ne!(inf_min, RC003);
+        assert!(parse_svg(&inf_min).is_err());
+
+        let unclosed = RC003.trim_end().strip_suffix("</svg>").unwrap();
+        assert!(parse_svg(unclosed).is_err());
+
+        let overflow = RC003.replace("slot-count=\"3\"", "slot-count=\"18446744073709551615\"");
+        assert_ne!(overflow, RC003);
+        assert!(parse_svg(&overflow).is_err());
     }
 }

@@ -5,7 +5,7 @@ use super::{
 use std::{
     cell::RefCell,
     ffi::c_void,
-    sync::{atomic::Ordering, Arc},
+    sync::{atomic::Ordering, mpsc::SyncSender, Arc},
     time::Instant,
 };
 
@@ -107,7 +107,9 @@ unsafe extern "system" fn callback(code: i32, wparam: usize, lparam: isize) -> i
             return false;
         }
         CAPTURE.with(|capture| {
-            let mut capture = capture.borrow_mut();
+            let Ok(mut capture) = capture.try_borrow_mut() else {
+                return false;
+            };
             let Some((shared, scroll, buttons)) = capture.as_mut() else {
                 return false;
             };
@@ -129,8 +131,26 @@ fn process_mouse_event(
     wparam: usize,
     event: &MouseHook,
 ) -> bool {
-    let edge = monitor_edge(shared, event.point);
+    // Fast path for high-polling-rate WM_MOUSEMOVE: skip MonitorFromPoint /
+    // GetMonitorInfoW completely when mouse mapping is inactive.
+    if wparam == 0x0200 {
+        if !shared.active.load(Ordering::Acquire) {
+            scroll.reset();
+            return false;
+        }
+        let edge = monitor_edge(shared, event.point);
+        scroll.enter(edge);
+        return false;
+    }
     if let Some((button, down)) = windows_button_event(wparam, event.mouse_data) {
+        if down && !shared.active.load(Ordering::Acquire) && !buttons.has_active_button(button) {
+            return false;
+        }
+        let edge = if down {
+            monitor_edge(shared, event.point)
+        } else {
+            None
+        };
         return buttons.event(
             shared,
             button,
@@ -144,10 +164,8 @@ fn process_mouse_event(
         scroll.reset();
         return false;
     }
+    let edge = monitor_edge(shared, event.point);
     scroll.enter(edge);
-    if wparam == 0x0200 {
-        return false;
-    }
     let delta = (event.mouse_data >> 16) as i16 as i32;
     let Some(direction) = wheel_direction(wparam, delta, event.flags) else {
         return false;
@@ -177,7 +195,7 @@ fn monitor_edge(shared: &Shared, point: Point) -> Option<super::Edge> {
     )
 }
 
-pub(super) fn run(shared: Arc<Shared>) {
+pub(super) fn run(shared: Arc<Shared>, ready_tx: SyncSender<bool>) {
     CAPTURE.with(|capture| {
         *capture.borrow_mut() = Some((
             Arc::clone(&shared),
@@ -192,9 +210,11 @@ pub(super) fn run(shared: Arc<Shared>) {
             std::io::Error::last_os_error()
         );
         CAPTURE.with(|capture| *capture.borrow_mut() = None);
+        let _ = ready_tx.send(false);
         return;
     }
     shared.ready.store(true, Ordering::Release);
+    let _ = ready_tx.send(true);
     while !shared.stop.load(Ordering::Acquire) {
         let mut message = Message::default();
         unsafe {
@@ -204,8 +224,10 @@ pub(super) fn run(shared: Arc<Shared>) {
             }
         }
         CAPTURE.with(|capture| {
-            if let Some((state, _, buttons)) = capture.borrow_mut().as_mut() {
-                buttons.tick(state, Instant::now());
+            if let Ok(mut guard) = capture.try_borrow_mut() {
+                if let Some((state, _, buttons)) = guard.as_mut() {
+                    buttons.tick(state, Instant::now());
+                }
             }
         });
         // Wake immediately for hook messages; the timeout only services button

@@ -22,12 +22,48 @@ pub(super) fn address(value: &str) -> Option<String> {
     )
 }
 
-pub(super) fn kind(vendor: u16, product: u16) -> Option<&'static str> {
+pub(super) fn candidate_kinds(vendor: u16, product: u16) -> Vec<&'static str> {
     crate::devices::descriptor_registry::registered_kinds()
         .into_iter()
-        .find(|kind| {
+        .filter(|kind| {
             crate::devices::descriptor_registry::matches_hardware(kind, vendor, product, None, None)
         })
+        .collect()
+}
+
+pub(super) fn kind_for_paired(
+    vendor: u16,
+    product: u16,
+    address: &str,
+    bindings: &HashSet<String>,
+    pairing_bindings: &HashMap<String, String>,
+) -> Option<&'static str> {
+    let candidates = candidate_kinds(vendor, product);
+    if candidates.is_empty() {
+        return None;
+    }
+    if candidates.len() == 1 {
+        return Some(candidates[0]);
+    }
+    // Prefer a saved binding_pairing_id when multiple remote models share a VID/PID.
+    if let Some(&matched) = candidates.iter().find(|&&candidate| {
+        let pairing_id = identity(candidate, vendor, product, address, &HashSet::new());
+        pairing_bindings.contains_key(&pairing_id)
+    }) {
+        return Some(matched);
+    }
+    if let Some(&matched) = candidates.iter().find(|&&candidate| {
+        let id = identity(candidate, vendor, product, address, bindings);
+        bindings.contains(&id)
+    }) {
+        return Some(matched);
+    }
+    Some(candidates[0])
+}
+
+#[allow(dead_code)]
+pub(super) fn kind(vendor: u16, product: u16) -> Option<&'static str> {
+    candidate_kinds(vendor, product).into_iter().next()
 }
 
 pub(super) fn hid_address(info: &hidapi::DeviceInfo) -> Option<String> {
@@ -96,10 +132,16 @@ pub(super) fn merge(
     pairing_bindings: &HashMap<String, String>,
 ) {
     for device in paired {
-        let Some(kind) = kind(device.vendor_id, device.product_id) else {
+        let Some(address) = address(&device.address) else {
             continue;
         };
-        let Some(address) = address(&device.address) else {
+        let Some(kind) = kind_for_paired(
+            device.vendor_id,
+            device.product_id,
+            &address,
+            bindings,
+            pairing_bindings,
+        ) else {
             continue;
         };
         let pairing_id = identity(
@@ -121,10 +163,13 @@ pub(super) fn merge(
                     bindings,
                 )
             });
-        if let Some(connected) = online
-            .iter_mut()
-            .find(|d| d.id == id || d.pairing_id.as_ref() == Some(&pairing_id))
-        {
+        if let Some(connected) = online.iter_mut().find(|d| {
+            d.id == id
+                || d.pairing_id.as_ref() == Some(&pairing_id)
+                || (d.bluetooth_address.as_deref() == Some(address.as_str())
+                    && d.vendor_id == device.vendor_id
+                    && d.product_id == device.product_id)
+        }) {
             connected.paired = true;
             connected.bluetooth_address = Some(address.clone());
             continue;
@@ -244,96 +289,176 @@ pub(crate) fn scan() -> Result<Vec<Device>, String> {
         },
         Foundation::IPropertyValue,
     };
+
+    struct BluetoothDeviceGuard(BluetoothDevice);
+    impl Drop for BluetoothDeviceGuard {
+        fn drop(&mut self) {
+            let _ = self.0.Close();
+        }
+    }
+
+    struct BluetoothLeDeviceGuard(BluetoothLEDevice);
+    impl Drop for BluetoothLeDeviceGuard {
+        fn drop(&mut self) {
+            let _ = self.0.Close();
+        }
+    }
+
     let _apartment = crate::windows_runtime::initialize_mta()
         .map_err(|e| format!("无法初始化蓝牙配对查询：{e}"))?;
     let request = crate::windows_runtime::BluetoothRequest::new(Duration::from_secs(15), None);
-    let result = (|| -> windows::core::Result<Vec<Device>> {
-        let mut devices = vec![];
-        for (index, selector) in [
-            BluetoothDevice::GetDeviceSelectorFromPairingState(true)?,
-            BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)?,
+    let selectors = [
+        BluetoothDevice::GetDeviceSelectorFromPairingState(true),
+        BluetoothLEDevice::GetDeviceSelectorFromPairingState(true),
+    ];
+
+    let mut devices = vec![];
+    let mut last_selector_error: Option<windows::core::Error> = None;
+    let mut succeeded_selectors = 0usize;
+
+    for (index, selector) in selectors.into_iter().enumerate() {
+        let selector = match selector {
+            Ok(selector) => selector,
+            Err(error) => {
+                log::warn!(
+                    target: "axonkey::devices",
+                    "Failed to build paired Bluetooth selector #{index}: {error}"
+                );
+                last_selector_error = Some(error);
+                continue;
+            }
+        };
+        let properties: windows_collections::IIterable<HSTRING> = vec![
+            HSTRING::from("System.Devices.Aep.DeviceAddress"),
+            HSTRING::from("System.DeviceInterface.Bluetooth.VendorId"),
+            HSTRING::from("System.DeviceInterface.Bluetooth.ProductId"),
+            HSTRING::from("System.DeviceInterface.Bluetooth.VendorIdSource"),
         ]
-        .into_iter()
-        .enumerate()
-        {
-            let properties: windows_collections::IIterable<HSTRING> = vec![
-                HSTRING::from("System.Devices.Aep.DeviceAddress"),
-                HSTRING::from("System.DeviceInterface.Bluetooth.VendorId"),
-                HSTRING::from("System.DeviceInterface.Bluetooth.ProductId"),
-                HSTRING::from("System.DeviceInterface.Bluetooth.VendorIdSource"),
-            ]
-            .into();
-            let records = request.run("配对设备枚举", || {
-                DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(
-                    &selector,
-                    &properties,
-                )
-            })?;
-            for record in records {
-                let values = record.Properties()?;
-                let property = |key: &str| {
-                    values
-                        .Lookup(&HSTRING::from(key))
-                        .and_then(|v| v.cast::<IPropertyValue>())
-                        .ok()
-                };
-                // HID support packages use USB vendor IDs, not Bluetooth company IDs.
-                let source = property("System.DeviceInterface.Bluetooth.VendorIdSource")
-                    .and_then(|v| v.GetUInt16().ok());
-                let (Some(vendor_id), Some(product_id)) = (
-                    property("System.DeviceInterface.Bluetooth.VendorId")
-                        .and_then(|v| v.GetUInt16().ok()),
-                    property("System.DeviceInterface.Bluetooth.ProductId")
-                        .and_then(|v| v.GetUInt16().ok()),
-                ) else {
-                    continue;
-                };
-                let Some(kind) = kind(vendor_id, product_id) else {
-                    continue;
-                };
-                if source != Some(2)
-                    && !super::uses_hid_voice(kind)
-                    && !crate::devices::descriptor_registry::matches_bluetooth_vendor_source(
+        .into();
+        let records = match request.run("配对设备枚举", || {
+            DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector, &properties)
+        }) {
+            Ok(records) => {
+                succeeded_selectors += 1;
+                records
+            }
+            Err(error) => {
+                log::warn!(
+                    target: "axonkey::devices",
+                    "Paired Bluetooth enumeration failed for selector #{index}: {error}"
+                );
+                last_selector_error = Some(error);
+                continue;
+            }
+        };
+        for record in records {
+            let Ok(values) = record.Properties() else {
+                log::warn!(
+                    target: "axonkey::devices",
+                    "Skipping paired Bluetooth record without readable properties"
+                );
+                continue;
+            };
+            let property = |key: &str| {
+                values
+                    .Lookup(&HSTRING::from(key))
+                    .and_then(|v| v.cast::<IPropertyValue>())
+                    .ok()
+            };
+            // HID support packages use USB vendor IDs, not Bluetooth company IDs.
+            let source = property("System.DeviceInterface.Bluetooth.VendorIdSource")
+                .and_then(|v| v.GetUInt16().ok());
+            let (Some(vendor_id), Some(product_id)) = (
+                property("System.DeviceInterface.Bluetooth.VendorId")
+                    .and_then(|v| v.GetUInt16().ok()),
+                property("System.DeviceInterface.Bluetooth.ProductId")
+                    .and_then(|v| v.GetUInt16().ok()),
+            ) else {
+                continue;
+            };
+            let candidates = candidate_kinds(vendor_id, product_id);
+            if candidates.is_empty() {
+                continue;
+            }
+            let source_supported = candidates.iter().any(|&kind| {
+                source == Some(2)
+                    || super::uses_hid_voice(kind)
+                    || crate::devices::descriptor_registry::matches_bluetooth_vendor_source(
                         kind, vendor_id, product_id, source,
                     )
-                {
+            });
+            if !source_supported {
+                continue;
+            }
+            let address = if let Some(address) = property("System.Devices.Aep.DeviceAddress")
+                .and_then(|v| v.GetString().ok())
+                .and_then(|v| address(&v.to_string()))
+            {
+                address
+            } else {
+                // The paired selector can return a device interface without AEP properties.
+                let Ok(record_id) = record.Id() else {
+                    log::warn!(
+                        target: "axonkey::devices",
+                        "Skipping paired Bluetooth record without device ID"
+                    );
+                    continue;
+                };
+                let resolved_addr = if index == 0 {
+                    request
+                        .run("配对设备地址", || {
+                            BluetoothDevice::FromIdAsync(&record_id)
+                        })
+                        .and_then(|device| {
+                            let guard = BluetoothDeviceGuard(device);
+                            guard.0.BluetoothAddress()
+                        })
+                } else {
+                    request
+                        .run("配对 BLE 设备地址", || {
+                            BluetoothLEDevice::FromIdAsync(&record_id)
+                        })
+                        .and_then(|device| {
+                            let guard = BluetoothLeDeviceGuard(device);
+                            guard.0.BluetoothAddress()
+                        })
+                };
+                match resolved_addr {
+                    Ok(address) => format!("{address:012X}"),
+                    Err(error) => {
+                        log::warn!(
+                            target: "axonkey::devices",
+                            "Skipping unreachable paired Bluetooth device (VID=0x{vendor_id:04X}, PID=0x{product_id:04X}): {error}"
+                        );
+                        continue;
+                    }
+                }
+            };
+            let name = match record.Name() {
+                Ok(name) => name.to_string(),
+                Err(error) => {
+                    log::warn!(
+                        target: "axonkey::devices",
+                        "Skipping paired Bluetooth record with unreadable name: {error}"
+                    );
                     continue;
                 }
-                let address = if let Some(address) = property("System.Devices.Aep.DeviceAddress")
-                    .and_then(|v| v.GetString().ok())
-                    .and_then(|v| address(&v.to_string()))
-                {
-                    address
-                } else {
-                    // The paired selector can return a device interface without AEP properties.
-                    let address = if index == 0 {
-                        let device = request.run("配对设备地址", || {
-                            BluetoothDevice::FromIdAsync(&record.Id()?)
-                        })?;
-                        let address = device.BluetoothAddress()?;
-                        device.Close()?;
-                        address
-                    } else {
-                        let device = request.run("配对 BLE 设备地址", || {
-                            BluetoothLEDevice::FromIdAsync(&record.Id()?)
-                        })?;
-                        let address = device.BluetoothAddress()?;
-                        device.Close()?;
-                        address
-                    };
-                    format!("{address:012X}")
-                };
-                devices.push(Device {
-                    address,
-                    name: record.Name()?.to_string(),
-                    vendor_id,
-                    product_id,
-                });
-            }
+            };
+            devices.push(Device {
+                address,
+                name,
+                vendor_id,
+                product_id,
+            });
         }
-        Ok(devices)
-    })();
-    result.map_err(|e| format!("无法读取蓝牙配对列表：{e}"))
+    }
+
+    if succeeded_selectors == 0 {
+        if let Some(error) = last_selector_error {
+            return Err(format!("无法读取蓝牙配对列表：{error}"));
+        }
+    }
+    Ok(devices)
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
@@ -408,6 +533,33 @@ mod tests {
         );
         assert!(address("not-a-hardware-address").is_none());
     }
+    #[test]
+    fn merge_uses_binding_pairing_id_to_disambiguate_shared_vid_pid_models() {
+        // cmiotA15 and rc313 share the same VID/PID (0x0416:0x0300).
+        let candidates = candidate_kinds(0x0416, 0x0300);
+        assert!(candidates.len() >= 2, "expected shared VID/PID candidates");
+        let second_kind = candidates[1];
+        let addr = "AA:BB:CC:DD:EE:99";
+        let second_pairing_id = identity(second_kind, 0x0416, 0x0300, addr, &HashSet::new());
+        let saved_binding_id = "bound-second-remote".to_string();
+        let paired = vec![Device {
+            address: addr.into(),
+            name: "Shared Remote".into(),
+            vendor_id: 0x0416,
+            product_id: 0x0300,
+        }];
+        let mut offline = vec![];
+        merge(
+            &mut offline,
+            &paired,
+            &HashSet::from([saved_binding_id.clone()]),
+            &HashMap::from([(second_pairing_id, saved_binding_id.clone())]),
+        );
+        assert_eq!(offline.len(), 1);
+        assert_eq!(offline[0].kind, second_kind);
+        assert_eq!(offline[0].id, saved_binding_id);
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_reads_offline_records_without_guessing_from_names() {

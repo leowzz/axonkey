@@ -7,8 +7,11 @@ pub(crate) use device::DriverStatus;
 pub(crate) use pcm::AudioSource;
 
 use std::{
-    sync::{Mutex, Once, OnceLock},
-    thread,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Condvar, Mutex, Once, OnceLock,
+    },
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -48,6 +51,10 @@ impl DriverSnapshot {
 struct DriverService {
     snapshot: Mutex<DriverSnapshot>,
     mixer: Mutex<pcm::Mixer>,
+    stop: AtomicBool,
+    wake_lock: Mutex<()>,
+    wake_cvar: Condvar,
+    worker: Mutex<Option<JoinHandle<()>>>,
 }
 
 static DRIVER: OnceLock<DriverService> = OnceLock::new();
@@ -56,21 +63,61 @@ static START: Once = Once::new();
 pub(crate) fn start() {
     let service = global();
     START.call_once(|| {
-        if let Err(error) = thread::Builder::new()
+        service.stop.store(false, Ordering::Release);
+        match thread::Builder::new()
             .name("Axonkey virtual microphone".into())
             .spawn(move || service.run())
         {
-            service.disconnect(format!("Cannot start virtual microphone worker: {error}"));
+            Ok(handle) => {
+                *service
+                    .worker
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handle);
+            }
+            Err(error) => {
+                service.disconnect(format!("Cannot start virtual microphone worker: {error}"));
+            }
         }
     });
 }
 
+#[allow(dead_code)]
+pub(crate) fn shutdown() {
+    let Some(service) = DRIVER.get() else {
+        return;
+    };
+    service.stop.store(true, Ordering::Release);
+    {
+        let _guard = service
+            .wake_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        service.wake_cvar.notify_all();
+    }
+    let handle = service
+        .worker
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    if let Some(handle) = handle {
+        let _ = handle.join();
+    }
+}
+
 pub(crate) fn snapshot() -> DriverSnapshot {
-    global().snapshot.lock().unwrap().clone()
+    global()
+        .snapshot
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
 }
 
 pub(crate) fn dismiss_microphone_driver_warning() -> bool {
-    global().snapshot.lock().unwrap().dismiss_warning()
+    global()
+        .snapshot
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .dismiss_warning()
 }
 
 pub(crate) fn record_installation(installed: bool) {
@@ -79,7 +126,11 @@ pub(crate) fn record_installation(installed: bool) {
 
 pub(crate) fn source() -> AudioSource {
     let source = AudioSource::new();
-    global().mixer.lock().unwrap().add_source(&source);
+    global()
+        .mixer
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .add_source(&source);
     source
 }
 
@@ -88,18 +139,44 @@ fn global() -> &'static DriverService {
 }
 
 impl DriverService {
+    fn sleep_interruptible(&self, duration: Duration) -> bool {
+        if self.stop.load(Ordering::Acquire) {
+            return false;
+        }
+        if duration.is_zero() {
+            return true;
+        }
+        let guard = self
+            .wake_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.stop.load(Ordering::Acquire) {
+            return false;
+        }
+        let _ = self.wake_cvar.wait_timeout(guard, duration);
+        !self.stop.load(Ordering::Acquire)
+    }
+
     fn run(&self) {
-        loop {
+        while !self.stop.load(Ordering::Acquire) {
             match self.connect() {
                 Ok(device) => {
                     if let Err(error) = self.forward(&device) {
+                        if !self.stop.load(Ordering::Acquire) {
+                            self.disconnect(error);
+                        }
+                    }
+                }
+                Err(error) => {
+                    if !self.stop.load(Ordering::Acquire) {
                         self.disconnect(error);
                     }
                 }
-                Err(error) => self.disconnect(error),
             }
             // This retry wait is only reached without a working control connection.
-            thread::sleep(RECONNECT_DELAY);
+            if !self.sleep_interruptible(RECONNECT_DELAY) {
+                break;
+            }
         }
     }
 
@@ -111,7 +188,10 @@ impl DriverService {
         }
         let device = self.open_control()?;
         let status = device.status()?;
-        self.mixer.lock().unwrap().clear();
+        self.mixer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
         self.update_status(status);
         if let Err(error) = device.flush() {
             // FLUSH is allowed to fail when no recording stream has been opened.
@@ -126,7 +206,10 @@ impl DriverService {
     }
 
     fn record_installation(&self, installed: bool) {
-        let mut snapshot = self.snapshot.lock().unwrap();
+        let mut snapshot = self
+            .snapshot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         snapshot.installed = installed;
         if !installed {
             snapshot.microphone_driver_abnormal = true;
@@ -138,36 +221,54 @@ impl DriverService {
         // Only installation and control-open failures affect the home warning.
         self.snapshot
             .lock()
-            .unwrap()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .record_control_open(result.is_ok());
         result
     }
 
     fn forward(&self, device: &device::Device) -> Result<(), String> {
         let mut previous_format = None;
-        loop {
+        while !self.stop.load(Ordering::Acquire) {
             let tick_started = Instant::now();
             let status = device.status()?;
             self.update_status(status);
             if !status.is_running() {
-                self.mixer.lock().unwrap().clear();
+                self.mixer
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clear();
                 previous_format = None;
-                thread::sleep(IDLE_POLL);
+                if !self.sleep_interruptible(IDLE_POLL) {
+                    return Ok(());
+                }
                 continue;
             }
             if previous_format != Some(status.format) {
-                self.mixer.lock().unwrap().clear();
+                self.mixer
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clear();
             }
             previous_format = Some(status.format);
             let frames = status.format.sample_rate as usize / 100;
             for _ in 0..writable_blocks(status) {
-                let pcm = self.mixer.lock().unwrap().render(status.format, frames);
+                if self.stop.load(Ordering::Acquire) {
+                    return Ok(());
+                }
+                let pcm = self
+                    .mixer
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .render(status.format, frames);
                 let Some(pcm) = pcm else { break };
                 if let Err(error) = device.write_pcm(&pcm, status.format) {
                     // A receiver can stop or renegotiate its format between the two IOCTLs.
                     if let Ok(current) = device.status() {
                         if !current.is_running() || current.format != status.format {
-                            self.mixer.lock().unwrap().clear();
+                            self.mixer
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .clear();
                             self.update_status(current);
                             break;
                         }
@@ -175,20 +276,32 @@ impl DriverService {
                     return Err(error);
                 }
             }
-            thread::sleep(AUDIO_TICK.saturating_sub(tick_started.elapsed()));
+            if !self.sleep_interruptible(AUDIO_TICK.saturating_sub(tick_started.elapsed())) {
+                return Ok(());
+            }
         }
+        Ok(())
     }
 
     fn update_status(&self, status: DriverStatus) {
-        let mut snapshot = self.snapshot.lock().unwrap();
+        let mut snapshot = self
+            .snapshot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         snapshot.connected = true;
         snapshot.status = Some(status);
         snapshot.error = None;
     }
 
     fn disconnect(&self, error: String) {
-        self.mixer.lock().unwrap().clear();
-        let mut snapshot = self.snapshot.lock().unwrap();
+        self.mixer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        let mut snapshot = self
+            .snapshot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if snapshot.connected || snapshot.error.as_ref() != Some(&error) {
             log::warn!(target: "axonkey::audio", "{error}; reconnecting in 3 seconds");
         }

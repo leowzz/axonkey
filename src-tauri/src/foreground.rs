@@ -4,11 +4,15 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex, OnceLock,
+        Arc, Mutex, MutexGuard, OnceLock,
     },
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 const RECENT_LIMIT: usize = 20;
 const ICON_CACHE_LIMIT: usize = 256;
@@ -65,7 +69,7 @@ fn state() -> &'static Mutex<Snapshot> {
 }
 
 pub fn context() -> (u64, Option<String>) {
-    let state = state().lock().unwrap();
+    let state = lock_or_recover(state());
     (
         state.generation,
         state.current.as_ref().map(|app| app.id.clone()),
@@ -78,7 +82,7 @@ pub(crate) fn frontmost_application_id() -> Option<String> {
 
 #[tauri::command]
 pub async fn foreground_applications() -> Snapshot {
-    state().lock().unwrap().clone()
+    lock_or_recover(state()).clone()
 }
 
 #[tauri::command]
@@ -108,7 +112,7 @@ impl Monitor {
         } else {
             vec![]
         };
-        state().lock().unwrap().recent = recent.into_iter().take(RECENT_LIMIT).collect();
+        lock_or_recover(state()).recent = recent.into_iter().take(RECENT_LIMIT).collect();
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
         let worker = thread::Builder::new()
@@ -117,7 +121,7 @@ impl Monitor {
                 while !stopped.load(Ordering::Acquire) {
                     let result = frontmost_application();
                     let recent = {
-                        let mut state = state().lock().unwrap();
+                        let mut state = lock_or_recover(state());
                         match result {
                             Ok(current) => {
                                 state.error = None;
@@ -151,11 +155,14 @@ impl Monitor {
                     };
                     if let Some(recent) = recent {
                         if let Err(error) = save_recent(&path, &recent) {
-                            state().lock().unwrap().error =
+                            lock_or_recover(state()).error =
                                 Some(format!("最近使用的应用未能保存：{error}"));
                         }
                     }
-                    thread::sleep(Duration::from_millis(500));
+                    if stopped.load(Ordering::Acquire) {
+                        break;
+                    }
+                    thread::park_timeout(Duration::from_millis(500));
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -170,6 +177,7 @@ impl Drop for Monitor {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         if let Some(worker) = self.worker.take() {
+            worker.thread().unpark();
             let _ = worker.join();
         }
     }
@@ -249,41 +257,113 @@ fn application_from_path(path: &Path) -> Result<Application, String> {
     mac_application(Some(path))?.ok_or_else(|| "请选择有效的 .app 应用。".into())
 }
 
+#[cfg(any(windows, test))]
+#[derive(Default)]
+struct ForegroundWindowCache {
+    last: Option<(isize, u32, Option<Application>)>,
+}
+
+#[cfg(any(windows, test))]
+impl ForegroundWindowCache {
+    fn get(&self, hwnd: isize, pid: u32) -> Option<Option<Application>> {
+        self.last
+            .as_ref()
+            .filter(|(cached_hwnd, cached_pid, _)| *cached_hwnd == hwnd && *cached_pid == pid)
+            .map(|(_, _, app)| app.clone())
+    }
+
+    fn set(&mut self, hwnd: isize, pid: u32, app: Option<Application>) {
+        self.last = Some((hwnd, pid, app));
+    }
+
+    fn clear(&mut self) {
+        self.last = None;
+    }
+}
+
+#[cfg(windows)]
+fn foreground_window_cache() -> &'static Mutex<ForegroundWindowCache> {
+    static CACHE: OnceLock<Mutex<ForegroundWindowCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(ForegroundWindowCache::default()))
+}
+
+#[cfg(windows)]
+fn query_process_image_path(process: windows::Win32::Foundation::HANDLE) -> Result<String, String> {
+    use windows::{
+        core::HRESULT,
+        Win32::System::Threading::{QueryFullProcessImageNameW, PROCESS_NAME_FORMAT},
+    };
+    const HRESULT_INSUFFICIENT_BUFFER: HRESULT = HRESULT(0x8007_007Au32 as i32);
+
+    let mut capacity = 512usize;
+    loop {
+        let mut buffer = vec![0u16; capacity];
+        let mut length = buffer.len() as u32;
+        match unsafe {
+            QueryFullProcessImageNameW(
+                process,
+                PROCESS_NAME_FORMAT(0),
+                windows::core::PWSTR(buffer.as_mut_ptr()),
+                &mut length,
+            )
+        } {
+            Ok(()) => return Ok(String::from_utf16_lossy(&buffer[..length as usize])),
+            Err(err) if err.code() == HRESULT_INSUFFICIENT_BUFFER && capacity < 32_768 => {
+                capacity = (capacity * 2).min(32_768);
+            }
+            Err(err) => return Err(format!("无法读取前台应用路径：{err}")),
+        }
+    }
+}
+
 #[cfg(windows)]
 fn frontmost_application() -> Result<Option<Application>, String> {
     use windows::Win32::{
         Foundation::CloseHandle,
-        System::Threading::{
-            OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
-            PROCESS_QUERY_LIMITED_INFORMATION,
-        },
+        System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
         UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
     };
     unsafe {
         let window = GetForegroundWindow();
         if window.0.is_null() {
+            lock_or_recover(foreground_window_cache()).clear();
             return Ok(None);
         }
         let mut pid = 0;
         if GetWindowThreadProcessId(window, Some(&mut pid)) == 0 {
+            lock_or_recover(foreground_window_cache()).clear();
             return Ok(None);
         }
-        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-            .map_err(|e| format!("无法识别前台应用：{e}"))?;
-        let mut buffer = vec![0u16; 32768];
-        let mut length = buffer.len() as u32;
-        let result = QueryFullProcessImageNameW(
-            process,
-            PROCESS_NAME_FORMAT(0),
-            windows::core::PWSTR(buffer.as_mut_ptr()),
-            &mut length,
-        );
+        let hwnd = window.0 as isize;
+        if let Some(cached) = lock_or_recover(foreground_window_cache()).get(hwnd, pid) {
+            return Ok(cached);
+        }
+        let process = match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            Ok(handle) => handle,
+            Err(e) => {
+                lock_or_recover(foreground_window_cache()).clear();
+                return Err(format!("无法识别前台应用：{e}"));
+            }
+        };
+        let path_result = query_process_image_path(process);
         let _ = CloseHandle(process);
-        result.map_err(|e| format!("无法读取前台应用路径：{e}"))?;
-        application_from_path(Path::new(&String::from_utf16_lossy(
-            &buffer[..length as usize],
-        )))
-        .map(Some)
+        let path_str = match path_result {
+            Ok(path) => path,
+            Err(err) => {
+                lock_or_recover(foreground_window_cache()).clear();
+                return Err(err);
+            }
+        };
+        match application_from_path(Path::new(&path_str)) {
+            Ok(app) => {
+                lock_or_recover(foreground_window_cache()).set(hwnd, pid, Some(app.clone()));
+                Ok(Some(app))
+            }
+            Err(err) => {
+                lock_or_recover(foreground_window_cache()).clear();
+                Err(err)
+            }
+        }
     }
 }
 
@@ -339,7 +419,7 @@ fn resolve_application_icons(applications: &[ApplicationIconQuery]) -> HashMap<S
         }
         let path = query.path.trim();
         let cache_key = format!("{id}\0{path}");
-        if let Some(cached) = icon_cache().lock().unwrap().get(&cache_key).cloned() {
+        if let Some(cached) = lock_or_recover(icon_cache()).get(&cache_key).cloned() {
             if let Some(icon) = cached {
                 result.insert(id.to_owned(), icon);
             }
@@ -363,7 +443,7 @@ fn resolve_application_icons(applications: &[ApplicationIconQuery]) -> HashMap<S
     });
     for ((id, _, cache_key), icon) in uncached.into_iter().zip(extracted) {
         {
-            let mut cache = icon_cache().lock().unwrap();
+            let mut cache = lock_or_recover(icon_cache());
             if cache.len() >= ICON_CACHE_LIMIT {
                 cache.clear();
             }
@@ -377,7 +457,7 @@ fn resolve_application_icons(applications: &[ApplicationIconQuery]) -> HashMap<S
 }
 
 #[cfg(windows)]
-fn with_icon_extractor_context<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+fn with_icon_extractor_context<T: Send + Default>(work: impl FnOnce() -> T + Send) -> T {
     use windows::{
         core::HRESULT,
         Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
@@ -405,7 +485,7 @@ fn with_icon_extractor_context<T: Send>(work: impl FnOnce() -> T + Send) -> T {
                     work()
                 })
                 .join()
-                .expect("Windows icon STA thread panicked")
+                .unwrap_or_default()
         });
     }
     let _com = ComGuard(hr.is_ok());
@@ -954,6 +1034,23 @@ mod tests {
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(loaded[0].application, app);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn foreground_window_cache_hits_same_hwnd_pid_and_invalidates_on_change() {
+        let mut cache = ForegroundWindowCache::default();
+        let app = Application {
+            id: "windows:c:\\app\\code.exe".into(),
+            name: "code".into(),
+            path: "C:\\app\\code.exe".into(),
+        };
+        assert_eq!(cache.get(100, 42), None);
+        cache.set(100, 42, Some(app.clone()));
+        assert_eq!(cache.get(100, 42), Some(Some(app)));
+        assert_eq!(cache.get(101, 42), None);
+        assert_eq!(cache.get(100, 43), None);
+        cache.clear();
+        assert_eq!(cache.get(100, 42), None);
     }
     #[test]
     #[cfg(target_os = "macos")]

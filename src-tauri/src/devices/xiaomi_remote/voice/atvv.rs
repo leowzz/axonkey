@@ -25,6 +25,7 @@ impl AtvvDecoder {
     }
 
     pub(super) fn append(&mut self, packet: &[u8], frame_size: usize) -> Vec<Vec<i16>> {
+        let frame_size = frame_size.clamp(1, 2048);
         self.pending.extend_from_slice(packet);
         let frame_count = self.pending.len() / frame_size;
         if frame_count == 0 {

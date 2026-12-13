@@ -1100,10 +1100,18 @@ fn handle_control_packet(shared: &Shared, bytes: &[u8]) -> Option<Vec<u8>> {
                     codecs = bytes[4];
                 }
                 protocol.selected_codec = if codecs & 0x02 != 0 { 0x02 } else { 0x01 };
-                protocol.frame_size = usize::from(u16::from_be_bytes([bytes[5], bytes[6]]));
-                if protocol.frame_size == 0 {
-                    protocol.frame_size = 120;
-                }
+                let raw_frame_size = usize::from(u16::from_be_bytes([bytes[5], bytes[6]]));
+                protocol.frame_size = if raw_frame_size == 0 {
+                    120
+                } else if raw_frame_size > 2048 {
+                    log::warn!(
+                        target: "axonkey::audio",
+                        "RC003 reported oversized ATVV frame_size={raw_frame_size}; clamping to 2048"
+                    );
+                    2048
+                } else {
+                    raw_frame_size
+                };
                 unsupported = protocol.selected_codec != 0x02;
                 protocol.capabilities_confirmed = !unsupported;
                 log::info!(target: "axonkey::audio", "RC003 voice format: protocol_version=0x{:04x} selected_codec=0x{:02x} frame_bytes={} supported={}", protocol.protocol_version, protocol.selected_codec, protocol.frame_size, !unsupported);

@@ -2,12 +2,24 @@
 //! Capture callbacks only classify and enqueue; actions run off the hook thread.
 use super::{MouseButton, NativeBehavior, NativeSettings, TriggerBehaviors};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering},
     mpsc::{self, SyncSender},
-    Arc, Mutex,
+    Arc, Mutex, MutexGuard, TryLockError,
 };
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+
+fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn try_lock_or_recover<T>(mutex: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
+    match mutex.try_lock() {
+        Ok(guard) => Some(guard),
+        Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    }
+}
 
 #[cfg(windows)]
 #[path = "mouse_windows.rs"]
@@ -103,11 +115,12 @@ fn has_triggers(triggers: &TriggerBehaviors) -> bool {
         || has_actions(&triggers.long_press)
 }
 fn edge_width(shared: &Shared) -> f64 {
-    shared
-        .configuration
-        .lock()
-        .map(|config| normalized_edge_width(config.settings.mouse_edge_width))
-        .unwrap_or(8.0)
+    f64::from(
+        shared
+            .mouse_edge_width
+            .load(Ordering::Acquire)
+            .clamp(1, 100),
+    )
 }
 
 fn normalized_edge_width(value: u16) -> f64 {
@@ -131,6 +144,7 @@ struct Job {
     revision: u64,
     repeats: usize,
     repeat_active: Option<Arc<AtomicBool>>,
+    trigger_still_down: Option<Arc<AtomicBool>>,
 }
 
 impl Job {
@@ -142,13 +156,44 @@ impl Job {
     }
 }
 
+struct ScheduledJob {
+    wake_at: Instant,
+    job: Job,
+    repeat_index: usize,
+    behavior_index: usize,
+}
+
+const MAX_DELAYED_JOBS: usize = 64;
+
 struct Shared {
     configuration: Mutex<Configuration>,
     quick_mode: Mutex<(Option<Instant>, super::quick_mode::QuickMode)>,
     stop: AtomicBool,
     ready: AtomicBool,
     active: AtomicBool,
+    enabled: AtomicBool,
+    mouse_edge_width: AtomicI32,
+    revision: AtomicU64,
+    key_hold_ms: AtomicU64,
     sender: SyncSender<Job>,
+}
+
+impl Shared {
+    fn sync_atomic_projection(&self, config: &Configuration) {
+        self.revision.store(config.revision, Ordering::Release);
+        self.enabled.store(
+            config.settings.enabled && config.settings.mouse_enabled,
+            Ordering::Release,
+        );
+        self.mouse_edge_width.store(
+            normalized_edge_width(config.settings.mouse_edge_width) as i32,
+            Ordering::Release,
+        );
+        self.key_hold_ms.store(
+            config.settings.mouse_key_hold_ms.min(1000),
+            Ordering::Release,
+        );
+    }
 }
 
 fn quick_now_ms(epoch: &mut Option<Instant>, now: Instant) -> u64 {
@@ -188,29 +233,49 @@ fn resolve_mouse_input(input: &str) -> &'static str {
     "mouse.global.buttonMiddle"
 }
 
-fn try_enter_mouse_overlay(
+fn enter_mouse_quick_overlay(
     shared: &Shared,
-    trigger: super::quick_mode::OverlayTrigger<'_>,
+    profile_id: &str,
     input: &'static str,
     still_down: bool,
-) -> bool {
-    let Ok(config) = shared.configuration.lock() else {
-        return false;
+) {
+    let profile = {
+        let config = lock_or_recover(&shared.configuration);
+        config.settings.quick_profiles.get(profile_id).cloned()
     };
-    let settings = config.settings.clone();
-    drop(config);
-    let Ok(mut guard) = shared.quick_mode.lock() else {
-        return false;
+    let Some(profile) = profile else {
+        log::warn!(
+            target: "axonkey::quick_overlay",
+            "Quick overlay target profile {:?} not found on source \"mouse\"",
+            profile_id
+        );
+        return;
     };
-    guard.1.enter_trigger(
+    let mut guard = lock_or_recover(&shared.quick_mode);
+    guard
+        .1
+        .enter_profile("mouse", "mouse", "系统鼠标", profile, input, still_down);
+}
+
+fn enter_mouse_clipboard_overlay(
+    shared: &Shared,
+    action: super::ClipboardOverlayAction,
+    input: &'static str,
+    still_down: bool,
+) {
+    // Sync clipboard history off the hook thread and outside `quick_mode` lock.
+    crate::clipboard_history::sync_now();
+    let entries = crate::clipboard_history::entries();
+    let mut guard = lock_or_recover(&shared.quick_mode);
+    let _ = guard.1.enter_clipboard_entries(
         "mouse",
         "mouse",
         "系统鼠标",
-        trigger,
+        action,
         input,
         still_down,
-        &settings.quick_profiles,
-    )
+        &entries,
+    );
 }
 
 fn enqueue_quick_executions(
@@ -235,18 +300,145 @@ fn enqueue_or_enter_quick_mode(
     sources: Vec<String>,
     input: &'static str,
     revision: u64,
-    still_down: bool,
+    trigger_still_down: Option<Arc<AtomicBool>>,
 ) {
     if actions.is_empty() || !current_job(shared, revision) {
         return;
     }
-    if let Some(trigger) = immediate_overlay_trigger(&actions) {
-        if !sources.is_empty() {
-            crate::library_usage::record_trigger(input, &sources);
+    let _ = shared.sender.try_send(Job {
+        input,
+        sources,
+        record_usage: true,
+        behaviors: actions,
+        revision,
+        repeats: 1,
+        repeat_active: None,
+        trigger_still_down,
+    });
+}
+
+fn run_job_step(
+    state: &Shared,
+    job: Job,
+    mut repeat_index: usize,
+    mut behavior_index: usize,
+    mut execute_behavior: impl FnMut(&NativeBehavior, u64),
+) -> Option<ScheduledJob> {
+    if repeat_index == 0
+        && behavior_index == 0
+        && job.record_usage
+        && job.is_current(state)
+        && job.behaviors.iter().any(|behavior| {
+            behavior.enabled() && !matches!(behavior, NativeBehavior::Disabled { .. })
+        })
+    {
+        crate::library_usage::record_trigger(job.input, &job.sources);
+    }
+    while repeat_index < job.repeats {
+        while behavior_index < job.behaviors.len() {
+            if !job.is_current(state) {
+                return None;
+            }
+            let behavior = &job.behaviors[behavior_index];
+            behavior_index += 1;
+            if !behavior.enabled() {
+                continue;
+            }
+            match behavior {
+                NativeBehavior::Delay { ms, .. } => {
+                    let delay_ms = (*ms).min(300_000);
+                    if delay_ms > 0 {
+                        return Some(ScheduledJob {
+                            wake_at: Instant::now() + Duration::from_millis(delay_ms),
+                            job,
+                            repeat_index,
+                            behavior_index,
+                        });
+                    }
+                }
+                NativeBehavior::QuickOverlay { profile_id, .. } => {
+                    let still_down = job
+                        .trigger_still_down
+                        .as_ref()
+                        .is_some_and(|flag| flag.load(Ordering::Acquire));
+                    enter_mouse_quick_overlay(state, profile_id.trim(), job.input, still_down);
+                    return None;
+                }
+                NativeBehavior::ClipboardOverlay { action, .. } => {
+                    let still_down = job
+                        .trigger_still_down
+                        .as_ref()
+                        .is_some_and(|flag| flag.load(Ordering::Acquire));
+                    enter_mouse_clipboard_overlay(state, *action, job.input, still_down);
+                    return None;
+                }
+                _ => {
+                    let hold_ms = state.key_hold_ms.load(Ordering::Acquire).min(1000);
+                    execute_behavior(behavior, hold_ms);
+                }
+            }
         }
-        let _ = try_enter_mouse_overlay(shared, trigger, input, still_down);
-    } else {
-        enqueue(shared, actions, sources, input, revision);
+        repeat_index += 1;
+        behavior_index = 0;
+        if !job.is_current(state) {
+            return None;
+        }
+    }
+    None
+}
+
+fn action_worker_loop(
+    state: Arc<Shared>,
+    receiver: mpsc::Receiver<Job>,
+    mut execute_behavior: impl FnMut(&NativeBehavior, u64),
+) {
+    let mut delayed: Vec<ScheduledJob> = Vec::new();
+    while !state.stop.load(Ordering::Acquire) {
+        let now = Instant::now();
+        let mut idx = 0;
+        while idx < delayed.len() {
+            if !delayed[idx].job.is_current(&state) {
+                delayed.swap_remove(idx);
+            } else if delayed[idx].wake_at <= now {
+                let item = delayed.swap_remove(idx);
+                if let Some(next) = run_job_step(
+                    &state,
+                    item.job,
+                    item.repeat_index,
+                    item.behavior_index,
+                    &mut execute_behavior,
+                ) {
+                    if delayed.len() < MAX_DELAYED_JOBS {
+                        delayed.push(next);
+                    }
+                }
+            } else {
+                idx += 1;
+            }
+        }
+        let wait = delayed
+            .iter()
+            .map(|item| item.wake_at.saturating_duration_since(Instant::now()))
+            .min()
+            .map_or(Duration::from_millis(50), |d| {
+                d.min(Duration::from_millis(50))
+            });
+        match receiver.recv_timeout(wait) {
+            Ok(job) => {
+                if let Some(next) = run_job_step(&state, job, 0, 0, &mut execute_behavior) {
+                    if delayed.len() < MAX_DELAYED_JOBS {
+                        delayed.push(next);
+                    } else {
+                        log::warn!(
+                            target: "axonkey::input",
+                            "Mouse delayed job queue full; dropping delayed steps"
+                        );
+                    }
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
     }
 }
 
@@ -267,10 +459,29 @@ impl MouseService {
             stop: AtomicBool::new(false),
             ready: AtomicBool::new(false),
             active: AtomicBool::new(false),
+            enabled: AtomicBool::new(false),
+            mouse_edge_width: AtomicI32::new(8),
+            revision: AtomicU64::new(0),
+            key_hold_ms: AtomicU64::new(10),
             sender,
         });
         let mut workers = Vec::new();
-        #[cfg(any(windows, target_os = "macos"))]
+        #[cfg(windows)]
+        {
+            let (ready_tx, ready_rx) = mpsc::sync_channel::<bool>(1);
+            let state = Arc::clone(&shared);
+            match thread::Builder::new()
+                .name("Axonkey mouse capture".into())
+                .spawn(move || platform::run(state, ready_tx))
+            {
+                Ok(worker) => {
+                    workers.push(worker);
+                    let _ = ready_rx.recv_timeout(Duration::from_secs(2));
+                }
+                Err(error) => log::error!("Cannot start mouse capture: {error}"),
+            }
+        }
+        #[cfg(target_os = "macos")]
         {
             let state = Arc::clone(&shared);
             match thread::Builder::new()
@@ -285,79 +496,12 @@ impl MouseService {
         if let Ok(worker) = thread::Builder::new()
             .name("Axonkey mouse actions".into())
             .spawn(move || {
-                while !state.stop.load(Ordering::Acquire) {
-                    let Ok(job) = receiver.recv_timeout(Duration::from_millis(50)) else {
-                        continue;
-                    };
-                    if job.record_usage
-                        && job.is_current(&state)
-                        && job.behaviors.iter().any(|behavior| {
-                            behavior.enabled()
-                                && !matches!(behavior, NativeBehavior::Disabled { .. })
-                        })
-                    {
-                        crate::library_usage::record_trigger(job.input, &job.sources);
-                    }
-                    for _ in 0..job.repeats {
-                        for behavior in job.behaviors.iter().filter(|item| item.enabled()) {
-                            if !job.is_current(&state) {
-                                break;
-                            }
-                            if let NativeBehavior::Delay { ms, .. } = behavior {
-                                let mut remaining = (*ms).min(300_000);
-                                while remaining > 0 && job.is_current(&state) {
-                                    let step = remaining.min(10);
-                                    thread::sleep(Duration::from_millis(step));
-                                    remaining -= step;
-                                }
-                            } else if let NativeBehavior::QuickOverlay { profile_id, .. } = behavior
-                            {
-                                if let Ok(config) = state.configuration.lock() {
-                                    let settings = config.settings.clone();
-                                    drop(config);
-                                    if let Ok(mut guard) = state.quick_mode.lock() {
-                                        let _ = guard.1.enter_from_settings(
-                                            "mouse",
-                                            "mouse",
-                                            "系统鼠标",
-                                            profile_id.trim(),
-                                            job.input,
-                                            false,
-                                            &settings,
-                                        );
-                                    }
-                                }
-                                break;
-                            } else if let NativeBehavior::ClipboardOverlay { action, .. } = behavior
-                            {
-                                if let Ok(mut guard) = state.quick_mode.lock() {
-                                    let _ = guard.1.enter_clipboard(
-                                        "mouse",
-                                        "mouse",
-                                        "系统鼠标",
-                                        *action,
-                                        job.input,
-                                        false,
-                                    );
-                                }
-                                break;
-                            } else {
-                                #[cfg(any(windows, target_os = "macos"))]
-                                {
-                                    let hold_ms = state
-                                        .configuration
-                                        .lock()
-                                        .map(|config| config.settings.mouse_key_hold_ms.min(1000))
-                                        .unwrap_or(0);
-                                    platform::execute(behavior, hold_ms);
-                                }
-                            }
-                        }
-                        if !job.is_current(&state) {
-                            break;
-                        }
-                    }
-                }
+                action_worker_loop(state, receiver, |behavior, hold_ms| {
+                    #[cfg(any(windows, target_os = "macos"))]
+                    platform::execute(behavior, hold_ms);
+                    #[cfg(not(any(windows, target_os = "macos")))]
+                    let _ = (behavior, hold_ms);
+                });
             })
         {
             workers.push(worker);
@@ -369,18 +513,13 @@ impl MouseService {
     }
 
     pub fn update_settings(&self, settings: &NativeSettings) -> Result<(), String> {
-        let mut configuration = self
-            .shared
-            .configuration
-            .lock()
-            .map_err(|_| "Mouse settings lock is unavailable")?;
+        let mut configuration = lock_or_recover(&self.shared.configuration);
         if configuration.settings.mouse_settings_changed(settings) {
             configuration.revision = configuration.revision.wrapping_add(1);
-            if let Ok(mut guard) = self.shared.quick_mode.lock() {
-                guard.1.reset();
-            }
+            lock_or_recover(&self.shared.quick_mode).1.reset();
         }
         configuration.settings = settings.clone();
+        self.shared.sync_atomic_projection(&configuration);
         let active = settings.enabled
             && settings.mouse_enabled
             && (WHEEL_INPUTS.iter().flatten().any(|id| {
@@ -396,6 +535,7 @@ impl MouseService {
                     .iter()
                     .any(|id| settings.behaviors.get(*id).is_some_and(has_triggers)));
         self.shared.active.store(active, Ordering::Release);
+        drop(configuration);
         if active && !self.shared.ready.load(Ordering::Acquire) {
             return Err("鼠标监听尚未就绪；macOS 请检查输入监控与辅助功能权限，然后重试".into());
         }
@@ -404,10 +544,9 @@ impl MouseService {
 
     pub fn shutdown(&self) {
         self.shared.stop.store(true, Ordering::Release);
-        if let Ok(mut workers) = self.workers.lock() {
-            for worker in workers.drain(..) {
-                let _ = worker.join();
-            }
+        let workers: Vec<JoinHandle<()>> = lock_or_recover(&self.workers).drain(..).collect();
+        for worker in workers {
+            let _ = worker.join();
         }
     }
 }
@@ -420,9 +559,8 @@ impl Drop for MouseService {
 
 fn current_job(shared: &Shared, revision: u64) -> bool {
     !shared.stop.load(Ordering::Acquire)
-        && shared.configuration.lock().is_ok_and(|config| {
-            config.revision == revision && config.settings.enabled && config.settings.mouse_enabled
-        })
+        && shared.enabled.load(Ordering::Acquire)
+        && shared.revision.load(Ordering::Acquire) == revision
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -512,7 +650,7 @@ impl ScrollAccumulator {
         if !amount.is_finite() || amount <= 0.0 || direction >= 4 {
             return false;
         }
-        let Ok(config) = shared.configuration.try_lock() else {
+        let Some(config) = try_lock_or_recover(&shared.configuration) else {
             return false;
         };
         if !config.settings.enabled || !config.settings.mouse_enabled {
@@ -535,7 +673,7 @@ impl ScrollAccumulator {
             amount
         };
         let revision = config.revision;
-        if let Ok(mut guard) = shared.quick_mode.try_lock() {
+        if let Some(mut guard) = try_lock_or_recover(&shared.quick_mode) {
             if guard.1.is_active() {
                 self.prepare_remainder((id, revision), now);
                 let total = self.remainder + scaled_amount * f64::from(sensitivity) / 100.0;
@@ -584,45 +722,7 @@ impl ScrollAccumulator {
             self.remainder = total;
             return true;
         }
-        if let Some(trigger) = immediate_overlay_trigger(actions) {
-            let owned_trigger = match trigger {
-                super::quick_mode::OverlayTrigger::QuickProfile(id) => (Some(id.to_owned()), None),
-                super::quick_mode::OverlayTrigger::Clipboard(action) => (None, Some(action)),
-            };
-            let sources = config
-                .settings
-                .behaviors
-                .get(id)
-                .map(|item| item.click_sources.clone())
-                .unwrap_or_default();
-            self.last_trigger[axis] = Some((config.revision, now));
-            self.remainder = 0.0;
-            self.last_scroll = None;
-            drop(config);
-            if !sources.is_empty() {
-                crate::library_usage::record_trigger(id, &sources);
-            }
-            match owned_trigger {
-                (Some(profile_id), None) => {
-                    let _ = try_enter_mouse_overlay(
-                        shared,
-                        super::quick_mode::OverlayTrigger::QuickProfile(&profile_id),
-                        id,
-                        false,
-                    );
-                }
-                (None, Some(action)) => {
-                    let _ = try_enter_mouse_overlay(
-                        shared,
-                        super::quick_mode::OverlayTrigger::Clipboard(action),
-                        id,
-                        false,
-                    );
-                }
-                _ => {}
-            }
-            return true;
-        }
+        let is_overlay = immediate_overlay_trigger(actions).is_some();
         let job = Job {
             input: id,
             record_usage: true,
@@ -634,12 +734,21 @@ impl ScrollAccumulator {
                 .unwrap_or_default(),
             behaviors: actions.clone(),
             revision: config.revision,
-            repeats: if interval_ms > 0 { 1 } else { repeats.min(32) },
+            repeats: if is_overlay || interval_ms > 0 {
+                1
+            } else {
+                repeats.min(32)
+            },
             repeat_active: None,
+            trigger_still_down: None,
         };
         if shared.sender.try_send(job).is_ok() {
             self.last_trigger[axis] = Some((config.revision, now));
-            self.remainder = if interval_ms > 0 { 0.0 } else { total.fract() };
+            self.remainder = if is_overlay || interval_ms > 0 {
+                0.0
+            } else {
+                total.fract()
+            };
             if self.remainder == 0.0 {
                 self.last_scroll = None;
             }
@@ -658,6 +767,7 @@ struct ButtonTracker {
     pressed: [Option<Press>; BUTTONS.len()],
     pending: [Option<PendingClick>; BUTTONS.len()],
     quick_owned: [Option<&'static str>; BUTTONS.len()],
+    pending_quick_releases: Vec<(&'static str, Instant)>,
 }
 struct Press {
     input: &'static str,
@@ -694,6 +804,7 @@ fn enqueue(
             revision,
             repeats: 1,
             repeat_active: None,
+            trigger_still_down: None,
         });
     }
 }
@@ -749,12 +860,47 @@ fn quick_mouse_button_input(
 }
 
 impl ButtonTracker {
-    fn tick(&mut self, shared: &Shared, now: Instant) {
-        let active_revision = shared.configuration.try_lock().ok().and_then(|config| {
-            (config.settings.enabled && config.settings.mouse_enabled).then_some(config.revision)
-        });
+    #[cfg(windows)]
+    fn has_active_button(&self, button: usize) -> bool {
+        button < BUTTONS.len()
+            && (self.pressed[button].is_some()
+                || self.quick_owned[button].is_some()
+                || self.pending[button].is_some())
+    }
+
+    fn flush_pending_quick_releases(&mut self, shared: &Shared) {
+        if self.pending_quick_releases.is_empty() {
+            return;
+        }
+        let Some(mut guard) = try_lock_or_recover(&shared.quick_mode) else {
+            return;
+        };
+        let active_revision = shared
+            .enabled
+            .load(Ordering::Acquire)
+            .then(|| shared.revision.load(Ordering::Acquire));
+        let mut all_execs = Vec::new();
+        for (input, at) in self.pending_quick_releases.drain(..) {
+            let now_ms = quick_now_ms(&mut guard.0, at);
+            if let super::quick_mode::Intercept::Execute(execs) = guard.1.edge(input, false, now_ms)
+            {
+                all_execs.extend(execs);
+            }
+        }
+        drop(guard);
         if let Some(revision) = active_revision {
-            let quick_execs = shared.quick_mode.try_lock().ok().and_then(|mut guard| {
+            enqueue_quick_executions(shared, all_execs, revision);
+        }
+    }
+
+    fn tick(&mut self, shared: &Shared, now: Instant) {
+        self.flush_pending_quick_releases(shared);
+        let active_revision = shared
+            .enabled
+            .load(Ordering::Acquire)
+            .then(|| shared.revision.load(Ordering::Acquire));
+        if let Some(revision) = active_revision {
+            let quick_execs = try_lock_or_recover(&shared.quick_mode).and_then(|mut guard| {
                 let now_ms = quick_now_ms(&mut guard.0, now);
                 guard.1.tick(now_ms)
             });
@@ -779,7 +925,7 @@ impl ButtonTracker {
                             press.triggers.long_press_sources.clone(),
                             press.input,
                             press.revision,
-                            true,
+                            Some(Arc::clone(&press.repeat_active)),
                         );
                         press.next_repeat = None;
                     } else {
@@ -801,6 +947,7 @@ impl ButtonTracker {
                         revision: press.revision,
                         repeats: 1,
                         repeat_active: Some(Arc::clone(&press.repeat_active)),
+                        trigger_still_down: None,
                     });
                     press.next_repeat = Some(now + LONG_REPEAT_INTERVAL);
                 }
@@ -815,7 +962,7 @@ impl ButtonTracker {
                     pending.sources,
                     pending.input,
                     pending.revision,
-                    false,
+                    None,
                 );
             }
         }
@@ -837,7 +984,7 @@ impl ButtonTracker {
             if self.quick_owned[button].is_some() || self.pressed[button].is_some() {
                 return true;
             }
-            let Ok(config) = shared.configuration.try_lock() else {
+            let Some(config) = try_lock_or_recover(&shared.configuration) else {
                 return false;
             };
             if !config.settings.enabled || !config.settings.mouse_enabled {
@@ -847,7 +994,7 @@ impl ButtonTracker {
             let base_rule = button_rule(&config, edge, button);
             drop(config);
 
-            if let Ok(mut guard) = shared.quick_mode.try_lock() {
+            if let Some(mut guard) = try_lock_or_recover(&shared.quick_mode) {
                 if guard.1.is_active() {
                     let Some(quick_input) = quick_mouse_button_input(&guard.1, edge, button) else {
                         return false;
@@ -886,7 +1033,7 @@ impl ButtonTracker {
                         pending.sources,
                         pending.input,
                         pending.revision,
-                        false,
+                        None,
                     );
                 }
                 matches
@@ -907,21 +1054,22 @@ impl ButtonTracker {
             true
         } else {
             if let Some(quick_input) = self.quick_owned[button].take() {
-                let active_revision = shared.configuration.try_lock().ok().and_then(|config| {
-                    (config.settings.enabled && config.settings.mouse_enabled)
-                        .then_some(config.revision)
-                });
-                if let Some(revision) = active_revision {
-                    let quick_execs = shared.quick_mode.try_lock().ok().and_then(|mut guard| {
-                        let now_ms = quick_now_ms(&mut guard.0, now);
-                        match guard.1.edge(quick_input, false, now_ms) {
-                            super::quick_mode::Intercept::Execute(execs) => Some(execs),
-                            _ => None,
-                        }
-                    });
-                    if let Some(execs) = quick_execs {
+                let active_revision = shared
+                    .enabled
+                    .load(Ordering::Acquire)
+                    .then(|| shared.revision.load(Ordering::Acquire));
+                if let Some(mut guard) = try_lock_or_recover(&shared.quick_mode) {
+                    let now_ms = quick_now_ms(&mut guard.0, now);
+                    let execs = match guard.1.edge(quick_input, false, now_ms) {
+                        super::quick_mode::Intercept::Execute(execs) => Some(execs),
+                        _ => None,
+                    };
+                    drop(guard);
+                    if let (Some(execs), Some(revision)) = (execs, active_revision) {
                         enqueue_quick_executions(shared, execs, revision);
                     }
+                } else {
+                    self.pending_quick_releases.push((quick_input, now));
                 }
                 return true;
             }
@@ -930,9 +1078,11 @@ impl ButtonTracker {
             };
             press.repeat_active.store(false, Ordering::Release);
             if press.long_fired {
-                if let Ok(mut guard) = shared.quick_mode.try_lock() {
+                if let Some(mut guard) = try_lock_or_recover(&shared.quick_mode) {
                     let now_ms = quick_now_ms(&mut guard.0, now);
                     let _ = guard.1.edge(press.input, false, now_ms);
+                } else {
+                    self.pending_quick_releases.push((press.input, now));
                 }
                 return true;
             }
@@ -946,7 +1096,7 @@ impl ButtonTracker {
                     press.triggers.double_click_sources,
                     press.input,
                     press.revision,
-                    false,
+                    None,
                 );
             } else {
                 let actions = if has_actions(&press.triggers.click) {
@@ -973,7 +1123,7 @@ impl ButtonTracker {
                         press.triggers.click_sources,
                         press.input,
                         press.revision,
-                        false,
+                        None,
                     );
                 }
             }
@@ -1273,6 +1423,10 @@ mod tests {
             stop: AtomicBool::new(false),
             ready: AtomicBool::new(true),
             active: AtomicBool::new(true),
+            enabled: AtomicBool::new(true),
+            mouse_edge_width: AtomicI32::new(8),
+            revision: AtomicU64::new(1),
+            key_hold_ms: AtomicU64::new(10),
             sender,
         };
         let mut scroll = ScrollAccumulator::default();
@@ -1288,9 +1442,17 @@ mod tests {
         assert!(current_job(&shared, job.revision));
         assert!(scroll.scroll(&shared, 1, 1.0));
         assert!(!scroll.scroll(&shared, 0, 1.0)); // full queue preserves input
-        shared.configuration.lock().unwrap().revision += 1;
+        {
+            let mut config = shared.configuration.lock().unwrap();
+            config.revision += 1;
+            shared.sync_atomic_projection(&config);
+        }
         assert!(!current_job(&shared, job.revision));
-        shared.configuration.lock().unwrap().settings.enabled = false;
+        {
+            let mut config = shared.configuration.lock().unwrap();
+            config.settings.enabled = false;
+            shared.sync_atomic_projection(&config);
+        }
         assert!(!scroll.scroll(&shared, 0, 1.0));
     }
     #[test]
@@ -1383,6 +1545,7 @@ mod tests {
                 config.settings.mouse_ignore_scroll_acceleration = false;
                 config.settings.mouse_scroll_sensitivity = 100;
                 config.revision += 1;
+                shared.sync_atomic_projection(&config);
             }
             assert!(scroll.scroll(&shared, 0, 3.0));
             assert_eq!(receiver.try_recv().unwrap().repeats, 3);
@@ -1433,6 +1596,7 @@ mod tests {
             let mut config = shared.configuration.lock().unwrap();
             config.settings.mouse_vertical_scroll_interval_ms = 0;
             config.revision += 1;
+            shared.sync_atomic_projection(&config);
         }
         for _ in 0..2 {
             assert!(scroll.scroll_at(&shared, 0, 3.0, start + Duration::from_millis(201)));
@@ -1487,6 +1651,10 @@ mod tests {
                 stop: AtomicBool::new(false),
                 ready: AtomicBool::new(true),
                 active: AtomicBool::new(true),
+                enabled: AtomicBool::new(true),
+                mouse_edge_width: AtomicI32::new(8),
+                revision: AtomicU64::new(1),
+                key_hold_ms: AtomicU64::new(10),
                 sender,
             },
             receiver,
@@ -1711,8 +1879,16 @@ mod tests {
             let repeat = receiver.try_recv().unwrap();
             assert!(repeat.is_current(&shared));
             match cancellation {
-                "configuration" => shared.configuration.lock().unwrap().revision += 1,
-                "disable" => shared.configuration.lock().unwrap().settings.mouse_enabled = false,
+                "configuration" => {
+                    let mut config = shared.configuration.lock().unwrap();
+                    config.revision += 1;
+                    shared.sync_atomic_projection(&config);
+                }
+                "disable" => {
+                    let mut config = shared.configuration.lock().unwrap();
+                    config.settings.mouse_enabled = false;
+                    shared.sync_atomic_projection(&config);
+                }
                 "shutdown" => shared.stop.store(true, Ordering::Release),
                 _ => (),
             }
@@ -1763,17 +1939,33 @@ mod tests {
         }));
         let mut buttons = ButtonTracker::default();
         let now = Instant::now();
-        shared.configuration.lock().unwrap().settings.enabled = false;
+        {
+            let mut config = shared.configuration.lock().unwrap();
+            config.settings.enabled = false;
+            shared.sync_atomic_projection(&config);
+        }
         assert!(!buttons.event(&shared, 0, true, Some(Edge::Top), (50.0, 0.0), now));
-        shared.configuration.lock().unwrap().settings.enabled = true;
+        {
+            let mut config = shared.configuration.lock().unwrap();
+            config.settings.enabled = true;
+            shared.sync_atomic_projection(&config);
+        }
         assert!(!buttons.event(&shared, 0, false, Some(Edge::Top), (50.0, 0.0), now));
         assert!(buttons.event(&shared, 0, true, Some(Edge::Top), (50.0, 0.0), now));
-        shared.configuration.lock().unwrap().revision += 1;
+        {
+            let mut config = shared.configuration.lock().unwrap();
+            config.revision += 1;
+            shared.sync_atomic_projection(&config);
+        }
         assert!(buttons.event(&shared, 0, false, Some(Edge::Top), (50.0, 0.0), now));
         assert!(receiver.try_recv().is_err());
         assert!(buttons.event(&shared, 0, true, Some(Edge::Top), (50.0, 0.0), now));
         assert!(buttons.event(&shared, 0, false, Some(Edge::Top), (50.0, 0.0), now));
-        shared.configuration.lock().unwrap().settings.enabled = false;
+        {
+            let mut config = shared.configuration.lock().unwrap();
+            config.settings.enabled = false;
+            shared.sync_atomic_projection(&config);
+        }
         buttons.tick(&shared, now + DOUBLE_CLICK);
         assert!(receiver.try_recv().is_err());
     }
@@ -1846,6 +2038,10 @@ mod tests {
             stop: AtomicBool::new(false),
             ready: AtomicBool::new(true),
             active: AtomicBool::new(true),
+            enabled: AtomicBool::new(true),
+            mouse_edge_width: AtomicI32::new(8),
+            revision: AtomicU64::new(1),
+            key_hold_ms: AtomicU64::new(10),
             sender,
         };
         let mut buttons = ButtonTracker::default();
@@ -1853,9 +2049,12 @@ mod tests {
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
 
-        // 1. Click middle button -> enters Quick Mode; center-screen left click still passes through.
+        // 1. Click middle button -> enqueues QuickOverlay job off the hook thread; executing it enters Quick Mode.
         assert!(buttons.event(&shared, 4, true, None, (50.0, 50.0), at(0)));
         assert!(buttons.event(&shared, 4, false, None, (50.0, 50.0), at(20)));
+        assert!(!shared.quick_mode.lock().unwrap().1.is_active());
+        let overlay_job = receiver.try_recv().unwrap();
+        assert!(run_job_step(&shared, overlay_job, 0, 0, |_, _| {}).is_none());
         assert!(shared.quick_mode.lock().unwrap().1.is_active());
         assert!(!buttons.event(&shared, 0, true, None, (50.0, 50.0), at(30)));
         assert!(!buttons.event(&shared, 0, false, None, (50.0, 50.0), at(40)));
@@ -1869,6 +2068,8 @@ mod tests {
         // 3. Re-enter Quick Mode, then click unmapped-in-base Side Back -> executes Quick Profile paste & exits.
         assert!(buttons.event(&shared, 4, true, None, (50.0, 50.0), at(100)));
         assert!(buttons.event(&shared, 4, false, None, (50.0, 50.0), at(120)));
+        let overlay_job = receiver.try_recv().unwrap();
+        assert!(run_job_step(&shared, overlay_job, 0, 0, |_, _| {}).is_none());
         assert!(shared.quick_mode.lock().unwrap().1.is_active());
         assert!(buttons.event(&shared, 2, true, None, (50.0, 50.0), at(150)));
         assert!(buttons.event(&shared, 2, false, None, (50.0, 50.0), at(170)));
@@ -1885,6 +2086,8 @@ mod tests {
         // 4. Re-enter Quick Mode, then scroll at Top Edge -> executes Quick Profile wheel action & exits.
         assert!(buttons.event(&shared, 4, true, None, (50.0, 50.0), at(200)));
         assert!(buttons.event(&shared, 4, false, None, (50.0, 50.0), at(220)));
+        let overlay_job = receiver.try_recv().unwrap();
+        assert!(run_job_step(&shared, overlay_job, 0, 0, |_, _| {}).is_none());
         assert!(shared.quick_mode.lock().unwrap().1.is_active());
         scroll.enter(Some(Edge::Top));
         assert!(scroll.scroll_at(&shared, 0, 1.0, at(250)));
@@ -1921,6 +2124,10 @@ mod tests {
             stop: AtomicBool::new(false),
             ready: AtomicBool::new(true),
             active: AtomicBool::new(true),
+            enabled: AtomicBool::new(true),
+            mouse_edge_width: AtomicI32::new(8),
+            revision: AtomicU64::new(1),
+            key_hold_ms: AtomicU64::new(10),
             sender,
         };
         let mut buttons = ButtonTracker::default();
@@ -1928,9 +2135,11 @@ mod tests {
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
 
-        // 1. Trigger via top-right click -> enters clipboard HUD at item 0; center left click still passes through.
+        // 1. Trigger via top-right click -> enqueues ClipboardOverlay job off the hook thread.
         assert!(buttons.event(&shared, 1, true, Some(Edge::Top), (50.0, 0.0), at(0)));
         assert!(buttons.event(&shared, 1, false, Some(Edge::Top), (50.0, 0.0), at(20)));
+        let overlay_job = receiver.try_recv().unwrap();
+        assert!(run_job_step(&shared, overlay_job, 0, 0, |_, _| {}).is_none());
         {
             let mut guard = shared.quick_mode.lock().unwrap();
             assert!(guard.1.is_active());
@@ -1997,12 +2206,18 @@ mod tests {
             }
         }))
         .unwrap();
-        *shared.configuration.lock().unwrap() = Configuration {
-            settings: copy_settings,
-            revision: 2,
-        };
+        {
+            let mut config = shared.configuration.lock().unwrap();
+            *config = Configuration {
+                settings: copy_settings,
+                revision: 2,
+            };
+            shared.sync_atomic_projection(&config);
+        }
         assert!(buttons.event(&shared, 4, true, None, (50.0, 50.0), at(200)));
         assert!(buttons.event(&shared, 4, false, None, (50.0, 50.0), at(220)));
+        let overlay_job = receiver.try_recv().unwrap();
+        assert!(run_job_step(&shared, overlay_job, 0, 0, |_, _| {}).is_none());
         assert!(buttons.event(&shared, 2, true, None, (50.0, 50.0), at(240)));
         assert!(buttons.event(&shared, 2, false, None, (50.0, 50.0), at(250)));
         assert!(buttons.event(&shared, 3, true, None, (50.0, 50.0), at(260)));
@@ -2024,6 +2239,8 @@ mod tests {
         // 5. Trigger CopyText via top-right click, confirm with Middle -> executes CopyText(#1).
         assert!(buttons.event(&shared, 1, true, Some(Edge::Top), (50.0, 0.0), at(310)));
         assert!(buttons.event(&shared, 1, false, Some(Edge::Top), (50.0, 0.0), at(320)));
+        let overlay_job = receiver.try_recv().unwrap();
+        assert!(run_job_step(&shared, overlay_job, 0, 0, |_, _| {}).is_none());
         assert!(buttons.event(&shared, 4, true, None, (50.0, 50.0), at(340)));
         assert!(buttons.event(&shared, 4, false, None, (50.0, 50.0), at(350)));
         assert!(!shared.quick_mode.lock().unwrap().1.is_active());
@@ -2058,5 +2275,147 @@ mod tests {
             start + SCROLL_REMAINDER_TIMEOUT + Duration::from_millis(50)
         ));
         assert_eq!(receiver.try_recv().unwrap().repeats, 1);
+    }
+
+    #[test]
+    fn quick_mode_release_contended_lock_flushes_on_next_tick() {
+        let (sender, receiver) = mpsc::sync_channel(32);
+        let settings: NativeSettings = serde_json::from_value(serde_json::json!({
+            "enabled": true,
+            "behaviors": {
+                "mouse.global.buttonMiddle": {
+                    "click": [{ "type": "quickOverlay", "profileId": "mouse-q1" }]
+                }
+            },
+            "quickProfiles": {
+                "mouse-q1": {
+                    "id": "mouse-q1",
+                    "name": "鼠标提示词",
+                    "deviceId": "mouse",
+                    "deviceName": "系统鼠标",
+                    "behaviors": {
+                        "mouse.global.buttonBack": {
+                            "click": [{ "type": "key", "key": "X" }]
+                        }
+                    }
+                }
+            }
+        }))
+        .unwrap();
+        let shared = Shared {
+            configuration: Mutex::new(Configuration {
+                settings,
+                revision: 1,
+            }),
+            quick_mode: Mutex::new((None, crate::input_service::quick_mode::QuickMode::default())),
+            stop: AtomicBool::new(false),
+            ready: AtomicBool::new(true),
+            active: AtomicBool::new(true),
+            enabled: AtomicBool::new(true),
+            mouse_edge_width: AtomicI32::new(8),
+            revision: AtomicU64::new(1),
+            key_hold_ms: AtomicU64::new(10),
+            sender,
+        };
+        let mut buttons = ButtonTracker::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+
+        // Enter QuickMode via background job step.
+        assert!(buttons.event(&shared, 4, true, None, (50.0, 50.0), at(0)));
+        assert!(buttons.event(&shared, 4, false, None, (50.0, 50.0), at(10)));
+        let overlay_job = receiver.try_recv().unwrap();
+        assert!(run_job_step(&shared, overlay_job, 0, 0, |_, _| {}).is_none());
+        assert!(shared.quick_mode.lock().unwrap().1.is_active());
+
+        // Press Side Back while QuickMode is active (owned by QuickMode).
+        assert!(buttons.event(&shared, 2, true, None, (50.0, 50.0), at(20)));
+
+        // Simulate contention on `quick_mode` mutex during button-up!
+        {
+            let _held = shared.quick_mode.lock().unwrap();
+            assert!(buttons.event(&shared, 2, false, None, (50.0, 50.0), at(40)));
+            assert_eq!(buttons.pending_quick_releases.len(), 1);
+        }
+
+        // Next tick flushes the queued release and dispatches the QuickMode execution!
+        buttons.tick(&shared, at(50));
+        assert!(buttons.pending_quick_releases.is_empty());
+        assert!(!shared.quick_mode.lock().unwrap().1.is_active());
+        assert_key(receiver.try_recv().unwrap(), "X");
+    }
+
+    #[test]
+    fn action_worker_schedules_delay_non_blockingly_so_later_jobs_run_immediately() {
+        let (shared, receiver) = fixture(serde_json::json!({}));
+        let shared = Arc::new(shared);
+        let executed = Arc::new(Mutex::new(Vec::<String>::new()));
+        let recorded = Arc::clone(&executed);
+        let worker_shared = Arc::clone(&shared);
+        let worker = thread::spawn(move || {
+            action_worker_loop(worker_shared, receiver, |behavior, _| {
+                if let NativeBehavior::Key { key, .. } = behavior {
+                    recorded.lock().unwrap().push(key.clone());
+                }
+            });
+        });
+
+        // Job 1 has a long 60-second delay between A and B.
+        shared
+            .sender
+            .send(Job {
+                input: "mouse.top.up",
+                sources: Vec::new(),
+                record_usage: false,
+                behaviors: vec![
+                    NativeBehavior::Key {
+                        enabled: true,
+                        key: "A".into(),
+                    },
+                    NativeBehavior::Delay {
+                        enabled: true,
+                        ms: 60_000,
+                    },
+                    NativeBehavior::Key {
+                        enabled: true,
+                        key: "B".into(),
+                    },
+                ],
+                revision: 1,
+                repeats: 1,
+                repeat_active: None,
+                trigger_still_down: None,
+            })
+            .unwrap();
+
+        // Job 2 sends C immediately and must NOT be blocked by Job 1's 60s delay!
+        shared
+            .sender
+            .send(Job {
+                input: "mouse.top.down",
+                sources: Vec::new(),
+                record_usage: false,
+                behaviors: vec![NativeBehavior::Key {
+                    enabled: true,
+                    key: "C".into(),
+                }],
+                revision: 1,
+                repeats: 1,
+                repeat_active: None,
+                trigger_still_down: None,
+            })
+            .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < deadline {
+            if executed.lock().unwrap().as_slice() == ["A", "C"] {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(*executed.lock().unwrap(), vec!["A", "C"]);
+
+        shared.stop.store(true, Ordering::Release);
+        worker.join().unwrap();
     }
 }

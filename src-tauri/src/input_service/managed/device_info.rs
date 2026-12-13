@@ -1,4 +1,4 @@
-use super::{digest, Discovered, Shared, Snapshot};
+use super::{digest, lock_or_recover, Discovered, Shared, Snapshot};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -165,7 +165,7 @@ impl BatteryCache {
 }
 
 pub(super) fn request(shared: &Shared, binding: &str) -> Result<Snapshot, String> {
-    let mut snapshot = shared.snapshot.lock().unwrap();
+    let mut snapshot = lock_or_recover(&shared.snapshot);
     let device = snapshot
         .discovered
         .iter_mut()
@@ -180,11 +180,7 @@ pub(super) fn request(shared: &Shared, binding: &str) -> Result<Snapshot, String
     }
     device.device_info.status = "pending".into();
     device.device_info.error = None;
-    shared
-        .information_requests
-        .lock()
-        .unwrap()
-        .insert(binding.into());
+    lock_or_recover(&shared.information_requests).insert(binding.into());
     Ok(snapshot.clone())
 }
 
@@ -309,10 +305,7 @@ fn run(
     let (sender, receiver) = mpsc::channel::<Reading>();
     let mut next_reading = None;
     while !shared.stop.load(Ordering::Acquire) {
-        let targets: Vec<_> = shared
-            .snapshot
-            .lock()
-            .unwrap()
+        let targets: Vec<_> = lock_or_recover(&shared.snapshot)
             .discovered
             .iter()
             .filter(|d| {
@@ -328,7 +321,7 @@ fn run(
                 .iter()
                 .any(|d| &d.id == id && d.bluetooth_address.as_ref() == Some(address))
         });
-        let requested = std::mem::take(&mut *shared.information_requests.lock().unwrap());
+        let requested = std::mem::take(&mut *lock_or_recover(&shared.information_requests));
         for ((id, _), schedule) in &mut schedules {
             if requested.contains(id) {
                 *schedule = Schedule::default();
@@ -370,8 +363,8 @@ struct InformationUpdate {
 }
 
 pub(super) fn apply_information(shared: &Shared, target: &Discovered, mut info: DeviceInformation) {
-    let app = shared.app.lock().unwrap().clone();
-    let mut snapshot = shared.snapshot.lock().unwrap();
+    let app = lock_or_recover(&shared.app).clone();
+    let mut snapshot = lock_or_recover(&shared.snapshot);
     let Some(device) = snapshot.discovered.iter_mut().find(|d| {
         d.id == target.id
             && d.bluetooth_address == target.bluetooth_address
@@ -415,6 +408,7 @@ pub(super) fn apply_information(shared: &Shared, target: &Discovered, mut info: 
         }
     }
     device.device_info = info;
+    shared.discovered_revision.fetch_add(1, Ordering::Release);
     let update = InformationUpdate {
         id: device.id.clone(),
         kind: device.kind.clone(),
@@ -435,7 +429,7 @@ pub(super) fn apply_information(shared: &Shared, target: &Discovered, mut info: 
         }
     }
     if let (Some(address), Some(level)) = (target.bluetooth_address.as_deref(), fresh_battery) {
-        let mut cache = shared.battery_cache.lock().unwrap();
+        let mut cache = lock_or_recover(&shared.battery_cache);
         if let Err(error) = cache.remember(&shared.path, address, level) {
             log::warn!("无法保存设备电量缓存：{error}");
         }
@@ -899,6 +893,38 @@ fn start_reading(
     shared: Arc<Shared>,
     sender: mpsc::Sender<Reading>,
 ) {
+    struct CompleteOnDrop {
+        target: Option<Discovered>,
+        sender: mpsc::Sender<Reading>,
+    }
+
+    impl CompleteOnDrop {
+        fn finish(mut self, info: DeviceInformation) {
+            if let Some(target) = self.target.take() {
+                let _ = self.sender.send(Reading {
+                    target,
+                    info,
+                    complete: true,
+                });
+            }
+        }
+    }
+
+    impl Drop for CompleteOnDrop {
+        fn drop(&mut self) {
+            if let Some(target) = self.target.take() {
+                let _ = self.sender.send(Reading {
+                    target,
+                    info: DeviceInformation {
+                        error: Some("设备信息读取异常中止".into()),
+                        ..Default::default()
+                    },
+                    complete: true,
+                });
+            }
+        }
+    }
+
     for target in targets {
         let worker_target = target.clone();
         let worker_sender = sender.clone();
@@ -906,6 +932,10 @@ fn start_reading(
         let worker = thread::Builder::new()
             .name("Axonkey device information".into())
             .spawn(move || {
+                let guard = CompleteOnDrop {
+                    target: Some(worker_target.clone()),
+                    sender: worker_sender.clone(),
+                };
                 let started = Instant::now();
                 let mut first_battery = true;
                 let info = read(&worker_target, &worker_shared.stop, |info| {
@@ -920,11 +950,7 @@ fn start_reading(
                     });
                 });
                 log::info!(target: "axonkey::devices", "Device {} information read in {} ms: {}", worker_target.id, started.elapsed().as_millis(), info.error.as_deref().unwrap_or("ready"));
-                let _ = worker_sender.send(Reading {
-                    target: worker_target,
-                    info,
-                    complete: true,
-                });
+                guard.finish(info);
             });
         if let Err(error) = worker {
             let _ = sender.send(Reading {
@@ -980,6 +1006,23 @@ fn read_macos(targets: &[Discovered], all_targets: &[Discovered], sender: mpsc::
         sender: mpsc::Sender<Reading>,
         started: Instant,
         battery_published: HashSet<usize>,
+        completed: HashSet<usize>,
+    }
+    impl Drop for Reader<'_> {
+        fn drop(&mut self) {
+            for (index, target) in self.targets.iter().enumerate() {
+                if !self.completed.contains(&index) {
+                    let _ = self.sender.send(Reading {
+                        target: target.clone(),
+                        info: DeviceInformation {
+                            error: Some("设备信息读取未完成".into()),
+                            ..Default::default()
+                        },
+                        complete: true,
+                    });
+                }
+            }
+        }
     }
     unsafe extern "C" fn progress(
         context: *mut c_void,
@@ -1008,6 +1051,7 @@ fn read_macos(targets: &[Discovered], all_targets: &[Discovered], sender: mpsc::
             log::info!(target: "axonkey::devices", "Device {} battery read in {} ms", target.id, reader.started.elapsed().as_millis());
         }
         if complete {
+            reader.completed.insert(index);
             log::info!(target: "axonkey::devices", "Device {} information read in {} ms: {}", target.id, reader.started.elapsed().as_millis(), info.error.as_deref().unwrap_or("ready"));
         }
         let _ = reader.sender.send(Reading {
@@ -1016,6 +1060,13 @@ fn read_macos(targets: &[Discovered], all_targets: &[Discovered], sender: mpsc::
             complete,
         });
     }
+    let mut reader = Reader {
+        targets,
+        sender,
+        started: Instant::now(),
+        battery_published: HashSet::new(),
+        completed: HashSet::new(),
+    };
     let requests: Vec<_> = targets
         .iter()
         .map(|target| {
@@ -1027,12 +1078,11 @@ fn read_macos(targets: &[Discovered], all_targets: &[Discovered], sender: mpsc::
             })
         })
         .collect();
-    let request = CString::new(serde_json::to_string(&requests).unwrap()).unwrap();
-    let mut reader = Reader {
-        targets,
-        sender,
-        started: Instant::now(),
-        battery_published: HashSet::new(),
+    let Ok(payload) = serde_json::to_string(&requests) else {
+        return;
+    };
+    let Ok(request) = CString::new(payload) else {
+        return;
     };
     unsafe {
         axonkey_device_information_stream(

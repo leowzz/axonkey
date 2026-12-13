@@ -100,6 +100,8 @@ pub(crate) struct Capabilities {
     pub vendor_data: Vec<u8>,
 }
 
+pub(crate) const MAX_ATVV_FRAME_SIZE: u16 = 2048;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum AtvvError {
     EmptyPacket,
@@ -140,7 +142,10 @@ impl std::fmt::Display for AtvvError {
                     "TCL RC902 offered no supported ADPCM codec (mask=0x{mask:02x})"
                 )
             }
-            Self::InvalidFrameSize => write!(f, "TCL RC902 reported zero ATVV frame_size"),
+            Self::InvalidFrameSize => write!(
+                f,
+                "TCL RC902 reported invalid ATVV frame_size (must be in 1..={MAX_ATVV_FRAME_SIZE})"
+            ),
         }
     }
 }
@@ -188,6 +193,9 @@ impl AtvvV10 {
             });
         };
         let frame_size = u16::from_be_bytes([bytes[5], bytes[6]]);
+        if frame_size == 0 || frame_size > MAX_ATVV_FRAME_SIZE {
+            return Err(AtvvError::InvalidFrameSize);
+        }
         Ok(Capabilities {
             version: ProtocolVersion::V10,
             codecs_mask,
@@ -227,6 +235,9 @@ impl AtvvV04 {
         let codecs_u16 = u16::from_be_bytes([bytes[3], bytes[4]]);
         let codecs_mask = (codecs_u16 & 0x00ff) as u8 | ((codecs_u16 >> 8) as u8 & 0x03);
         let frame_size = u16::from_be_bytes([bytes[5], bytes[6]]);
+        if frame_size == 0 || frame_size > MAX_ATVV_FRAME_SIZE {
+            return Err(AtvvError::InvalidFrameSize);
+        }
         Ok(Capabilities {
             version: ProtocolVersion::V04,
             codecs_mask,
@@ -627,7 +638,7 @@ impl AtvvSession {
             self.stats.dropped_non_streaming_packets += 1;
             return out;
         };
-        let frame_size = usize::from(caps.frame_size).max(1);
+        let frame_size = usize::from(caps.frame_size).clamp(1, usize::from(MAX_ATVV_FRAME_SIZE));
         let version = caps.version;
         self.last_audio_at = Some(now);
         self.stats.audio_packets += 1;
@@ -796,7 +807,7 @@ impl AtvvSession {
 
     fn on_capabilities(&mut self, caps: Capabilities, out: &mut SessionAction) {
         self.negotiating_since = None;
-        if caps.frame_size == 0 {
+        if caps.frame_size == 0 || caps.frame_size > MAX_ATVV_FRAME_SIZE {
             self.abort_into_error(AtvvError::InvalidFrameSize.to_string(), out);
             return;
         }
@@ -1125,10 +1136,10 @@ impl ImaAdpcmDecoder {
     }
 
     pub(crate) fn synchronize(&mut self, frame_no: u16, predictor: i32, step_index: i32) {
-        // Only drop buffered partial bytes when packets were actually lost ahead of frame_no.
-        if frame_no > self.frames_decoded
-            && !(frame_no == self.frames_decoded.wrapping_add(1) && !self.pending.is_empty())
-        {
+        // Use signed modular difference so u16 frame_no wrap-around at 65535 -> 0
+        // does not misclassify continuous playback as a sync gap.
+        let diff = frame_no.wrapping_sub(self.frames_decoded) as i16;
+        if diff > 0 && !(diff == 1 && !self.pending.is_empty()) {
             self.pending.clear();
             self.frames_decoded = frame_no;
             self.sync_gaps += 1;
@@ -1137,7 +1148,7 @@ impl ImaAdpcmDecoder {
     }
 
     pub(crate) fn append(&mut self, packet: &[u8], frame_size: usize) -> Vec<Vec<i16>> {
-        let frame_size = frame_size.max(1);
+        let frame_size = frame_size.clamp(1, usize::from(MAX_ATVV_FRAME_SIZE));
         self.pending.extend_from_slice(packet);
         let frame_count = self.pending.len() / frame_size;
         if frame_count == 0 {
@@ -1157,7 +1168,10 @@ impl ImaAdpcmDecoder {
     }
 
     pub(crate) fn append_v04_framed(&mut self, packet: &[u8], frame_size: usize) -> Vec<Vec<i16>> {
-        let frame_size = frame_size.max(AtvvV04::FRAME_HEADER_LEN + 1);
+        let frame_size = frame_size.clamp(
+            AtvvV04::FRAME_HEADER_LEN + 1,
+            usize::from(MAX_ATVV_FRAME_SIZE),
+        );
         self.pending.extend_from_slice(packet);
         let frame_count = self.pending.len() / frame_size;
         if frame_count == 0 {
@@ -1202,7 +1216,7 @@ impl ImaAdpcmDecoder {
 
     fn apply_pending_sync_for_current_frame(&mut self) {
         if let Some((target_frame, predictor, step_index)) = self.pending_sync {
-            if target_frame <= self.frames_decoded {
+            if (target_frame.wrapping_sub(self.frames_decoded) as i16) <= 0 {
                 self.predictor = predictor.clamp(i32::from(i16::MIN), i32::from(i16::MAX));
                 self.step_index = step_index.clamp(0, 88);
                 self.pending_sync = None;
@@ -1764,5 +1778,60 @@ mod tests {
                 Some("A1:B2:C3:D4:E5:F6")
             ));
         }
+    }
+
+    #[test]
+    fn atvv_caps_rejects_zero_and_oversized_frame_size() {
+        // v1.0 CAPS_RESP (model=0x03 HTT): frame_size = 0 -> InvalidFrameSize
+        let zero_v10 = [0x0b, 0x01, 0x00, 0x02, 0x03, 0x00, 0x00, 0x00, 0x00];
+        assert_eq!(
+            AtvvV10::parse_caps_resp(&zero_v10),
+            Err(AtvvError::InvalidFrameSize)
+        );
+        // v1.0 CAPS_RESP: frame_size = 2049 (> 2048) -> InvalidFrameSize
+        let oversized_v10 = [0x0b, 0x01, 0x00, 0x02, 0x03, 0x08, 0x01, 0x00, 0x00];
+        assert_eq!(
+            AtvvV10::parse_caps_resp(&oversized_v10),
+            Err(AtvvError::InvalidFrameSize)
+        );
+        // v1.0 CAPS_RESP: frame_size = 2048 -> Ok
+        let max_v10 = [0x0b, 0x01, 0x00, 0x02, 0x03, 0x08, 0x00, 0x00, 0x00];
+        assert_eq!(AtvvV10::parse_caps_resp(&max_v10).unwrap().frame_size, 2048);
+
+        // v0.4 CAPS_RESP: frame_size = 65535 -> InvalidFrameSize
+        let oversized_v04 = [0x0b, 0x00, 0x04, 0x00, 0x02, 0xff, 0xff];
+        assert_eq!(
+            AtvvV04::parse_caps_resp(&oversized_v04),
+            Err(AtvvError::InvalidFrameSize)
+        );
+    }
+
+    #[test]
+    fn ima_adpcm_sync_handles_u16_frame_number_wraparound() {
+        let mut decoder = ImaAdpcmDecoder::default();
+        decoder.frames_decoded = u16::MAX;
+        // Sync arrives for wrapped frame 0 while partial bytes for frame 65535 are buffered.
+        let _ = decoder.append(&[0x12, 0x34], 4);
+        decoder.synchronize(0, 1234, 12);
+        assert_eq!(
+            decoder.sync_gaps(),
+            0,
+            "consecutive wraparound 65535 -> 0 must not count as a sync gap"
+        );
+        // Finishing frame 65535 wraps frames_decoded to 0; pending sync for 0 must NOT apply early.
+        let first = decoder.append(&[0x56, 0x78], 4);
+        assert_eq!(first.len(), 1);
+        assert_eq!(decoder.frames_decoded, 0);
+        // Decoding frame 0 applies pending sync (predictor=1234, step_index=12).
+        let second = decoder.append(&[0x00, 0x00, 0x00, 0x00], 4);
+        assert_eq!(second.len(), 1);
+        assert_eq!(decoder.frames_decoded, 1);
+        assert!(decoder.pending_sync.is_none());
+
+        // Now test a genuine forward jump across wraparound: frames_decoded=65534, sync=2 (+4).
+        decoder.frames_decoded = 65534;
+        decoder.synchronize(2, 500, 5);
+        assert_eq!(decoder.sync_gaps(), 1);
+        assert_eq!(decoder.frames_decoded, 2);
     }
 }

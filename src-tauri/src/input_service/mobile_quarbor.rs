@@ -20,14 +20,19 @@ use super::{
 };
 use std::{
     collections::{HashSet, VecDeque},
+    io,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{sync_channel, SyncSender},
-        Arc, Mutex, OnceLock,
+        Arc, Mutex, MutexGuard, OnceLock,
     },
     thread,
     time::{Duration, Instant},
 };
+
+fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 pub(crate) const MOBILE_VHID_INSTANCE_ID: &str =
     r"ROOT\QUARBORUNIVERSALKEYBOARDOUTPUT\AXONKEYMOBILE";
@@ -54,11 +59,18 @@ pub(super) enum SharedOutputCommand {
     ResetAll,
 }
 
+struct QueuedSharedCommand {
+    cmd: SharedOutputCommand,
+    reply: SyncSender<bool>,
+    cancelled: Arc<AtomicBool>,
+}
+
 struct SharedChannelSlot {
     id: u64,
     ready: AtomicBool,
     has_work: AtomicBool,
-    queue: Mutex<VecDeque<(SharedOutputCommand, SyncSender<bool>)>>,
+    wake: tokio::sync::Notify,
+    queue: Mutex<VecDeque<QueuedSharedCommand>>,
 }
 
 pub(super) struct SharedChannelRegistration {
@@ -78,11 +90,10 @@ pub(super) fn register_shared_channel() -> SharedChannelRegistration {
         id: NEXT_CHANNEL_ID.fetch_add(1, Ordering::Relaxed),
         ready: AtomicBool::new(false),
         has_work: AtomicBool::new(false),
+        wake: tokio::sync::Notify::new(),
         queue: Mutex::new(VecDeque::new()),
     });
-    if let Ok(mut list) = shared_channels().lock() {
-        list.push(Arc::clone(&slot));
-    }
+    lock_or_recover(shared_channels()).push(Arc::clone(&slot));
     SharedChannelRegistration {
         slot,
         held_by_mobile: HashSet::new(),
@@ -94,32 +105,51 @@ impl SharedChannelRegistration {
         self.slot.has_work.load(Ordering::Acquire)
     }
 
-    pub(super) fn pump(&mut self, reader: &mut Option<Client>) {
+    pub(super) fn wake_notify(&self) -> &tokio::sync::Notify {
+        &self.slot.wake
+    }
+
+    pub(super) fn pump(&mut self, reader: &mut Option<Client>) -> Option<io::Error> {
         let is_ready = reader.as_ref().is_some_and(|c| c.ready());
         self.slot.ready.store(is_ready, Ordering::Release);
         if !self.slot.has_work.load(Ordering::Acquire) {
             if !is_ready {
                 self.held_by_mobile.clear();
             }
-            return;
+            return None;
         }
-        let mut drained = Vec::new();
-        if let Ok(mut q) = self.slot.queue.lock() {
-            drained.extend(q.drain(..));
-            self.slot.has_work.store(false, Ordering::Release);
-        }
-        for (cmd, reply) in drained {
+        let drained = drain_slot_queue(&self.slot);
+        let mut fatal_error: Option<io::Error> = None;
+        for item in drained {
+            if item.cancelled.swap(true, Ordering::AcqRel) {
+                continue;
+            }
+            if fatal_error.is_some() {
+                let _ = item.reply.send(false);
+                continue;
+            }
             let Some(client) = reader.as_mut().filter(|c| c.ready()) else {
                 self.held_by_mobile.clear();
                 self.slot.ready.store(false, Ordering::Release);
-                let _ = reply.send(false);
+                let _ = item.reply.send(false);
                 continue;
             };
-            let outcome = execute_on_shared_client(client, &mut self.held_by_mobile, cmd);
+            let outcome = execute_on_shared_client(client, &mut self.held_by_mobile, item.cmd)
+                .and_then(|handled| {
+                    client.flush_outgoing()?;
+                    Ok(handled)
+                });
             match outcome {
                 Ok(handled) => {
-                    let _ = client.poll();
-                    let _ = reply.send(handled);
+                    let _ = item.reply.send(handled);
+                }
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    log::debug!(
+                        target: "axonkey::mobile",
+                        "Shared Quarbor output backpressured on channel {}, falling back: {err}",
+                        self.slot.id
+                    );
+                    let _ = item.reply.send(false);
                 }
                 Err(err) => {
                     log::warn!(
@@ -129,11 +159,12 @@ impl SharedChannelRegistration {
                     );
                     self.held_by_mobile.clear();
                     self.slot.ready.store(false, Ordering::Release);
-                    *reader = None;
-                    let _ = reply.send(false);
+                    let _ = item.reply.send(false);
+                    fatal_error = Some(err);
                 }
             }
         }
+        fatal_error
     }
 
     pub(super) fn unregister(&mut self, reader: &mut Option<Client>) {
@@ -143,44 +174,112 @@ impl SharedChannelRegistration {
                 for hid in self.held_by_mobile.drain() {
                     let _ = client.send_key(hid.page, hid.usage, false);
                 }
-                let _ = client.poll();
+                let _ = client.flush_outgoing();
             } else {
                 self.held_by_mobile.clear();
             }
         }
-        if let Ok(mut q) = self.slot.queue.lock() {
-            for (_, reply) in q.drain(..) {
-                let _ = reply.send(false);
+        for item in drain_slot_queue(&self.slot) {
+            if !item.cancelled.swap(true, Ordering::AcqRel) {
+                let _ = item.reply.send(false);
             }
-            self.slot.has_work.store(false, Ordering::Release);
         }
-        if let Ok(mut list) = shared_channels().lock() {
-            list.retain(|item| item.id != self.slot.id);
+        lock_or_recover(shared_channels()).retain(|item| item.id != self.slot.id);
+    }
+}
+
+fn drain_slot_queue(slot: &SharedChannelSlot) -> Vec<QueuedSharedCommand> {
+    let mut q = lock_or_recover(&slot.queue);
+    let drained: Vec<_> = q.drain(..).collect();
+    slot.has_work.store(false, Ordering::Release);
+    drained
+}
+
+#[cfg(test)]
+fn pump_slot_with(
+    slot: &SharedChannelSlot,
+    held_by_mobile: &mut HashSet<HidKey>,
+    is_ready: bool,
+    mut execute: impl FnMut(&mut HashSet<HidKey>, SharedOutputCommand) -> io::Result<bool>,
+) -> Option<io::Error> {
+    slot.ready.store(is_ready, Ordering::Release);
+    if !slot.has_work.load(Ordering::Acquire) {
+        if !is_ready {
+            held_by_mobile.clear();
+        }
+        return None;
+    }
+    let drained = drain_slot_queue(slot);
+    let mut fatal_error: Option<io::Error> = None;
+    for item in drained {
+        if item.cancelled.swap(true, Ordering::AcqRel) {
+            continue;
+        }
+        if fatal_error.is_some() || !is_ready {
+            if !is_ready {
+                held_by_mobile.clear();
+                slot.ready.store(false, Ordering::Release);
+            }
+            let _ = item.reply.send(false);
+            continue;
+        }
+        match execute(held_by_mobile, item.cmd) {
+            Ok(handled) => {
+                let _ = item.reply.send(handled);
+            }
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                let _ = item.reply.send(false);
+            }
+            Err(err) => {
+                held_by_mobile.clear();
+                slot.ready.store(false, Ordering::Release);
+                let _ = item.reply.send(false);
+                fatal_error = Some(err);
+            }
         }
     }
+    fatal_error
 }
 
 fn execute_on_shared_client(
     client: &mut Client,
     held_by_mobile: &mut HashSet<HidKey>,
     cmd: SharedOutputCommand,
-) -> std::io::Result<bool> {
+) -> io::Result<bool> {
     match cmd {
         SharedOutputCommand::KeyEdge { keys, down } => {
             if down {
                 if !keys.iter().all(|k| client.supports_key(k.page, k.usage)) {
                     return Ok(false);
                 }
+                let mut newly_held = Vec::with_capacity(keys.len());
                 for hid in keys {
-                    if held_by_mobile.insert(hid) {
-                        client.send_key(hid.page, hid.usage, true)?;
+                    if held_by_mobile.contains(&hid) {
+                        continue;
+                    }
+                    match client.send_key(hid.page, hid.usage, true) {
+                        Ok(_) => {
+                            held_by_mobile.insert(hid);
+                            newly_held.push(hid);
+                        }
+                        Err(err) => {
+                            if err.kind() == io::ErrorKind::WouldBlock {
+                                for prev in newly_held.into_iter().rev() {
+                                    if client.send_key(prev.page, prev.usage, false).is_ok() {
+                                        held_by_mobile.remove(&prev);
+                                    }
+                                }
+                            }
+                            return Err(err);
+                        }
                     }
                 }
                 Ok(true)
             } else {
                 for hid in keys.into_iter().rev() {
-                    if held_by_mobile.remove(&hid) {
+                    if held_by_mobile.contains(&hid) {
                         client.send_key(hid.page, hid.usage, false)?;
+                        held_by_mobile.remove(&hid);
                     }
                 }
                 Ok(true)
@@ -210,8 +309,10 @@ fn execute_on_shared_client(
             Ok(true)
         }
         SharedOutputCommand::ResetAll => {
-            for hid in held_by_mobile.drain() {
+            let held: Vec<HidKey> = held_by_mobile.iter().copied().collect();
+            for hid in held {
                 client.send_key(hid.page, hid.usage, false)?;
+                held_by_mobile.remove(&hid);
             }
             Ok(true)
         }
@@ -219,10 +320,48 @@ fn execute_on_shared_client(
 }
 
 pub(crate) fn has_shared_channel_ready() -> bool {
-    shared_channels()
-        .lock()
-        .ok()
-        .is_some_and(|list| list.iter().any(|slot| slot.ready.load(Ordering::Acquire)))
+    lock_or_recover(shared_channels())
+        .iter()
+        .any(|slot| slot.ready.load(Ordering::Acquire))
+}
+
+fn dispatch_to_slot_with_timeout(
+    slot: &Arc<SharedChannelSlot>,
+    cmd: SharedOutputCommand,
+    timeout: Duration,
+) -> (u64, bool) {
+    let id = slot.id;
+    let (tx, rx) = sync_channel(1);
+    let cancelled = Arc::new(AtomicBool::new(false));
+    {
+        let mut q = lock_or_recover(&slot.queue);
+        q.push_back(QueuedSharedCommand {
+            cmd,
+            reply: tx,
+            cancelled: Arc::clone(&cancelled),
+        });
+        slot.has_work.store(true, Ordering::Release);
+    }
+    slot.wake.notify_one();
+    match rx.recv_timeout(timeout) {
+        Ok(handled) => (id, handled),
+        Err(_) => {
+            let claimed_by_pump = cancelled.swap(true, Ordering::AcqRel);
+            {
+                let mut q = lock_or_recover(&slot.queue);
+                q.retain(|item| !Arc::ptr_eq(&item.cancelled, &cancelled));
+                if q.is_empty() {
+                    slot.has_work.store(false, Ordering::Release);
+                }
+            }
+            if claimed_by_pump {
+                let handled = rx.recv_timeout(Duration::from_millis(50)).unwrap_or(false);
+                (id, handled)
+            } else {
+                (id, false)
+            }
+        }
+    }
 }
 
 fn dispatch_to_shared_channel(
@@ -230,7 +369,7 @@ fn dispatch_to_shared_channel(
     cmd: SharedOutputCommand,
 ) -> Option<(u64, bool)> {
     let slot = {
-        let guard = shared_channels().lock().ok()?;
+        let guard = lock_or_recover(shared_channels());
         match target_id {
             Some(id) => guard
                 .iter()
@@ -242,16 +381,22 @@ fn dispatch_to_shared_channel(
                 .cloned(),
         }?
     };
-    let id = slot.id;
-    let (tx, rx) = sync_channel(1);
-    {
-        let mut q = slot.queue.lock().ok()?;
-        q.push_back((cmd, tx));
-        slot.has_work.store(true, Ordering::Release);
-    }
-    match rx.recv_timeout(SHARED_CMD_TIMEOUT) {
-        Ok(handled) => Some((id, handled)),
-        Err(_) => Some((id, false)),
+    Some(dispatch_to_slot_with_timeout(
+        &slot,
+        cmd,
+        SHARED_CMD_TIMEOUT,
+    ))
+}
+
+fn broadcast_reset_to_shared_channels() {
+    let ready_slots: Vec<Arc<SharedChannelSlot>> = lock_or_recover(shared_channels())
+        .iter()
+        .filter(|s| s.ready.load(Ordering::Acquire))
+        .cloned()
+        .collect();
+    for slot in ready_slots {
+        let _ =
+            dispatch_to_slot_with_timeout(&slot, SharedOutputCommand::ResetAll, SHARED_CMD_TIMEOUT);
     }
 }
 
@@ -308,33 +453,66 @@ fn pump_worker() {
             thread::sleep(Duration::from_millis(50));
             continue;
         }
-        // If an in-process ManagedQuarborChannel is already serving output, we don't even need a second pipe!
+        // If an in-process ManagedQuarborChannel is already serving output, close
+        // any idle direct pipe handle so we don't leak a second open pipe.
         if has_shared_channel_ready() {
+            release_idle_direct_client(h);
             thread::sleep(Duration::from_millis(120));
             continue;
         }
         let mut sleep_dur = Duration::from_millis(120);
-        if let Ok(mut guard) = h.direct.lock() {
+        let should_connect = {
+            let mut guard = lock_or_recover(&h.direct);
             if guard.client.is_some() {
                 drain_direct_client(&mut guard, &h.direct_connected);
                 if guard.client.is_some() {
                     sleep_dur = PUMP_POLL_INTERVAL;
                 }
+                false
             } else if h.connect_enabled.load(Ordering::Acquire) {
                 let can_try = guard
                     .last_connect_attempt
                     .is_none_or(|last| last.elapsed() >= RECONNECT_BACKOFF);
                 if can_try {
-                    try_connect_direct_locked(&mut guard, &h.direct_connected);
-                    sleep_dur = if guard.client.is_some() {
-                        PUMP_POLL_INTERVAL
-                    } else {
-                        Duration::from_millis(300)
-                    };
+                    guard.last_connect_attempt = Some(Instant::now());
+                    true
+                } else {
+                    false
                 }
+            } else {
+                false
+            }
+        };
+        if should_connect {
+            // Perform SetupAPI enumeration and pipe handshake completely outside
+            // `h.direct` lock so key releases and `revoke_session` are never blocked.
+            if let Some(client) = connect_direct_unlocked(&h.paused) {
+                let mut guard = lock_or_recover(&h.direct);
+                if !h.paused.load(Ordering::Acquire)
+                    && !has_shared_channel_ready()
+                    && guard.client.is_none()
+                {
+                    guard.client = Some(client);
+                    h.direct_connected.store(true, Ordering::Release);
+                    sleep_dur = PUMP_POLL_INTERVAL;
+                }
+            } else {
+                h.direct_connected.store(false, Ordering::Release);
+                sleep_dur = Duration::from_millis(300);
             }
         }
         thread::sleep(sleep_dur);
+    }
+}
+
+fn release_idle_direct_client(h: &MobileQuarborHub) {
+    let mut guard = lock_or_recover(&h.direct);
+    if let Some(client) = guard.client.as_mut().filter(|c| c.ready()) {
+        let _ = client.reset_input();
+        let _ = client.finish_pending(Duration::from_millis(40));
+    }
+    if guard.client.is_some() || h.direct_connected.load(Ordering::Acquire) {
+        drop_direct_locked(&mut guard, &h.direct_connected);
     }
 }
 
@@ -386,22 +564,30 @@ fn candidate_direct_instance_ids() -> Vec<String> {
     ids
 }
 
-fn try_connect_direct_locked(state: &mut DirectChannelState, connected_flag: &AtomicBool) {
-    state.last_connect_attempt = Some(Instant::now());
+fn connect_direct_unlocked(paused: &AtomicBool) -> Option<Client> {
     for instance_id in candidate_direct_instance_ids() {
+        if paused.load(Ordering::Acquire) || has_shared_channel_ready() {
+            return None;
+        }
         let Ok(mut client) = Client::connect(&instance_id) else {
             continue;
         };
         let deadline = Instant::now() + HANDSHAKE_BUDGET;
         let mut failed = false;
         while !client.ready() && Instant::now() < deadline {
+            if paused.load(Ordering::Acquire) || has_shared_channel_ready() {
+                return None;
+            }
             match client.poll() {
                 Ok(Some(_)) => {
                     if client.ready() {
                         break;
                     }
                 }
-                Ok(None) => thread::sleep(Duration::from_millis(2)),
+                Ok(None) => {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    client.wait_readable(remaining.min(Duration::from_millis(10)), None);
+                }
                 Err(_) => {
                     failed = true;
                     break;
@@ -410,39 +596,47 @@ fn try_connect_direct_locked(state: &mut DirectChannelState, connected_flag: &At
         }
         if !failed && client.ready() {
             let _ = client.reset_input();
-            let _ = client.poll();
-            connected_flag.store(true, Ordering::Release);
+            let _ = client.flush_outgoing();
             log::info!(
                 target: "axonkey::mobile",
                 "Mobile direct Quarbor output ready: {instance_id}"
             );
-            state.client = Some(client);
-            return;
+            return Some(client);
         }
     }
-    connected_flag.store(false, Ordering::Release);
+    None
 }
 
-fn with_direct_client<R>(f: impl FnOnce(&mut Client) -> std::io::Result<R>) -> Option<R> {
+fn with_direct_client<R>(f: impl FnOnce(&mut Client) -> io::Result<R>) -> Option<R> {
     let h = hub();
     if h.paused.load(Ordering::Acquire) {
         return None;
     }
-    let mut guard = h.direct.lock().unwrap_or_else(|e| e.into_inner());
-    if guard.client.is_none() && h.connect_enabled.load(Ordering::Acquire) {
-        let can_try = guard
-            .last_connect_attempt
-            .is_none_or(|last| last.elapsed() >= RECONNECT_BACKOFF);
-        if can_try {
-            try_connect_direct_locked(&mut guard, &h.direct_connected);
-        }
+    let mut guard = lock_or_recover(&h.direct);
+    if guard.client.is_none() {
+        return None;
     }
     drain_direct_client(&mut guard, &h.direct_connected);
     let c = guard.client.as_mut().filter(|c| c.ready())?;
     match f(c) {
         Ok(val) => {
-            let _ = c.poll();
+            if let Err(err) = c.flush_outgoing() {
+                if err.kind() != io::ErrorKind::WouldBlock {
+                    log::warn!(
+                        target: "axonkey::mobile",
+                        "Mobile direct Quarbor flush failed: {err}"
+                    );
+                    drop_direct_locked(&mut guard, &h.direct_connected);
+                }
+            }
             Some(val)
+        }
+        Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+            log::debug!(
+                target: "axonkey::mobile",
+                "Mobile direct Quarbor backpressured, falling back: {err}"
+            );
+            None
         }
         Err(err) => {
             log::warn!(
@@ -459,9 +653,7 @@ pub(crate) fn set_connect_enabled(enabled: bool) {
     let h = hub();
     let prev = h.connect_enabled.swap(enabled, Ordering::AcqRel);
     if enabled && !prev && !h.paused.load(Ordering::Acquire) {
-        if let Ok(mut guard) = h.direct.lock() {
-            guard.last_connect_attempt = None;
-        }
+        lock_or_recover(&h.direct).last_connect_attempt = None;
     }
 }
 
@@ -472,32 +664,26 @@ pub(crate) fn is_connected() -> bool {
 pub(crate) fn pause() {
     let h = hub();
     h.paused.store(true, Ordering::Release);
-    if let Ok(mut routes) = h.held_routes.lock() {
-        routes.clear();
+    lock_or_recover(&h.held_routes).clear();
+    broadcast_reset_to_shared_channels();
+    let mut guard = lock_or_recover(&h.direct);
+    if let Some(client) = guard.client.as_mut().filter(|c| c.ready()) {
+        let _ = client.reset_input();
+        let _ = client.finish_pending(Duration::from_millis(40));
     }
-    if let Ok(mut guard) = h.direct.lock() {
-        if let Some(client) = guard.client.as_mut().filter(|c| c.ready()) {
-            let _ = client.reset_input();
-            let _ = client.finish_pending(Duration::from_millis(40));
-        }
-        drop_direct_locked(&mut guard, &h.direct_connected);
-    }
+    drop_direct_locked(&mut guard, &h.direct_connected);
 }
 
 pub(crate) fn resume() {
     let h = hub();
-    if let Ok(mut guard) = h.direct.lock() {
-        guard.last_connect_attempt = None;
-    }
+    lock_or_recover(&h.direct).last_connect_attempt = None;
     h.paused.store(false, Ordering::Release);
 }
 
 pub(crate) fn reset_all_inputs() {
     let h = hub();
-    if let Ok(mut routes) = h.held_routes.lock() {
-        routes.clear();
-    }
-    let _ = dispatch_to_shared_channel(None, SharedOutputCommand::ResetAll);
+    lock_or_recover(&h.held_routes).clear();
+    broadcast_reset_to_shared_channels();
     let _ = with_direct_client(|client| client.reset_input().map(|_| ()));
 }
 
@@ -560,39 +746,42 @@ fn send_chunked_mouse_move(
 fn send_chord_edge(chord: Vec<HidKey>, down: bool) -> bool {
     let h = hub();
     if !down {
-        let mut matched_route: Option<HeldRoute> = None;
-        if let Ok(mut routes) = h.held_routes.lock() {
+        let mut matched_routes: Vec<(HeldRoute, Vec<HidKey>)> = Vec::new();
+        {
+            let mut routes = lock_or_recover(&h.held_routes);
             for k in &chord {
                 if let Some(pos) = routes.iter().position(|(hk, _)| hk == k) {
                     let (_, route) = routes.remove(pos);
-                    matched_route.get_or_insert(route);
+                    if let Some((_, keys)) = matched_routes.iter_mut().find(|(r, _)| *r == route) {
+                        keys.push(*k);
+                    } else {
+                        matched_routes.push((route, vec![*k]));
+                    }
                 }
             }
         }
-        let Some(route) = matched_route else {
+        if matched_routes.is_empty() {
             return false;
-        };
-        return match route {
-            HeldRoute::Shared(chan_id) => {
-                let _ = dispatch_to_shared_channel(
-                    Some(chan_id),
-                    SharedOutputCommand::KeyEdge {
-                        keys: chord,
-                        down: false,
-                    },
-                );
-                true
+        }
+        for (route, keys) in matched_routes {
+            match route {
+                HeldRoute::Shared(chan_id) => {
+                    let _ = dispatch_to_shared_channel(
+                        Some(chan_id),
+                        SharedOutputCommand::KeyEdge { keys, down: false },
+                    );
+                }
+                HeldRoute::Direct => {
+                    let _ = with_direct_client(|client| {
+                        for hid in keys.iter().rev() {
+                            client.send_key(hid.page, hid.usage, false)?;
+                        }
+                        Ok(())
+                    });
+                }
             }
-            HeldRoute::Direct => {
-                let _ = with_direct_client(|client| {
-                    for hid in chord.iter().rev() {
-                        client.send_key(hid.page, hid.usage, false)?;
-                    }
-                    Ok(())
-                });
-                true
-            }
-        };
+        }
+        return true;
     }
 
     // 1. Try existing in-process ManagedQuarborChannel first (zero reinstall!)
@@ -603,11 +792,10 @@ fn send_chord_edge(chord: Vec<HidKey>, down: bool) -> bool {
             down: true,
         },
     ) {
-        if let Ok(mut routes) = h.held_routes.lock() {
-            for k in chord {
-                if !routes.iter().any(|(hk, _)| *hk == k) {
-                    routes.push((k, HeldRoute::Shared(chan_id)));
-                }
+        let mut routes = lock_or_recover(&h.held_routes);
+        for k in chord {
+            if !routes.iter().any(|(hk, _)| *hk == k) {
+                routes.push((k, HeldRoute::Shared(chan_id)));
             }
         }
         return true;
@@ -618,19 +806,27 @@ fn send_chord_edge(chord: Vec<HidKey>, down: bool) -> bool {
         if !chord.iter().all(|k| client.supports_key(k.page, k.usage)) {
             return Ok(false);
         }
-        for hid in &chord {
-            client.send_key(hid.page, hid.usage, true)?;
+        let mut pressed: Vec<HidKey> = Vec::with_capacity(chord.len());
+        for &hid in &chord {
+            if let Err(err) = client.send_key(hid.page, hid.usage, true) {
+                if err.kind() == io::ErrorKind::WouldBlock {
+                    for prev in pressed.into_iter().rev() {
+                        let _ = client.send_key(prev.page, prev.usage, false);
+                    }
+                }
+                return Err(err);
+            }
+            pressed.push(hid);
         }
         Ok(true)
     })
     .unwrap_or(false);
 
     if direct_ok {
-        if let Ok(mut routes) = h.held_routes.lock() {
-            for k in chord {
-                if !routes.iter().any(|(hk, _)| *hk == k) {
-                    routes.push((k, HeldRoute::Direct));
-                }
+        let mut routes = lock_or_recover(&h.held_routes);
+        for k in chord {
+            if !routes.iter().any(|(hk, _)| *hk == k) {
+                routes.push((k, HeldRoute::Direct));
             }
         }
     }
@@ -799,5 +995,118 @@ mod tests {
 
         let neg: Vec<i32> = clamp_motion_steps(-260).collect();
         assert_eq!(neg, vec![-127, -127, -6]);
+    }
+
+    #[test]
+    fn timed_out_shared_command_is_cancelled_and_never_executed_by_late_pump() {
+        let slot = Arc::new(SharedChannelSlot {
+            id: 42,
+            ready: AtomicBool::new(true),
+            has_work: AtomicBool::new(false),
+            wake: tokio::sync::Notify::new(),
+            queue: Mutex::new(VecDeque::new()),
+        });
+        let (id, handled) = dispatch_to_slot_with_timeout(
+            &slot,
+            SharedOutputCommand::KeyEdge {
+                keys: vec![HidKey {
+                    page: 0x07,
+                    usage: 0x04,
+                }],
+                down: true,
+            },
+            Duration::from_millis(5),
+        );
+        assert_eq!(id, 42);
+        assert!(!handled);
+        assert!(lock_or_recover(&slot.queue).is_empty());
+        assert!(!slot.has_work.load(Ordering::Acquire));
+
+        // Even if an already-cancelled command stayed in the queue (simulating race
+        // between drain and timeout), pump must skip it cleanly.
+        let (tx, _rx) = sync_channel(1);
+        lock_or_recover(&slot.queue).push_back(QueuedSharedCommand {
+            cmd: SharedOutputCommand::KeyEdge {
+                keys: vec![HidKey {
+                    page: 0x07,
+                    usage: 0x04,
+                }],
+                down: true,
+            },
+            reply: tx,
+            cancelled: Arc::new(AtomicBool::new(true)),
+        });
+        slot.has_work.store(true, Ordering::Release);
+        let mut held = HashSet::new();
+        let mut executed = 0usize;
+        let err = pump_slot_with(&slot, &mut held, true, |_, _| {
+            executed += 1;
+            Ok(true)
+        });
+        assert!(err.is_none());
+        assert_eq!(executed, 0);
+        assert!(held.is_empty());
+    }
+
+    #[test]
+    fn shared_channel_would_block_preserves_ready_state_and_held_keys_while_fatal_error_resets() {
+        let slot = Arc::new(SharedChannelSlot {
+            id: 77,
+            ready: AtomicBool::new(true),
+            has_work: AtomicBool::new(false),
+            wake: tokio::sync::Notify::new(),
+            queue: Mutex::new(VecDeque::new()),
+        });
+        let existing_key = HidKey {
+            page: 0x07,
+            usage: 0xE2,
+        };
+        let mut held = HashSet::from([existing_key]);
+
+        // 1. WouldBlock must reply false without clearing `ready` or `held`.
+        let (tx1, rx1) = sync_channel(1);
+        lock_or_recover(&slot.queue).push_back(QueuedSharedCommand {
+            cmd: SharedOutputCommand::MouseMove {
+                dx: 10,
+                dy: 0,
+                wheel: 0,
+                pan: 0,
+            },
+            reply: tx1,
+            cancelled: Arc::new(AtomicBool::new(false)),
+        });
+        slot.has_work.store(true, Ordering::Release);
+        let err = pump_slot_with(&slot, &mut held, true, |_, _| {
+            Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "Quarbor command queue full",
+            ))
+        });
+        assert!(err.is_none());
+        assert_eq!(rx1.try_recv().unwrap(), false);
+        assert!(slot.ready.load(Ordering::Acquire));
+        assert!(held.contains(&existing_key));
+
+        // 2. Real transport error clears `ready` and `held` and returns Some(err).
+        let (tx2, rx2) = sync_channel(1);
+        lock_or_recover(&slot.queue).push_back(QueuedSharedCommand {
+            cmd: SharedOutputCommand::MouseMove {
+                dx: 10,
+                dy: 0,
+                wheel: 0,
+                pan: 0,
+            },
+            reply: tx2,
+            cancelled: Arc::new(AtomicBool::new(false)),
+        });
+        slot.has_work.store(true, Ordering::Release);
+        let fatal = pump_slot_with(&slot, &mut held, true, |_, _| {
+            Err(io::Error::new(io::ErrorKind::BrokenPipe, "pipe broken"))
+        });
+        assert!(fatal.is_some());
+        assert_eq!(fatal.unwrap().kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(rx2.try_recv().unwrap(), false);
+        assert!(!slot.ready.load(Ordering::Acquire));
+        assert!(held.is_empty());
     }
 }

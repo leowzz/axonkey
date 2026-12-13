@@ -28,7 +28,7 @@ impl AudioSource {
     }
 
     pub(crate) fn prepare_stream(&self) {
-        let mut source = self.0.lock().unwrap();
+        let mut source = self.0.lock().unwrap_or_else(|e| e.into_inner());
         source.samples.clear();
         source.converter = None;
         source.last_pcm_at = None;
@@ -36,11 +36,11 @@ impl AudioSource {
     }
 
     pub(crate) fn mark_eof(&self) {
-        self.0.lock().unwrap().eof = true;
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).eof = true;
     }
 
     pub(crate) fn is_drained(&self) -> bool {
-        let source = self.0.lock().unwrap();
+        let source = self.0.lock().unwrap_or_else(|e| e.into_inner());
         source.samples.is_empty()
             && source
                 .converter
@@ -49,7 +49,7 @@ impl AudioSource {
     }
 
     pub(crate) fn push_pcm(&self, pcm: &[i16]) {
-        let mut source = self.0.lock().unwrap();
+        let mut source = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let overflow = (source.samples.len() + pcm.len()).saturating_sub(MAX_QUEUED_SAMPLES);
         let remove = overflow.min(source.samples.len());
         source.samples.drain(..remove);
@@ -59,16 +59,21 @@ impl AudioSource {
     }
 
     pub(crate) fn set_gain_db(&self, gain: i16) {
-        self.0.lock().unwrap().gain = 10.0_f32.powf(f32::from(gain) / 20.0);
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).gain =
+            10.0_f32.powf(f32::from(gain) / 20.0);
     }
 
     pub(crate) fn clear(&self) {
-        self.0.lock().unwrap().clear();
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     #[cfg(test)]
     pub(crate) fn queued_samples(&self) -> usize {
-        self.0.lock().unwrap().samples.len()
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .samples
+            .len()
     }
 }
 
@@ -207,16 +212,23 @@ impl Mixer {
             let Some(source) = source.upgrade() else {
                 return false;
             };
-            active |= source.lock().unwrap().mix_into(format, &mut mixed);
+            active |= source
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .mix_into(format, &mut mixed);
             true
         });
         active.then(|| encode_pcm(&mixed, format))
     }
 
     pub(super) fn clear(&mut self) {
-        for source in self.sources.iter().filter_map(Weak::upgrade) {
-            source.lock().unwrap().clear();
-        }
+        self.sources.retain(|source| {
+            let Some(source) = source.upgrade() else {
+                return false;
+            };
+            source.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            true
+        });
     }
 }
 
@@ -580,5 +592,19 @@ mod tests {
         assert!(non_zero_tail);
         assert!(source.is_drained());
         assert!(mixer.render(out_48k, 480).is_none());
+    }
+
+    #[test]
+    fn mixer_clear_prunes_dead_weak_sources() {
+        let mut mixer = Mixer::default();
+        let live = AudioSource::new();
+        mixer.add_source(&live);
+        {
+            let ephemeral = AudioSource::new();
+            mixer.add_source(&ephemeral);
+            assert_eq!(mixer.sources.len(), 2);
+        }
+        mixer.clear();
+        assert_eq!(mixer.sources.len(), 1);
     }
 }

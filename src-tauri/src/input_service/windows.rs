@@ -5,11 +5,23 @@ use serde::Serialize;
 use std::{
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex, RwLock,
+        Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+
+fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn read_or_recover<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(|e| e.into_inner())
+}
+
+fn write_or_recover<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    lock.write().unwrap_or_else(|e| e.into_inner())
+}
 #[cfg(not(test))]
 use tauri::Emitter;
 
@@ -164,11 +176,37 @@ impl RemoteKeyboard {
     }
 }
 
+#[cfg(all(windows, not(test)))]
+fn quarbor_drain_events(context: &mut QuarborContext, ble_monitor: &BleLinkMonitor) {
+    for _ in 0..32 {
+        let Some(reader) = context.reader.as_mut() else {
+            break;
+        };
+        match reader.poll() {
+            Ok(Some(event)) => {
+                context.last_activity = Some(Instant::now());
+                if matches!(event, super::windows_quarbor::Event::Report { .. }) {
+                    ble_monitor.note_connected();
+                }
+                quarbor_accept_event(context, event);
+            }
+            Ok(None) => break,
+            Err(error) => {
+                context.reader = None;
+                quarbor_release_inputs(context, ReleaseReason::PipeError);
+                quarbor_read_error(context, format!("Quarbor Universal receive: {error}"));
+                break;
+            }
+        }
+    }
+}
+
 #[cfg(windows)]
 fn quarbor_wait_with_timeout(
     context: &mut QuarborContext,
     timeout_ms: u32,
     ble_monitor: &BleLinkMonitor,
+    wake: Option<&tokio::sync::Notify>,
     interrupted: impl Fn() -> bool,
 ) {
     if !context.keys.is_empty() || !context.pointer_moves.is_empty() || interrupted() {
@@ -217,15 +255,8 @@ fn quarbor_wait_with_timeout(
                 if !context.events.is_empty() || interrupted() || Instant::now() >= deadline {
                     break;
                 }
-                let poll_step = if context
-                    .last_activity
-                    .is_some_and(|at| at.elapsed() < Duration::from_millis(250))
-                {
-                    Duration::from_millis(2)
-                } else {
-                    Duration::from_millis(8)
-                };
-                thread::sleep(poll_step.min(deadline.saturating_duration_since(Instant::now())));
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                reader.wait_readable(remaining.min(Duration::from_millis(25)), wake);
             }
             Err(error) => {
                 context.reader = None;
@@ -613,7 +644,7 @@ impl InputService {
             .spawn(move || worker_loop(worker_shared))
             .ok();
         if worker.is_none() {
-            shared.status.lock().unwrap().error = Some("Cannot start the input worker".into());
+            lock_or_recover(&shared.status).error = Some("Cannot start the input worker".into());
             log::error!(target: "axonkey::input", "Cannot start the Windows input worker thread");
         }
         Self {
@@ -658,7 +689,14 @@ impl InputService {
         Ok(())
     }
 
+    fn unpark_worker(&self) {
+        if let Some(worker) = lock_or_recover(&self.worker).as_ref() {
+            worker.thread().unpark();
+        }
+    }
+
     pub fn wait_for_driver_pause(&self) -> Result<(), String> {
+        self.unpark_worker();
         let deadline = Instant::now() + Duration::from_secs(5);
         while !self.shared.driver_paused.load(Ordering::Acquire) {
             if !self.shared.driver_gate.load(Ordering::Acquire) {
@@ -667,26 +705,29 @@ impl InputService {
             if Instant::now() >= deadline {
                 return Err("等待输入服务释放驱动连接超时，请再次尝试升级。".into());
             }
-            thread::sleep(Duration::from_millis(25));
+            self.unpark_worker();
+            thread::sleep(Duration::from_millis(10));
         }
         Ok(())
     }
 
     pub fn pause_for_driver_migration(&self) -> Result<(), String> {
         self.shared.driver_gate.store(true, Ordering::Release);
+        self.unpark_worker();
         self.wait_for_driver_pause()
     }
 
     pub fn resume_after_driver_migration(&self) {
         self.shared.driver_gate.store(false, Ordering::Release);
+        self.unpark_worker();
     }
 
     pub fn shutdown(&self) {
-        self.shared.stop.store(true, Ordering::Relaxed);
-        if let Ok(mut worker) = self.worker.lock() {
-            if let Some(worker) = worker.take() {
-                let _ = worker.join();
-            }
+        self.shared.stop.store(true, Ordering::Release);
+        let worker = lock_or_recover(&self.worker).take();
+        if let Some(worker) = worker {
+            worker.thread().unpark();
+            let _ = worker.join();
         }
     }
 
@@ -799,16 +840,15 @@ impl ManagedQuarborChannel {
     }
 
     pub(super) fn update_settings(&self, settings: NativeSettings) {
-        if let Ok(mut current) = self.shared.settings.write() {
-            let changed = current.remote_settings_changed(&settings);
-            *current = settings;
-            // The device manager syncs every read cycle; unchanged settings must
-            // preserve the physical press and any actions waiting on a delay.
-            if changed {
-                self.shared
-                    .settings_revision
-                    .fetch_add(1, Ordering::Relaxed);
-            }
+        let mut current = write_or_recover(&self.shared.settings);
+        let changed = current.remote_settings_changed(&settings);
+        *current = settings;
+        // The device manager syncs every read cycle; unchanged settings must
+        // preserve the physical press and any actions waiting on a delay.
+        if changed {
+            self.shared
+                .settings_revision
+                .fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -816,38 +856,30 @@ impl ManagedQuarborChannel {
         &self,
         reply: std::sync::mpsc::SyncSender<Result<bool, String>>,
     ) {
-        self.shared
-            .recording_requests
-            .lock()
-            .unwrap()
-            .push((false, reply));
+        if self.shared.stop.load(Ordering::Acquire) {
+            let _ = reply.send(Err("设备录音通道已断开".into()));
+            return;
+        }
+        lock_or_recover(&self.shared.recording_requests).push((false, reply));
     }
 
     pub(super) fn stop_recording(&self, reply: std::sync::mpsc::SyncSender<Result<bool, String>>) {
-        self.shared
-            .recording_requests
-            .lock()
-            .unwrap()
-            .push((true, reply));
+        if self.shared.stop.load(Ordering::Acquire) {
+            let _ = reply.send(Err("设备录音通道已断开".into()));
+            return;
+        }
+        lock_or_recover(&self.shared.recording_requests).push((true, reply));
     }
 
     pub(super) fn status(&self) -> InputServiceStatus {
-        self.shared
-            .status
-            .lock()
-            .map(|status| status.clone())
-            .unwrap_or_else(|_| InputServiceStatus {
-                error: Some("Managed Quarbor status lock is unavailable".into()),
-                ..InputServiceStatus::default()
-            })
+        lock_or_recover(&self.shared.status).clone()
     }
 
     pub(super) fn stop(&self) {
         self.shared.stop.store(true, Ordering::Release);
-        if let Ok(mut worker) = self.worker.lock() {
-            if let Some(worker) = worker.take() {
-                let _ = worker.join();
-            }
+        let worker = lock_or_recover(&self.worker).take();
+        if let Some(worker) = worker {
+            let _ = worker.join();
         }
     }
 
@@ -934,12 +966,12 @@ impl Drop for ManagedQuarborChannel {
 
 fn worker_loop(shared: Arc<Shared>) {
     // Global settings remain available, but physical devices are owned by the registry.
-    while !shared.stop.load(Ordering::Relaxed) {
+    while !shared.stop.load(Ordering::Acquire) {
         shared.driver_paused.store(
             shared.driver_gate.load(Ordering::Acquire),
             Ordering::Release,
         );
-        thread::sleep(Duration::from_millis(25));
+        thread::park_timeout(Duration::from_millis(500));
     }
 }
 
@@ -961,7 +993,11 @@ fn run_context(context: &mut QuarborContext, shared: &Shared, target: String) {
         if shared.driver_gate.load(Ordering::Acquire) {
             break;
         }
-        quarbor_wait_with_timeout(context, WAIT_TIMEOUT_MS, &ble_monitor, || {
+        #[cfg(not(test))]
+        let wake = Some(shared_mobile.wake_notify());
+        #[cfg(test)]
+        let wake = None;
+        quarbor_wait_with_timeout(context, WAIT_TIMEOUT_MS, &ble_monitor, wake, || {
             #[cfg(not(test))]
             let mobile_pending = shared_mobile.has_pending();
             #[cfg(test)]
@@ -991,7 +1027,12 @@ fn run_context(context: &mut QuarborContext, shared: &Shared, target: String) {
         }
         quarbor_publish_events(context, shared);
         #[cfg(not(test))]
-        shared_mobile.pump(&mut context.reader);
+        if let Some(error) = shared_mobile.pump(&mut context.reader) {
+            quarbor_output_error(context, error);
+            actions.cancel();
+        } else {
+            quarbor_drain_events(context, &ble_monitor);
+        }
         process_remote_actions(
             context,
             shared,
@@ -1025,11 +1066,14 @@ fn quarbor_shutdown_context(
     actions.cancel();
     quarbor_release_inputs(context, ReleaseReason::Shutdown);
     if recording_voice(context).is_some() {
-        shared.status.lock().unwrap().capture_active = false;
+        lock_or_recover(&shared.status).capture_active = false;
         publish_a15_recording(shared, false);
     }
     if rc902_voice(context).is_some() {
         publish_rc902_voice_key_edge(shared, false);
+    }
+    for (_, reply) in std::mem::take(&mut *lock_or_recover(&shared.recording_requests)) {
+        let _ = reply.send(Err("设备录音通道已断开".into()));
     }
     if let Some(client) = context.reader.as_mut() {
         if client.ready() {
@@ -1051,7 +1095,7 @@ fn quarbor_shutdown_context(
         }
     }
     publish_descriptor_input(context, shared);
-    shared.status.lock().unwrap().capture_active = false;
+    lock_or_recover(&shared.status).capture_active = false;
 }
 
 #[cfg(windows)]
@@ -1180,8 +1224,11 @@ fn ble_link_monitor_loop(
         return;
     };
     while !stop.load(Ordering::Acquire) && !driver_gate.load(Ordering::Acquire) {
-        let request =
-            crate::windows_runtime::BluetoothRequest::new(Duration::from_secs(5), Some(&stop));
+        let request = crate::windows_runtime::BluetoothRequest::for_address(
+            address,
+            Duration::from_secs(5),
+            Some(&stop),
+        );
         let Ok(device) = request.run("BLE link monitor open", || {
             BluetoothLEDevice::FromBluetoothAddressAsync(address)
         }) else {
@@ -1215,7 +1262,7 @@ fn ble_link_monitor_loop(
             );
         }
         while !stop.load(Ordering::Acquire) && !driver_gate.load(Ordering::Acquire) {
-            thread::park_timeout(Duration::from_millis(100));
+            thread::park_timeout(Duration::from_secs(1));
             let armed = was_connected.load(Ordering::Acquire);
             match device.ConnectionStatus() {
                 Ok(status) => record_ble_connection_status(
@@ -1325,29 +1372,26 @@ fn send_a15_recording_report(
 #[cfg(windows)]
 fn publish_a15_recording(shared: &Shared, recording: bool) {
     #[cfg(not(test))]
-    if let Some(app) = shared.event_app.read().ok().and_then(|app| app.clone()) {
+    if let Some(app) = read_or_recover(&shared.event_app).clone() {
         use tauri::Manager;
         if let Some(audio) = app.try_state::<crate::audio_service::AudioServiceManager>() {
-            let connected = shared.status.lock().unwrap().capture_active;
+            let connected = lock_or_recover(&shared.status).capture_active;
             audio.set_a15_input_state(shared.instance_id.as_deref(), connected, recording);
         }
     }
-    let changed = if let Ok(mut status) = shared.status.lock() {
+    let changed = {
+        let mut status = lock_or_recover(&shared.status);
         let changed = status.cmiot_a15_recording != recording;
         status.cmiot_a15_recording = recording;
         changed
-    } else {
-        false
     };
     if changed {
         #[cfg(not(test))]
-        if let Ok(app) = shared.event_app.read() {
-            if let Some(app) = app.as_ref() {
-                let _ = app.emit(
-                    "axonkey-device-recording",
-                    serde_json::json!({"instanceId": shared.instance_id, "recording": recording}),
-                );
-            }
+        if let Some(app) = read_or_recover(&shared.event_app).as_ref() {
+            let _ = app.emit(
+                "axonkey-device-recording",
+                serde_json::json!({"instanceId": shared.instance_id, "recording": recording}),
+            );
         }
     }
 }
@@ -1409,10 +1453,10 @@ fn process_remote_actions(
         forward_obe_pcm(shared, samples);
     }
     process_remote_actions_inner(context, shared, actions, state_epoch, now);
-    for (stop, reply) in std::mem::take(&mut *shared.recording_requests.lock().unwrap()) {
-        let result = if shared.status.lock().unwrap().capture_active
-            && shared.settings.read().unwrap().enabled
-        {
+    for (stop, reply) in std::mem::take(&mut *lock_or_recover(&shared.recording_requests)) {
+        let can_record = lock_or_recover(&shared.status).capture_active
+            && read_or_recover(&shared.settings).enabled;
+        let result = if can_record {
             if stop {
                 context
                     .a15_recording
@@ -1470,23 +1514,16 @@ fn process_remote_actions_inner(
         actions.cancel();
         *state_epoch = context.state_epoch;
     }
-    let Ok(settings) = shared.settings.read() else {
-        actions.cancel();
-        quarbor_output_error(
-            context,
-            std::io::Error::other("Input settings lock unavailable"),
-        );
-        return;
+    let (enabled, recording_mode) = {
+        let settings = read_or_recover(&shared.settings);
+        (settings.enabled, settings.cmiot_a15_recording_mode)
     };
-    actions.synchronize(
-        shared.settings_revision.load(Ordering::Relaxed),
-        settings.enabled,
-    );
-    if let Err(error) = context.a15_recording.synchronize(
-        settings.cmiot_a15_recording_mode,
-        settings.enabled,
-        |report| send_recording_report(voice_engine, &mut context.reader, report),
-    ) {
+    if let Err(error) = context
+        .a15_recording
+        .synchronize(recording_mode, enabled, |report| {
+            send_recording_report(voice_engine, &mut context.reader, report)
+        })
+    {
         quarbor_output_error(context, error);
         actions.cancel();
         return;
@@ -1500,13 +1537,14 @@ fn process_remote_actions_inner(
     if !context.a15_recording.is_recording() {
         context.obe_pcm_accumulator.clear();
     }
-    if settings.enabled {
+    if enabled {
         while let Some(position) = context.pointer_moves.pop_front() {
             send_absolute_mouse_move(position.x, position.y);
         }
     } else {
         context.pointer_moves.clear();
     }
+    let mut processed_keys = Vec::with_capacity(context.keys.len());
     while let Some(key) = context.keys.pop_front() {
         if shared.managed_input.is_none() {
             emit_remote_key_event(shared, key.button, key.pressed);
@@ -1543,37 +1581,50 @@ fn process_remote_actions_inner(
         {
             publish_rc902_voice_key_edge(shared, key.pressed);
         }
-        actions.edge(key.button, key.pressed, &settings, now);
+        processed_keys.push(key);
     }
-    if let Some(input) = sony_voice_input(context).filter(|_| settings.enabled) {
-        let button = crate::devices::descriptor_registry::input_key(input);
-        for at in std::mem::take(&mut context.voice_taps) {
-            for down in [true, false] {
-                if let Some(engine) = context.descriptor_engine.as_mut() {
-                    engine.set_button_state(&input.id, down);
-                    publish_descriptor_input(context, shared);
-                }
-                actions.edge(button, down, &settings, at);
-            }
-        }
+    let sony_input = sony_voice_input(context);
+    let voice_taps = if sony_input.is_some() && enabled {
+        std::mem::take(&mut context.voice_taps)
     } else {
         context.voice_taps.clear();
-    }
-    let mut output_error = None;
-    actions.tick(now, |output| {
-        if output_error.is_some() {
-            return;
+        std::collections::VecDeque::new()
+    };
+
+    // Hold `settings.read()` only for pure in-memory action state transitions
+    // and collecting pending outputs; execute all I/O after releasing the lock.
+    let mut outputs = Vec::new();
+    {
+        let settings = read_or_recover(&shared.settings);
+        actions.synchronize(
+            shared.settings_revision.load(Ordering::Relaxed),
+            settings.enabled,
+        );
+        for key in processed_keys {
+            actions.edge(key.button, key.pressed, &settings, now);
         }
-        output_error = emit_remote_output(
-            context,
-            output,
-            shared.instance_id.as_deref().unwrap_or("legacy-rc003"),
-        )
-        .err();
-    });
-    if let Some(error) = output_error {
-        quarbor_output_error(context, error);
-        actions.cancel();
+        if let Some(input) = sony_input.filter(|_| settings.enabled) {
+            let button = crate::devices::descriptor_registry::input_key(input);
+            for at in voice_taps {
+                for down in [true, false] {
+                    if let Some(engine) = context.descriptor_engine.as_mut() {
+                        engine.set_button_state(&input.id, down);
+                        publish_descriptor_input(context, shared);
+                    }
+                    actions.edge(button, down, &settings, at);
+                }
+            }
+        }
+        actions.tick(now, |output| outputs.push(output));
+    }
+
+    let instance_id = shared.instance_id.as_deref().unwrap_or("legacy-rc003");
+    for output in outputs {
+        if let Err(error) = emit_remote_output(context, output, instance_id) {
+            quarbor_output_error(context, error);
+            actions.cancel();
+            break;
+        }
     }
 }
 
@@ -1597,16 +1648,17 @@ fn emit_remote_output(
             let mut sent_by_driver = false;
             if driver_supported {
                 if let Some(client) = context.reader.as_mut() {
-                    if let Err(error) = send_driver_mouse_move(client, dx, dy, 0, 0) {
-                        log::warn!(
-                            target: "axonkey::input",
-                            "Universal driver cursor movement failed; trying SendInput fallback: {error}"
-                        );
-                        if !client.ready() {
-                            quarbor_output_error(context, error);
+                    match send_driver_mouse_move(client, dx, dy, 0, 0) {
+                        Ok(()) => sent_by_driver = true,
+                        Err((sent_steps, error)) => {
+                            if sent_steps > 0 || !client.ready() {
+                                return Err(error);
+                            }
+                            log::warn!(
+                                target: "axonkey::input",
+                                "Universal driver cursor movement backpressured before first step; trying SendInput fallback: {error}"
+                            );
                         }
-                    } else {
-                        sent_by_driver = true;
                     }
                 }
             }
@@ -1626,13 +1678,13 @@ fn emit_remote_output(
                 match client.tap_key(0x09, usage) {
                     Ok(_) => sent_by_driver = true,
                     Err(error) => {
+                        if !client.ready() {
+                            return Err(error);
+                        }
                         log::warn!(
                             target: "axonkey::input",
                             "Universal driver mouse button failed; trying SendInput fallback: {error}"
                         );
-                        if !client.ready() {
-                            quarbor_output_error(context, error);
-                        }
                     }
                 }
             }
@@ -1649,16 +1701,17 @@ fn emit_remote_output(
             let mut sent_by_driver = false;
             if driver_supported {
                 if let Some(client) = context.reader.as_mut() {
-                    if let Err(error) = send_driver_mouse_move(client, 0, 0, wheel, pan) {
-                        log::warn!(
-                            target: "axonkey::input",
-                            "Universal driver wheel failed; trying SendInput fallback: {error}"
-                        );
-                        if !client.ready() {
-                            quarbor_output_error(context, error);
+                    match send_driver_mouse_move(client, 0, 0, wheel, pan) {
+                        Ok(()) => sent_by_driver = true,
+                        Err((sent_steps, error)) => {
+                            if sent_steps > 0 || !client.ready() {
+                                return Err(error);
+                            }
+                            log::warn!(
+                                target: "axonkey::input",
+                                "Universal driver wheel backpressured before first step; trying SendInput fallback: {error}"
+                            );
                         }
-                    } else {
-                        sent_by_driver = true;
                     }
                 }
             }
@@ -1680,7 +1733,9 @@ fn emit_remote_output(
         }
         Output::TypeText(text) => send_unicode_text(&text),
         Output::CopyText(text) => super::text_output::copy_text(&text),
-        Output::Paste(text) => paste_text(&text),
+        Output::Paste(text) => {
+            let _ = paste_text(&text);
+        }
         Output::OpenPath(path) => super::launch::execute(&NativeBehavior::OpenPath {
             enabled: true,
             path,
@@ -1765,7 +1820,7 @@ fn quarbor_publish_events(context: &mut QuarborContext, shared: &Shared) {
             Event::Report { .. } | Event::Status(_) | Event::CommandAccepted(_) => {}
         }
     }
-    let mut status = shared.status.lock().unwrap();
+    let mut status = lock_or_recover(&shared.status);
     status.backend_ready = true;
     status.hardware_id = context.device_id.clone();
     status.capture_active = context.reader.as_ref().is_some_and(|reader| reader.ready());
@@ -1870,11 +1925,12 @@ fn send_driver_mouse_move(
     y: i32,
     wheel: i32,
     pan: i32,
-) -> std::io::Result<()> {
+) -> Result<(), (usize, std::io::Error)> {
     let mut x_steps = mouse_move_steps(x);
     let mut y_steps = mouse_move_steps(y);
     let mut wheel_steps = mouse_move_steps(wheel);
     let mut pan_steps = mouse_move_steps(pan);
+    let mut sent_steps = 0usize;
     loop {
         let step = (
             x_steps.next().unwrap_or(0),
@@ -1885,7 +1941,10 @@ fn send_driver_mouse_move(
         if step == (0, 0, 0, 0) {
             return Ok(());
         }
-        client.move_mouse(step.0, step.1, step.2, step.3)?;
+        client
+            .move_mouse(step.0, step.1, step.2, step.3)
+            .map_err(|error| (sent_steps, error))?;
+        sent_steps += 1;
     }
 }
 
@@ -1893,6 +1952,30 @@ fn send_driver_mouse_move(
 /// driver, so they stay on SendInput. RC003 actions are handled separately by
 /// `emit_remote_output` and are sent back through the Universal pipe.
 pub(super) fn execute_mouse_behavior(behavior: &NativeBehavior, hold_ms: u64) {
+    let _ =
+        try_execute_behavior_for_device(behavior, hold_ms, super::profile_switch::DeviceId::Mouse);
+}
+
+pub(super) fn try_execute_mouse_behavior(
+    behavior: &NativeBehavior,
+    hold_ms: u64,
+) -> Result<(), String> {
+    try_execute_behavior_for_device(behavior, hold_ms, super::profile_switch::DeviceId::Mouse)
+}
+
+pub(super) fn execute_behavior_for_device(
+    behavior: &NativeBehavior,
+    hold_ms: u64,
+    device: super::profile_switch::DeviceId,
+) {
+    let _ = try_execute_behavior_for_device(behavior, hold_ms, device);
+}
+
+fn try_execute_behavior_for_device(
+    behavior: &NativeBehavior,
+    hold_ms: u64,
+    device: super::profile_switch::DeviceId,
+) -> Result<(), String> {
     match behavior {
         // The mouse service is available to users who do not install the
         // RC003 Universal driver, so all mouse output stays on SendInput.
@@ -1910,7 +1993,7 @@ pub(super) fn execute_mouse_behavior(behavior: &NativeBehavior, hold_ms: u64) {
         NativeBehavior::Mouse { button, .. } => send_mouse_click(*button),
         NativeBehavior::TypeText { text, .. } => send_unicode_text(text),
         NativeBehavior::CopyText { text, .. } => super::text_output::copy_text(text),
-        NativeBehavior::Paste { text, .. } => paste_text(text),
+        NativeBehavior::Paste { text, .. } => paste_text(text)?,
         NativeBehavior::OpenPath { .. }
         | NativeBehavior::OpenApp { .. }
         | NativeBehavior::OpenWebsite { .. }
@@ -1928,16 +2011,13 @@ pub(super) fn execute_mouse_behavior(behavior: &NativeBehavior, hold_ms: u64) {
         }
         NativeBehavior::SwitchProfile {
             direction, wrap, ..
-        } => super::profile_switch::execute(
-            super::profile_switch::DeviceId::Mouse,
-            *direction,
-            *wrap,
-        ),
+        } => super::profile_switch::execute(device, *direction, *wrap),
         NativeBehavior::Delay { .. }
         | NativeBehavior::QuickOverlay { .. }
         | NativeBehavior::ClipboardOverlay { .. }
         | NativeBehavior::Disabled { .. } => {}
     }
+    Ok(())
 }
 
 fn normalize_injected_virtual_key(key: u16) -> u16 {
@@ -2427,6 +2507,7 @@ thread_local! {
     static ABSOLUTE_MOUSE_MOVES: std::cell::RefCell<Vec<(i32, i32, u32)>> = const { std::cell::RefCell::new(Vec::new()) };
     static MOUSE_BUTTON_EVENTS: std::cell::RefCell<Vec<(u32, u32)>> = const { std::cell::RefCell::new(Vec::new()) };
     static UNICODE_EVENTS: std::cell::RefCell<Vec<(u16, u32)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static UNICODE_BATCHES: std::cell::RefCell<Vec<Vec<(u16, u32)>>> = const { std::cell::RefCell::new(Vec::new()) };
     static VIRTUAL_KEY_EDGES: std::cell::RefCell<Vec<(u16, u16, u32)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -2641,7 +2722,11 @@ pub(super) fn inject_wheel_delta(delta: i32, horizontal: bool) -> Result<(), Str
     }
 }
 
-pub(super) fn inject_virtual_key_edge(key: &str, down: bool) -> Result<(), String> {
+fn inject_virtual_key_edge_with(
+    key: &str,
+    down: bool,
+    mut send: impl FnMut(&[Input]) -> usize,
+) -> Result<(), String> {
     let behavior = super::NativeBehavior::Key {
         enabled: true,
         key: key.to_owned(),
@@ -2650,42 +2735,64 @@ pub(super) fn inject_virtual_key_edge(key: &str, down: bool) -> Result<(), Strin
         return Err(format!("Unsupported virtual key: {key}"));
     };
     let mut inputs = Vec::with_capacity(keys.len());
-    for vk in keys {
-        let mut input = virtual_key_input(vk);
-        if !down {
+    if down {
+        for vk in keys {
+            inputs.push(virtual_key_input(vk));
+        }
+    } else {
+        for vk in keys.into_iter().rev() {
+            let mut input = virtual_key_input(vk);
             unsafe {
                 input.value.keyboard.flags |= 0x0002; // KEYEVENTF_KEYUP
             }
+            inputs.push(input);
         }
-        inputs.push(input);
     }
-    #[cfg(test)]
-    {
-        VIRTUAL_KEY_EDGES.with(|events| {
-            events.borrow_mut().extend(inputs.iter().map(|input| {
-                let kb = unsafe { input.value.keyboard };
-                (kb.virtual_key, kb.scan_code, kb.flags)
-            }));
-        });
-        return Ok(());
+    let sent = send(&inputs).min(inputs.len());
+    if sent != inputs.len() {
+        if down && sent > 0 {
+            let rollback: Vec<Input> = inputs[..sent]
+                .iter()
+                .copied()
+                .rev()
+                .map(|mut input| {
+                    unsafe {
+                        input.value.keyboard.flags |= 0x0002; // KEYEVENTF_KEYUP
+                    }
+                    input
+                })
+                .collect();
+            let _ = send(&rollback);
+        }
+        return Err(format!(
+            "Keyboard edge injection failed (key={key}, down={down}): {}",
+            std::io::Error::last_os_error()
+        ));
     }
-    #[cfg(not(test))]
-    {
-        let sent = unsafe {
+    Ok(())
+}
+
+pub(super) fn inject_virtual_key_edge(key: &str, down: bool) -> Result<(), String> {
+    inject_virtual_key_edge_with(key, down, |inputs| {
+        #[cfg(test)]
+        {
+            VIRTUAL_KEY_EDGES.with(|events| {
+                events.borrow_mut().extend(inputs.iter().map(|input| {
+                    let kb = unsafe { input.value.keyboard };
+                    (kb.virtual_key, kb.scan_code, kb.flags)
+                }));
+            });
+            inputs.len()
+        }
+        #[cfg(not(test))]
+        unsafe {
             SendInput(
                 inputs.len() as u32,
                 inputs.as_ptr(),
                 std::mem::size_of::<Input>() as i32,
-            )
-        };
-        if sent as usize != inputs.len() {
-            return Err(format!(
-                "Keyboard edge injection failed (key={key}, down={down}): {}",
-                std::io::Error::last_os_error()
-            ));
+            ) as usize
         }
-        Ok(())
-    }
+    })
 }
 
 pub(super) fn normalize_primary_to_virtual_desk(
@@ -2835,57 +2942,63 @@ pub(super) fn send_absolute_mouse_move(abs_x: u16, abs_y: u16) {
     }
 }
 
-fn paste_text(text: &str) {
+fn paste_text(text: &str) -> Result<(), String> {
     super::text_output::paste_with(text, || {
-        let keys = behavior_chord(&NativeBehavior::Shortcut {
+        if let Some(keys) = behavior_chord(&NativeBehavior::Shortcut {
             enabled: true,
             keys: vec!["Ctrl".into(), "V".into()],
-        })
-        .unwrap();
-        send_mouse_chord_with(&keys, 0, send_keyboard_inputs);
-    });
+        }) {
+            send_mouse_chord_with(&keys, 0, send_keyboard_inputs);
+        }
+    })
 }
 
 fn send_unicode_text(text: &str) {
     const INPUT_KEYBOARD: u32 = 1;
     const KEYEVENTF_KEYUP: u32 = 0x0002;
     const KEYEVENTF_UNICODE: u32 = 0x0004;
-    let mut expected_events = 0;
-    let mut sent_events = 0;
-    for code_unit in text.encode_utf16() {
-        let input = |flags| Input {
-            kind: INPUT_KEYBOARD,
-            value: InputValue {
-                keyboard: KeyboardInput {
-                    virtual_key: 0,
-                    scan_code: code_unit,
-                    flags,
-                    time: 0,
-                    extra_info: 0,
+    let mut expected_events = 0u32;
+    let mut sent_events = 0u32;
+    for ch in text.chars() {
+        let mut units = [0u16; 2];
+        let encoded = ch.encode_utf16(&mut units);
+        let mut batch = Vec::with_capacity(encoded.len() * 2);
+        for &code_unit in encoded.iter() {
+            let input = |flags| Input {
+                kind: INPUT_KEYBOARD,
+                value: InputValue {
+                    keyboard: KeyboardInput {
+                        virtual_key: 0,
+                        scan_code: code_unit,
+                        flags,
+                        time: 0,
+                        extra_info: 0,
+                    },
                 },
-            },
-        };
-        let inputs = [
-            input(KEYEVENTF_UNICODE),
-            input(KEYEVENTF_UNICODE | KEYEVENTF_KEYUP),
-        ];
-        expected_events += inputs.len() as u32;
+            };
+            batch.push(input(KEYEVENTF_UNICODE));
+            batch.push(input(KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
+        }
+        expected_events += batch.len() as u32;
         #[cfg(test)]
         {
-            UNICODE_EVENTS.with(|events| {
-                events.borrow_mut().extend(inputs.iter().map(|input| {
+            let recorded: Vec<(u16, u32)> = batch
+                .iter()
+                .map(|input| {
                     let key = unsafe { input.value.keyboard };
                     (key.scan_code, key.flags)
-                }))
-            });
-            sent_events += inputs.len() as u32;
+                })
+                .collect();
+            UNICODE_EVENTS.with(|events| events.borrow_mut().extend(recorded.iter().copied()));
+            UNICODE_BATCHES.with(|batches| batches.borrow_mut().push(recorded));
+            sent_events += batch.len() as u32;
         }
         #[cfg(not(test))]
         {
             sent_events += unsafe {
                 SendInput(
-                    inputs.len() as u32,
-                    inputs.as_ptr(),
+                    batch.len() as u32,
+                    batch.as_ptr(),
                     std::mem::size_of::<Input>() as i32,
                 )
             };
@@ -5258,5 +5371,100 @@ mod tests {
             assert_eq!((recorded[8].0, recorded[8].2), (0x26, 0x0001));
             assert_eq!((recorded[9].0, recorded[9].2), (0x22, 0x0001 | 0x0002));
         });
+    }
+
+    #[test]
+    fn virtual_key_edge_releases_chord_in_reverse_order_and_rolls_back_partial_press() {
+        let mut batches: Vec<Vec<(u16, u32)>> = Vec::new();
+        inject_virtual_key_edge_with("Ctrl+Shift+A", false, |inputs| {
+            batches.push(
+                inputs
+                    .iter()
+                    .map(|input| {
+                        let kb = unsafe { input.value.keyboard };
+                        (kb.virtual_key, kb.flags)
+                    })
+                    .collect(),
+            );
+            inputs.len()
+        })
+        .unwrap();
+        assert_eq!(
+            batches,
+            vec![vec![(0x41, 0x0002), (0xa0, 0x0002), (0xa2, 0x0002)]]
+        );
+
+        let mut partial_batches: Vec<Vec<(u16, u32)>> = Vec::new();
+        let mut call = 0usize;
+        let err = inject_virtual_key_edge_with("Ctrl+Shift+A", true, |inputs| {
+            call += 1;
+            partial_batches.push(
+                inputs
+                    .iter()
+                    .map(|input| {
+                        let kb = unsafe { input.value.keyboard };
+                        (kb.virtual_key, kb.flags)
+                    })
+                    .collect(),
+            );
+            if call == 1 {
+                2 // Only Ctrl and Shift succeeded before failure
+            } else {
+                inputs.len()
+            }
+        });
+        assert!(err.is_err());
+        assert_eq!(
+            partial_batches,
+            vec![
+                vec![(0xa2, 0x0000), (0xa0, 0x0000), (0x41, 0x0000)],
+                vec![(0xa0, 0x0002), (0xa2, 0x0002)],
+            ]
+        );
+    }
+
+    #[test]
+    fn unicode_text_keeps_surrogate_pair_in_single_send_input_batch() {
+        UNICODE_EVENTS.with(|events| events.borrow_mut().clear());
+        UNICODE_BATCHES.with(|batches| batches.borrow_mut().clear());
+        send_unicode_text("A🙂B");
+        UNICODE_BATCHES.with(|batches| {
+            let batches = batches.borrow();
+            assert_eq!(batches.len(), 3);
+            assert_eq!(batches[0], vec![('A' as u16, 4), ('A' as u16, 6)]);
+            assert_eq!(
+                batches[1],
+                vec![(0xD83D, 4), (0xD83D, 6), (0xDE42, 4), (0xDE42, 6)]
+            );
+            assert_eq!(batches[2], vec![('B' as u16, 4), ('B' as u16, 6)]);
+        });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn shutdown_drains_and_replies_to_pending_recording_requests() {
+        let shared = Shared {
+            recording_requests: Mutex::new(Vec::new()),
+            instance_id: Some("test-shutdown".into()),
+            settings: RwLock::new(NativeSettings::default()),
+            settings_revision: AtomicU64::new(0),
+            status: Mutex::new(InputServiceStatus::default()),
+            event_app: RwLock::new(None),
+            stop: AtomicBool::new(false),
+            driver_gate: Arc::new(AtomicBool::new(false)),
+            driver_paused: AtomicBool::new(false),
+            managed_event: None,
+            managed_input: None,
+            managed_remote_owned: AtomicBool::new(false),
+        };
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        lock_or_recover(&shared.recording_requests).push((false, tx));
+        let mut context = QuarborContext::default();
+        let mut actions = super::super::remote_actions::RemoteActions::default();
+        quarbor_shutdown_context(&mut context, &shared, &mut actions);
+        let reply = rx
+            .try_recv()
+            .expect("shutdown must reply to waiting caller");
+        assert!(reply.is_err());
     }
 }

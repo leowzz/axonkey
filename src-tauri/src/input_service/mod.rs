@@ -720,11 +720,41 @@ impl NativeBehavior {
 }
 
 #[cfg(any(target_os = "macos", windows))]
+const QUICK_OVERLAY_KEY_HOLD_MS: u64 = 10;
+
+#[cfg(any(target_os = "macos", windows))]
+fn quick_overlay_profile_device(source_device_id: Option<&str>) -> profile_switch::DeviceId {
+    match source_device_id.map(str::trim) {
+        Some("mouse") => profile_switch::DeviceId::Mouse,
+        Some(id) if id.eq_ignore_ascii_case("cmiotA15") || id.eq_ignore_ascii_case("cmiot-a15") => {
+            profile_switch::DeviceId::CmiotA15
+        }
+        _ => profile_switch::DeviceId::Rc003,
+    }
+}
+
+#[cfg(any(target_os = "macos", windows))]
 pub(crate) fn execute_quick_overlay_behavior(behavior: &NativeBehavior) {
+    execute_quick_overlay_behavior_for_source(behavior, None);
+}
+
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) fn execute_quick_overlay_behavior_for_source(
+    behavior: &NativeBehavior,
+    source_device_id: Option<&str>,
+) {
+    let device = quick_overlay_profile_device(source_device_id);
+    if let NativeBehavior::SwitchProfile {
+        direction, wrap, ..
+    } = behavior
+    {
+        profile_switch::execute(device, *direction, *wrap);
+        return;
+    }
     #[cfg(target_os = "macos")]
-    macos::execute_behaviors(std::slice::from_ref(behavior));
+    macos::execute_mouse_behavior(behavior, QUICK_OVERLAY_KEY_HOLD_MS);
     #[cfg(windows)]
-    windows::execute_mouse_behavior(behavior, 10);
+    windows::execute_behavior_for_device(behavior, QUICK_OVERLAY_KEY_HOLD_MS, device);
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Deserialize, Serialize)]

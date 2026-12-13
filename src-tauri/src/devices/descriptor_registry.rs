@@ -1,10 +1,11 @@
-use super::device_descriptor::{parse_svg, DeviceDescriptor};
+use super::device_descriptor::{parse_bundled_svg, parse_svg, DeviceDescriptor};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
-use std::sync::{OnceLock, RwLock};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 pub(crate) const KINDS: &[&str] = &[
     "rc003",
@@ -75,6 +76,29 @@ fn dynamic_registry() -> &'static RwLock<DynamicRegistry> {
     REGISTRY.get_or_init(|| RwLock::new(DynamicRegistry::default()))
 }
 
+fn read_dynamic_registry() -> RwLockReadGuard<'static, DynamicRegistry> {
+    dynamic_registry()
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn write_dynamic_registry() -> RwLockWriteGuard<'static, DynamicRegistry> {
+    dynamic_registry()
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn unique_temp_path(target: &Path) -> PathBuf {
+    static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let file_name = target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("descriptor");
+    target.with_file_name(format!("{file_name}.{pid}.{seq}.tmp"))
+}
+
 fn valid_cloud_kind(kind: &str) -> bool {
     !kind.is_empty()
         && kind.len() <= 64
@@ -122,11 +146,10 @@ impl DynamicRegistry {
 
 pub(crate) fn registered_kinds() -> Vec<&'static str> {
     let mut kinds = KINDS.to_vec();
-    if let Ok(guard) = dynamic_registry().read() {
-        for &kind in guard.cloud_active.keys().chain(guard.local_active.keys()) {
-            if !kinds.contains(&kind) {
-                kinds.push(kind);
-            }
+    let guard = read_dynamic_registry();
+    for &kind in guard.cloud_active.keys().chain(guard.local_active.keys()) {
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
         }
     }
     kinds
@@ -173,9 +196,7 @@ pub(crate) fn sync_cloud_descriptors_with_valid(
         }
     }
 
-    let mut guard = dynamic_registry()
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = write_dynamic_registry();
     let mut next_active = BTreeMap::new();
     let mut next_cloud_entries = BTreeMap::new();
     let mut valid_items = Vec::new();
@@ -480,17 +501,25 @@ pub(crate) fn load_local_custom_descriptors(
         }
     }
 
-    let mut guard = dynamic_registry()
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = write_dynamic_registry();
     let mut next_local = BTreeMap::new();
     let mut next_entries = Vec::new();
 
     for (entry, hash, descriptor) in parsed_list {
         let Some(static_kind) = guard.intern_kind(&entry.kind) else {
+            log::warn!(
+                target: "axonkey::devices",
+                "Local custom descriptor kind cache limit ({MAX_INTERNED_KINDS}) reached; skipping kind={}",
+                entry.kind
+            );
             continue;
         };
         let Some(static_descriptor) = guard.intern_descriptor(static_kind, hash, descriptor) else {
+            log::warn!(
+                target: "axonkey::devices",
+                "Local custom descriptor cache limit ({MAX_INTERNED_DESCRIPTORS}) reached; skipping kind={}",
+                entry.kind
+            );
             continue;
         };
         next_local.insert(static_kind, (hash, static_descriptor));
@@ -509,52 +538,9 @@ pub(crate) fn load_local_custom_descriptors(
     (changed, next_entries)
 }
 
-pub(crate) fn install_local_custom_descriptor(
-    app_data_dir: &Path,
-    svg_content: &str,
-    markdown_content: Option<&str>,
-) -> Result<(LocalCustomDeviceEntry, bool), String> {
-    let dir = custom_devices_dir(app_data_dir);
-    let preview_path = dir.join("pending.svg");
-    let (validated_entry, _, _) = parse_runnable_custom_svg(svg_content, &preview_path)?;
-    fs::create_dir_all(&dir).map_err(|error| format!("无法创建本机设备目录：{error}"))?;
-
-    let stem = sanitize_custom_device_stem(&validated_entry.device_id);
-    let svg_path = dir.join(format!("{stem}.svg"));
-    let temp_svg = dir.join(format!("{stem}.svg.tmp"));
-    fs::write(&temp_svg, validated_entry.svg.as_bytes())
-        .map_err(|error| format!("写入本机设备 SVG 失败：{error}"))?;
-    fs::rename(&temp_svg, &svg_path).map_err(|error| format!("保存本机设备 SVG 失败：{error}"))?;
-
-    if let Some(md) = markdown_content.map(str::trim).filter(|s| !s.is_empty()) {
-        let md_path = dir.join(format!("{stem}.md"));
-        let _ = fs::write(&md_path, md.as_bytes());
-    }
-
-    let (changed, entries) = load_local_custom_descriptors(app_data_dir);
-    let installed = entries
-        .into_iter()
-        .find(|item| item.kind == validated_entry.kind)
-        .unwrap_or(LocalCustomDeviceEntry {
-            file_path: svg_path.to_string_lossy().into_owned(),
-            ..validated_entry
-        });
-    Ok((installed, changed))
-}
-
-#[allow(dead_code)]
-pub(crate) fn delete_local_custom_descriptor(
-    app_data_dir: &Path,
-    kind: &str,
-) -> Result<bool, String> {
-    let target_kind = kind.trim();
-    if target_kind.is_empty() {
-        return Err("设备型号标识不能为空。".into());
-    }
-
-    let dir = custom_devices_dir(app_data_dir);
-    let mut paths_to_remove = Vec::new();
-    if let Ok(read_dir) = fs::read_dir(&dir) {
+fn find_local_custom_files_for_kind(dir: &Path, target_kind: &str) -> Vec<PathBuf> {
+    let mut matched_paths = Vec::new();
+    if let Ok(read_dir) = fs::read_dir(dir) {
         for entry in read_dir.flatten() {
             let path = entry.path();
             if !path.is_file()
@@ -576,13 +562,107 @@ pub(crate) fn delete_local_custom_descriptor(
                     .and_then(|desc| derive_kind_from_device_id(&desc.id))
                     .is_some_and(|derived| derived == target_kind);
             if matched {
-                paths_to_remove.push(path);
+                matched_paths.push(path);
+            }
+        }
+    }
+    matched_paths
+}
+
+pub(crate) fn install_local_custom_descriptor(
+    app_data_dir: &Path,
+    svg_content: &str,
+    markdown_content: Option<&str>,
+) -> Result<(LocalCustomDeviceEntry, bool), String> {
+    let dir = custom_devices_dir(app_data_dir);
+    let preview_path = dir.join("pending.svg");
+    let (validated_entry, validated_hash, _) =
+        parse_runnable_custom_svg(svg_content, &preview_path)?;
+    fs::create_dir_all(&dir).map_err(|error| format!("无法创建本机设备目录：{error}"))?;
+
+    let stem = sanitize_custom_device_stem(&validated_entry.device_id);
+    let svg_path = dir.join(format!("{stem}.svg"));
+
+    // Clean up any older files with different filenames that resolve to the same kind
+    // so they cannot shadow the newly installed descriptor on reload.
+    for stale_path in find_local_custom_files_for_kind(&dir, &validated_entry.kind) {
+        if stale_path != svg_path {
+            if let Err(error) = fs::remove_file(&stale_path) {
+                return Err(format!(
+                    "清理同型号旧设备文件失败（{}）：{error}",
+                    stale_path.display()
+                ));
+            }
+            let stale_md = stale_path.with_extension("md");
+            if stale_md.is_file() {
+                let _ = fs::remove_file(&stale_md);
             }
         }
     }
 
+    let temp_svg = unique_temp_path(&svg_path);
+    fs::write(&temp_svg, validated_entry.svg.as_bytes())
+        .map_err(|error| format!("写入本机设备 SVG 失败：{error}"))?;
+    if let Err(error) = fs::rename(&temp_svg, &svg_path) {
+        let _ = fs::remove_file(&temp_svg);
+        return Err(format!("保存本机设备 SVG 失败：{error}"));
+    }
+
+    if let Some(md) = markdown_content.map(str::trim).filter(|s| !s.is_empty()) {
+        let md_path = dir.join(format!("{stem}.md"));
+        let temp_md = unique_temp_path(&md_path);
+        if fs::write(&temp_md, md.as_bytes()).is_ok() {
+            if let Err(error) = fs::rename(&temp_md, &md_path) {
+                let _ = fs::remove_file(&temp_md);
+                log::warn!(
+                    target: "axonkey::devices",
+                    "Failed to save custom device markdown {}: {error}",
+                    md_path.display()
+                );
+            }
+        }
+    }
+
+    let (changed, entries) = load_local_custom_descriptors(app_data_dir);
+    let installed = entries
+        .into_iter()
+        .find(|item| item.kind == validated_entry.kind);
+    let active_matches = {
+        let guard = read_dynamic_registry();
+        guard
+            .local_active
+            .get(validated_entry.kind.as_str())
+            .is_some_and(|(active_hash, _)| *active_hash == validated_hash)
+    };
+    let Some(installed) = installed.filter(|_| active_matches) else {
+        return Err("本机自定义设备描述符缓存已达上限或未能激活，请重启应用后重试。".into());
+    };
+    Ok((installed, changed))
+}
+
+struct ReloadLocalCustomOnDrop<'a>(&'a Path);
+
+impl Drop for ReloadLocalCustomOnDrop<'_> {
+    fn drop(&mut self) {
+        let _ = load_local_custom_descriptors(self.0);
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn delete_local_custom_descriptor(
+    app_data_dir: &Path,
+    kind: &str,
+) -> Result<bool, String> {
+    let target_kind = kind.trim();
+    if target_kind.is_empty() {
+        return Err("设备型号标识不能为空。".into());
+    }
+
+    let dir = custom_devices_dir(app_data_dir);
+    let paths_to_remove = find_local_custom_files_for_kind(&dir, target_kind);
+
+    let _reload_guard = ReloadLocalCustomOnDrop(app_data_dir);
     if paths_to_remove.is_empty() {
-        let _ = load_local_custom_descriptors(app_data_dir);
         return Ok(false);
     }
 
@@ -595,7 +675,6 @@ pub(crate) fn delete_local_custom_descriptor(
         }
     }
 
-    let _ = load_local_custom_descriptors(app_data_dir);
     Ok(true)
 }
 
@@ -617,7 +696,7 @@ pub(crate) fn read_local_custom_descriptor_svg(
 
 #[allow(dead_code)]
 pub(crate) fn local_custom_svg_for_kind(kind: &str) -> Option<String> {
-    let guard = dynamic_registry().read().ok()?;
+    let guard = read_dynamic_registry();
     guard
         .local_entries
         .iter()
@@ -627,9 +706,7 @@ pub(crate) fn local_custom_svg_for_kind(kind: &str) -> Option<String> {
 
 #[cfg(test)]
 pub(crate) fn clear_local_custom_descriptors_for_test() {
-    let mut guard = dynamic_registry()
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = write_dynamic_registry();
     guard.local_active.clear();
     guard.local_entries.clear();
 }
@@ -646,24 +723,43 @@ pub(crate) fn load_persisted_cloud_descriptors(directory: &Path) {
     let _ = sync_cloud_descriptors(&items);
 }
 
+pub(crate) fn try_save_persisted_cloud_descriptors(
+    directory: &Path,
+    valid_items: &[CloudDescriptorSvg],
+) -> Result<(), String> {
+    let path = directory.join(PERSISTED_DESCRIPTORS_FILE);
+    if valid_items.is_empty() {
+        match fs::remove_file(&path) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => {
+                return Err(format!(
+                    "删除持久化云端设备描述符失败（{}）：{error}",
+                    path.display()
+                ));
+            }
+        }
+    }
+    fs::create_dir_all(directory)
+        .map_err(|error| format!("创建云端设备描述符目录失败：{error}"))?;
+    let serialized = serde_json::to_vec(valid_items)
+        .map_err(|error| format!("序列化云端设备描述符失败：{error}"))?;
+    let temp = unique_temp_path(&path);
+    fs::write(&temp, serialized)
+        .map_err(|error| format!("写入云端设备描述符临时文件失败：{error}"))?;
+    if let Err(error) = fs::rename(&temp, &path) {
+        let _ = fs::remove_file(&temp);
+        return Err(format!("保存云端设备描述符失败：{error}"));
+    }
+    Ok(())
+}
+
 pub(crate) fn save_persisted_cloud_descriptors(
     directory: &Path,
     valid_items: &[CloudDescriptorSvg],
 ) {
-    let path = directory.join(PERSISTED_DESCRIPTORS_FILE);
-    if valid_items.is_empty() {
-        let _ = fs::remove_file(&path);
-        return;
-    }
-    if fs::create_dir_all(directory).is_err() {
-        return;
-    }
-    let Ok(serialized) = serde_json::to_vec(valid_items) else {
-        return;
-    };
-    let temp = path.with_extension("tmp");
-    if fs::write(&temp, serialized).is_ok() {
-        let _ = fs::rename(&temp, &path);
+    if let Err(error) = try_save_persisted_cloud_descriptors(directory, valid_items) {
+        log::error!(target: "axonkey::devices", "{error}");
     }
 }
 
@@ -672,20 +768,20 @@ pub(crate) fn save_persisted_cloud_descriptors(
 /// Bundled descriptors are parsed once after startup on first use. A malformed
 /// file is treated as unsupported instead of falling back to a different model.
 pub(crate) fn descriptor_for_kind(kind: &str) -> Option<&'static DeviceDescriptor> {
-    if let Ok(guard) = dynamic_registry().read() {
-        if let Some((_, descriptor)) = guard.local_active.get(kind) {
-            return Some(*descriptor);
-        }
-        if let Some((_, descriptor)) = guard.cloud_active.get(kind) {
-            return Some(*descriptor);
-        }
+    let guard = read_dynamic_registry();
+    if let Some((_, descriptor)) = guard.local_active.get(kind) {
+        return Some(*descriptor);
     }
+    if let Some((_, descriptor)) = guard.cloud_active.get(kind) {
+        return Some(*descriptor);
+    }
+    drop(guard);
     bundled_descriptor_for_kind(kind)
 }
 
 /// Return the raw dynamic SVG for a kind (local custom override preferred over cloud descriptor).
 pub(crate) fn dynamic_svg_for_kind(kind: &str) -> Option<String> {
-    let guard = dynamic_registry().read().ok()?;
+    let guard = read_dynamic_registry();
     if let Some(entry) = guard.local_entries.iter().find(|entry| entry.kind == kind) {
         return Some(entry.svg.clone());
     }
@@ -719,7 +815,7 @@ pub(super) fn load(
     svg: &'static str,
     slot: &'static OnceLock<Option<DeviceDescriptor>>,
 ) -> Option<&'static DeviceDescriptor> {
-    slot.get_or_init(|| parse_svg(svg).ok()).as_ref()
+    slot.get_or_init(|| parse_bundled_svg(svg).ok()).as_ref()
 }
 
 fn rc003() -> Option<&'static DeviceDescriptor> {
@@ -913,6 +1009,25 @@ pub(crate) fn requires_information(kind: &str) -> bool {
     })
 }
 
+fn identity_has_physical_vid_pid(identity: &super::device_descriptor::IdentityDescriptor) -> bool {
+    if identity
+        .attributes
+        .get("transport")
+        .is_some_and(|t| t == "network")
+    {
+        return false;
+    }
+    let has_vid = identity
+        .attributes
+        .get("vid")
+        .is_some_and(|v| identity_numbers(v).next().is_some());
+    let has_pid = identity
+        .attributes
+        .get("pid")
+        .is_some_and(|p| identity_numbers(p).next().is_some());
+    has_vid && has_pid
+}
+
 pub(crate) fn matches_information(
     kind: &str,
     vendor: u16,
@@ -923,7 +1038,8 @@ pub(crate) fn matches_information(
 ) -> bool {
     descriptor_for_kind(kind).is_some_and(|descriptor| {
         descriptor.identities.iter().any(|identity| {
-            matches_identity_number(identity, "vid", Some(vendor))
+            identity_has_physical_vid_pid(identity)
+                && matches_identity_number(identity, "vid", Some(vendor))
                 && matches_identity_number(identity, "pid", Some(product))
                 && [
                     ("model-contains", model),
@@ -964,13 +1080,7 @@ pub(crate) fn matches_hardware_for_transport(
         descriptor.identities.iter().any(|identity| {
             // Network-only descriptors (or identities lacking explicit VID/PID) must never
             // wildcard-match physical USB/Bluetooth HID devices.
-            if identity
-                .attributes
-                .get("transport")
-                .is_some_and(|t| t == "network")
-                || !identity.attributes.contains_key("vid")
-                || !identity.attributes.contains_key("pid")
-            {
+            if !identity_has_physical_vid_pid(identity) {
                 return false;
             }
             matches_identity_transport(identity, transport)
@@ -1068,13 +1178,7 @@ fn identity_matches_hardware_id(
     identity: &super::device_descriptor::IdentityDescriptor,
     id: &str,
 ) -> bool {
-    if identity
-        .attributes
-        .get("transport")
-        .is_some_and(|t| t == "network")
-        || !identity.attributes.contains_key("vid")
-        || !identity.attributes.contains_key("pid")
-    {
+    if !identity_has_physical_vid_pid(identity) {
         return false;
     }
     let Some((vid, pid)) = parse_hardware_id_vid_pid(id) else {
@@ -1830,6 +1934,68 @@ mod tests {
         // Deleting again is idempotent (returns Ok(false)) and reading returns Err.
         assert!(!delete_local_custom_descriptor(&dir, &installed.kind).unwrap());
         assert!(read_local_custom_descriptor_svg(&dir, &installed.kind).is_err());
+
+        clear_local_custom_descriptors_for_test();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn matches_information_rejects_network_and_missing_vid_pid_identities() {
+        let _guard = DYNAMIC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(!matches_information(
+            "axonkeyMobile",
+            0x054c,
+            0x0df7,
+            Some("Anything"),
+            Some("Sony"),
+            Some("1.0")
+        ));
+
+        let no_vid_pid_svg = custom_remote_svg("custom.no.vidpid", "0x2B09", "0x9909")
+            .replace("vid=\"0x2B09\" pid=\"0x9909\"", "");
+        let res = sync_cloud_descriptors(&[CloudDescriptorSvg {
+            kind: "customNoVidPid".into(),
+            svg: no_vid_pid_svg,
+        }]);
+        assert_eq!(res.applied, 1);
+        assert!(!matches_information(
+            "customNoVidPid",
+            0x2b09,
+            0x9909,
+            None,
+            None,
+            None
+        ));
+        let _ = sync_cloud_descriptors(&[]);
+    }
+
+    #[test]
+    fn install_local_custom_descriptor_cleans_up_stale_same_kind_files() {
+        let _guard = DYNAMIC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear_local_custom_descriptors_for_test();
+        let _ = sync_cloud_descriptors(&[]);
+
+        let dir = std::env::temp_dir().join(format!(
+            "axonkey-stale-kind-cleanup-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let custom_dir = custom_devices_dir(&dir);
+        fs::create_dir_all(&custom_dir).unwrap();
+
+        // Plant a stale file whose filename sorts BEFORE `stale-pad.svg` and resolves to the same kind.
+        let old_svg = custom_remote_svg("stale-pad", "0x2B03", "0x9904")
+            .replace("model=\"CR-X1\"", "model=\"OLD-MODEL\"");
+        let stale_path = custom_dir.join("000-legacy-stale-pad.svg");
+        fs::write(&stale_path, old_svg.as_bytes()).unwrap();
+
+        let new_svg = custom_remote_svg("stale-pad", "0x2B03", "0x9904")
+            .replace("model=\"CR-X1\"", "model=\"NEW-MODEL\"");
+        let (installed, changed) = install_local_custom_descriptor(&dir, &new_svg, None).unwrap();
+        assert!(changed);
+        assert_eq!(installed.model, "NEW-MODEL");
+        assert!(!stale_path.exists(), "stale same-kind file must be removed");
+        assert_eq!(descriptor_for_kind("stalePad").unwrap().model, "NEW-MODEL");
 
         clear_local_custom_descriptors_for_test();
         let _ = fs::remove_dir_all(&dir);

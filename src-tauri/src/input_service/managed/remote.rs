@@ -9,13 +9,16 @@ use std::{
         mpsc::{channel, Receiver, TryRecvError},
         Mutex,
     },
-    thread,
     time::{Duration, Instant},
 };
+
+const OPEN_READY_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) struct RemoteReader {
     service: InputService,
     reports: Receiver<Vec<u8>>,
+    opened_at: Instant,
+    ready: bool,
 }
 impl RemoteReader {
     pub fn open(
@@ -40,20 +43,18 @@ impl RemoteReader {
                 }),
             },
         );
-        let reader = Self { service, reports };
-        let until = Instant::now() + Duration::from_secs(2);
-        loop {
-            let status = reader.service.status();
-            if status.capture_active && status.error.is_none() {
-                return Ok(reader);
-            }
-            if Instant::now() >= until {
-                return Err(status
-                    .error
-                    .unwrap_or_else(|| "遥控器拦截未就绪，请检查连接和系统权限".into()));
-            }
-            thread::sleep(Duration::from_millis(20));
+        // Do not block the 8 ms managed HID loop waiting for macOS capture readiness;
+        // `read()` polls startup readiness non-blockingly and enforces the 2 s timeout.
+        let status = service.status();
+        if let Some(error) = status.error {
+            return Err(error);
         }
+        Ok(Self {
+            service,
+            reports,
+            opened_at: Instant::now(),
+            ready: status.capture_active,
+        })
     }
 
     pub fn update_settings(&self, settings: NativeSettings, guard: RemoteActionGuard) -> bool {
@@ -61,6 +62,19 @@ impl RemoteReader {
     }
 
     pub fn read(&mut self, buffer: &mut [u8]) -> Result<usize, String> {
+        if !self.ready {
+            let status = self.service.status();
+            if let Some(error) = status.error {
+                return Err(error);
+            }
+            if status.capture_active {
+                self.ready = true;
+            } else if self.opened_at.elapsed() >= OPEN_READY_TIMEOUT {
+                return Err("遥控器拦截未就绪，请检查连接和系统权限".into());
+            } else {
+                return Ok(0);
+            }
+        }
         match self.reports.try_recv() {
             Ok(report) => {
                 let len = report.len().min(buffer.len());

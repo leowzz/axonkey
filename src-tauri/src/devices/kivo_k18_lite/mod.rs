@@ -38,6 +38,9 @@ pub(crate) const FEATURE_STATE_REPORT_LEN: usize = 8;
 
 const LEASE_SECONDS: u8 = 5;
 const UNCHANGED_SETTING: u8 = 0xff;
+const MAX_BRIGHTNESS: u8 = 100;
+const MAX_SLEEP_TIMEOUT_SEC: u32 = 86_400;
+const MAX_CONSECUTIVE_WRITE_FAILURES: u32 = 5;
 const LEASE_HEARTBEAT: Duration = Duration::from_secs(2);
 pub(crate) const TOAST_DURATION: Duration = Duration::from_millis(1000);
 pub(crate) const MAX_PACKETS_PER_TICK: usize = 3;
@@ -114,12 +117,18 @@ pub(crate) fn parse_state_snapshot_report(bytes: &[u8]) -> Option<StateSnapshot>
     })
 }
 
-pub(crate) fn probe_capabilities(device: &HidDevice) -> Capabilities {
+pub(crate) fn probe_capabilities(device: &HidDevice) -> Option<Capabilities> {
     let mut buf = [0u8; FEATURE_CAPS_REPORT_LEN];
     buf[0] = FEATURE_CAPS_REPORT_ID;
     match device.get_feature_report(&mut buf) {
-        Ok(len) => parse_capabilities_report(&buf[..len]).unwrap_or_default(),
-        Err(_) => Capabilities::default(),
+        Ok(len) => parse_capabilities_report(&buf[..len]),
+        Err(error) => {
+            log::debug!(
+                target: "axonkey::devices",
+                "K18 capabilities feature report probe failed: {error}"
+            );
+            None
+        }
     }
 }
 
@@ -389,7 +398,9 @@ enum ToastKind {
 
 struct DisplayState {
     stop: bool,
-    write_failed: bool,
+    permanently_failed: bool,
+    consecutive_write_failures: u32,
+    retry_after: Option<Instant>,
     settings: DeviceDisplaySettings,
     sleeping: bool,
     last_activity: Instant,
@@ -397,6 +408,12 @@ struct DisplayState {
     toast: Option<(ToastKind, String, String, Instant)>,
     dirty: bool,
     outbox: VecDeque<[u8; OUTPUT_REPORT_LEN]>,
+}
+
+fn sanitize_settings(mut settings: DeviceDisplaySettings) -> DeviceDisplaySettings {
+    settings.brightness = settings.brightness.min(MAX_BRIGHTNESS);
+    settings.sleep_timeout_sec = settings.sleep_timeout_sec.min(MAX_SLEEP_TIMEOUT_SEC);
+    settings
 }
 
 pub(crate) struct DisplayController {
@@ -412,7 +429,7 @@ impl DisplayController {
         idle_bottom: String,
         settings: DeviceDisplaySettings,
     ) -> Option<Self> {
-        let caps = probe_capabilities(device);
+        let caps = probe_capabilities(device)?;
         if !caps.has_display
             || caps.width != DEFAULT_WIDTH
             || caps.height != DEFAULT_HEIGHT
@@ -436,6 +453,7 @@ impl DisplayController {
         toast_duration: Duration,
         sleep_unit: Duration,
     ) -> Self {
+        let settings = sanitize_settings(settings);
         let mut outbox = VecDeque::with_capacity(16);
         outbox.push_back(encode_control_lease(
             1,
@@ -446,7 +464,9 @@ impl DisplayController {
         let shared = Arc::new((
             Mutex::new(DisplayState {
                 stop: false,
-                write_failed: false,
+                permanently_failed: false,
+                consecutive_write_failures: 0,
+                retry_after: None,
                 settings,
                 sleeping: false,
                 last_activity: Instant::now(),
@@ -471,15 +491,16 @@ impl DisplayController {
 
     pub(crate) fn record_activity(&self) {
         let (lock, cvar) = &*self.shared;
-        let mut state = lock.lock().unwrap();
+        let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
         if record_activity_locked(&mut state, Instant::now()) {
             cvar.notify_one();
         }
     }
 
     pub(crate) fn set_settings(&self, settings: DeviceDisplaySettings) {
+        let settings = sanitize_settings(settings);
         let (lock, cvar) = &*self.shared;
-        let mut state = lock.lock().unwrap();
+        let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
         if state.settings == settings {
             return;
         }
@@ -512,7 +533,7 @@ impl DisplayController {
 
     pub(crate) fn set_idle(&self, top: String, bottom: String) {
         let (lock, cvar) = &*self.shared;
-        let mut state = lock.lock().unwrap();
+        let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
         if state.idle.0 != top || state.idle.1 != bottom {
             state.idle = (top, bottom);
             let woke = record_activity_locked(&mut state, Instant::now());
@@ -535,7 +556,7 @@ impl DisplayController {
 
     fn show_toast_kind(&self, kind: ToastKind, top: String, bottom: String) {
         let (lock, cvar) = &*self.shared;
-        let mut state = lock.lock().unwrap();
+        let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         let woke = record_activity_locked(&mut state, now);
         let enabled = match kind {
@@ -543,9 +564,11 @@ impl DisplayController {
             ToastKind::Profile => state.settings.show_profile_toast,
         };
         if enabled {
-            state.toast = Some((kind, top, bottom, now + self.toast_duration));
-            state.dirty = true;
-            cvar.notify_one();
+            if let Some(expires_at) = now.checked_add(self.toast_duration) {
+                state.toast = Some((kind, top, bottom, expires_at));
+                state.dirty = true;
+                cvar.notify_one();
+            }
         } else if woke {
             cvar.notify_one();
         }
@@ -553,7 +576,7 @@ impl DisplayController {
 
     #[cfg(test)]
     pub(crate) fn drain_queued_packets_for_test(&self) -> Vec<[u8; OUTPUT_REPORT_LEN]> {
-        let mut state = self.shared.0.lock().unwrap();
+        let mut state = self.shared.0.lock().unwrap_or_else(|e| e.into_inner());
         state.outbox.drain(..).collect()
     }
 
@@ -561,8 +584,12 @@ impl DisplayController {
         for _ in 0..MAX_PACKETS_PER_TICK {
             let packet = {
                 let (lock, _) = &*self.shared;
-                let mut state = lock.lock().unwrap();
-                if state.write_failed {
+                let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+                if state.permanently_failed
+                    || state
+                        .retry_after
+                        .is_some_and(|until| Instant::now() < until)
+                {
                     return;
                 }
                 state.outbox.pop_front()
@@ -570,13 +597,43 @@ impl DisplayController {
             let Some(packet) = packet else {
                 return;
             };
-            if let Err(error) = device.write(&packet) {
-                log::debug!(target: "axonkey::devices", "K18 OLED output write stopped: {error}");
-                let (lock, _) = &*self.shared;
-                let mut state = lock.lock().unwrap();
-                state.write_failed = true;
-                state.outbox.clear();
-                return;
+            match device.write(&packet) {
+                Ok(_) => {
+                    let (lock, _) = &*self.shared;
+                    let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    state.consecutive_write_failures = 0;
+                    state.retry_after = None;
+                }
+                Err(error) => {
+                    let (lock, cvar) = &*self.shared;
+                    let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    state.consecutive_write_failures =
+                        state.consecutive_write_failures.saturating_add(1);
+                    state.outbox.clear();
+                    if state.consecutive_write_failures >= MAX_CONSECUTIVE_WRITE_FAILURES {
+                        log::debug!(
+                            target: "axonkey::devices",
+                            "K18 OLED output stopped after {} consecutive write failures: {error}",
+                            state.consecutive_write_failures
+                        );
+                        state.permanently_failed = true;
+                        state.stop = true;
+                        cvar.notify_all();
+                    } else {
+                        let backoff_ms = 250_u64 << (state.consecutive_write_failures - 1).min(4);
+                        log::debug!(
+                            target: "axonkey::devices",
+                            "K18 OLED output write failed (attempt {}/{}), retrying in {backoff_ms} ms: {error}",
+                            state.consecutive_write_failures,
+                            MAX_CONSECUTIVE_WRITE_FAILURES
+                        );
+                        state.retry_after =
+                            Instant::now().checked_add(Duration::from_millis(backoff_ms));
+                        state.dirty = true;
+                        cvar.notify_one();
+                    }
+                    return;
+                }
             }
         }
     }
@@ -587,7 +644,12 @@ impl DisplayController {
 
     pub(crate) fn shutdown_and_release(mut self, device: &HidDevice) {
         self.stop_worker();
-        let failed = self.shared.0.lock().unwrap().write_failed;
+        let failed = self
+            .shared
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .permanently_failed;
         if !failed {
             let _ = device.write(&lease_release_packet());
         }
@@ -596,7 +658,7 @@ impl DisplayController {
     fn stop_worker(&mut self) {
         let (lock, cvar) = &*self.shared;
         {
-            let mut state = lock.lock().unwrap();
+            let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
             state.stop = true;
         }
         cvar.notify_all();
@@ -613,13 +675,13 @@ impl Drop for DisplayController {
 }
 
 fn enqueue_control_lease(state: &mut DisplayState) {
-    if state.write_failed {
+    if state.permanently_failed {
         return;
     }
     let packet = encode_control_lease(
         1,
         LEASE_SECONDS,
-        state.settings.brightness,
+        state.settings.brightness.min(MAX_BRIGHTNESS),
         u8::from(state.sleeping),
     );
     if let Some(existing) = state
@@ -648,7 +710,9 @@ fn sleep_deadline(state: &DisplayState, sleep_unit: Duration) -> Option<Instant>
     if state.sleeping || state.settings.sleep_timeout_sec == 0 {
         return None;
     }
-    Some(state.last_activity + sleep_unit.saturating_mul(state.settings.sleep_timeout_sec))
+    let clamped_timeout = state.settings.sleep_timeout_sec.min(MAX_SLEEP_TIMEOUT_SEC);
+    let delta = sleep_unit.checked_mul(clamped_timeout)?;
+    state.last_activity.checked_add(delta)
 }
 
 fn display_worker(shared: Arc<(Mutex<DisplayState>, Condvar)>, sleep_unit: Duration) {
@@ -658,11 +722,24 @@ fn display_worker(shared: Arc<(Mutex<DisplayState>, Condvar)>, sleep_unit: Durat
     let mut rendered_lines: Option<(String, String)> = None;
 
     loop {
-        let mut state = lock.lock().unwrap();
+        let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
 
-        if state.stop {
+        if state.stop || state.permanently_failed {
             return;
+        }
+
+        if let Some(retry_at) = state.retry_after {
+            if now < retry_at {
+                let wait = retry_at.saturating_duration_since(now);
+                let _ = cvar.wait_timeout(state, wait);
+                continue;
+            }
+            state.retry_after = None;
+            rendered_lines = None;
+            state.dirty = true;
+            enqueue_control_lease(&mut state);
+            next_lease = now + LEASE_HEARTBEAT;
         }
 
         if state
@@ -685,16 +762,15 @@ fn display_worker(shared: Arc<(Mutex<DisplayState>, Condvar)>, sleep_unit: Durat
         }
 
         if now >= next_lease {
-            if !state.write_failed
-                && !state
-                    .outbox
-                    .iter()
-                    .any(|packet| packet[1] == OP_CONTROL_LEASE)
+            if !state
+                .outbox
+                .iter()
+                .any(|packet| packet[1] == OP_CONTROL_LEASE)
             {
                 let heartbeat = encode_control_lease(
                     1,
                     LEASE_SECONDS,
-                    state.settings.brightness,
+                    state.settings.brightness.min(MAX_BRIGHTNESS),
                     u8::from(state.sleeping),
                 );
                 state.outbox.push_back(heartbeat);
@@ -708,21 +784,22 @@ fn display_worker(shared: Arc<(Mutex<DisplayState>, Condvar)>, sleep_unit: Durat
                 Some((_, top, bottom, _)) => (top.clone(), bottom.clone()),
                 None => state.idle.clone(),
             };
-            let write_failed = state.write_failed;
             drop(state);
 
-            if !write_failed && rendered_lines.as_ref() != Some(&desired) {
+            if rendered_lines.as_ref() != Some(&desired) {
                 let framebuffer = font::render_two_lines_128x32(&desired.0, &desired.1);
                 frame_id = frame_id.wrapping_add(1);
                 if frame_id == 0 {
                     frame_id = 1;
                 }
                 let chunks = encode_frame_chunks(frame_id, &framebuffer);
-                let mut state = lock.lock().unwrap();
-                if state.stop {
+                let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+                if state.stop || state.permanently_failed {
                     return;
                 }
-                if !state.sleeping {
+                // Re-check dirty/sleep/retry state after re-acquiring the lock so we
+                // never enqueue a stale frame over a newer state update.
+                if !state.sleeping && !state.dirty && state.retry_after.is_none() {
                     state.outbox.retain(|packet| packet[1] != OP_FRAME_CHUNK);
                     state.outbox.extend(chunks);
                     rendered_lines = Some(desired);
@@ -1127,5 +1204,33 @@ mod tests {
             controller.drain_queued_packets_for_test().is_empty(),
             "sleep_timeout_sec = 0 must never enter idle sleep"
         );
+    }
+
+    #[test]
+    fn display_settings_clamp_brightness_and_prevent_sleep_deadline_overflow() {
+        let controller = DisplayController::start_worker(
+            "Kivo".into(),
+            "Test".into(),
+            DeviceDisplaySettings {
+                brightness: 0xff,
+                sleep_timeout_sec: u32::MAX,
+                show_key_toast: true,
+                show_profile_toast: true,
+            },
+            Duration::from_millis(100),
+            Duration::from_secs(1),
+        );
+        let initial = wait_packets(&controller, 11);
+        assert_eq!(
+            initial[0][4], 100,
+            "brightness must be clamped to 100 so it never collides with 0xff sentinel"
+        );
+        let state = controller
+            .shared
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        assert!(sleep_deadline(&state, Duration::from_secs(1)).is_some());
+        assert_eq!(state.settings.sleep_timeout_sec, MAX_SLEEP_TIMEOUT_SEC);
     }
 }

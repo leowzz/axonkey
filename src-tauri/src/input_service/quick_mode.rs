@@ -327,6 +327,7 @@ impl QuickMode {
         true
     }
 
+    #[allow(dead_code)]
     pub fn enter_from_settings(
         &mut self,
         source_id: &str,
@@ -367,6 +368,27 @@ impl QuickMode {
             );
             return false;
         };
+        self.enter_profile(
+            source_id,
+            fallback_kind,
+            fallback_name,
+            profile,
+            trigger_input,
+            trigger_still_down,
+        );
+        true
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn enter_profile(
+        &mut self,
+        source_id: &str,
+        fallback_kind: &str,
+        fallback_name: &str,
+        profile: QuickProfileConfig,
+        trigger_input: &str,
+        trigger_still_down: bool,
+    ) {
         let device_kind = profile
             .device_id
             .clone()
@@ -383,7 +405,6 @@ impl QuickMode {
             trigger_input,
             trigger_still_down,
         );
-        true
     }
 
     #[allow(clippy::too_many_arguments)]

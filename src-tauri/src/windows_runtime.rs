@@ -1,8 +1,10 @@
 use std::{
+    collections::hash_map::DefaultHasher,
+    hash::{Hash, Hasher},
     marker::PhantomData,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Mutex, MutexGuard, OnceLock, TryLockError,
+        Arc, Condvar, Mutex, MutexGuard, OnceLock, TryLockError,
     },
     thread,
     time::{Duration, Instant},
@@ -13,18 +15,44 @@ use windows::{
         CoIncrementMTAUsage, CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED,
     },
 };
-use windows_future::{AsyncStatus, IAsyncOperation};
+use windows_future::{AsyncOperationCompletedHandler, AsyncStatus, IAsyncOperation};
+
+const BLUETOOTH_LOCK_SHARDS: usize = 16;
 
 pub(crate) struct MtaApartment(PhantomData<*mut ()>);
 
-fn bluetooth_calls() -> &'static Mutex<()> {
-    static BLUETOOTH_CALLS: OnceLock<Mutex<()>> = OnceLock::new();
-    BLUETOOTH_CALLS.get_or_init(|| Mutex::new(()))
+fn bluetooth_call_shards() -> &'static [Mutex<()>; BLUETOOTH_LOCK_SHARDS] {
+    static BLUETOOTH_CALLS: OnceLock<[Mutex<()>; BLUETOOTH_LOCK_SHARDS]> = OnceLock::new();
+    BLUETOOTH_CALLS.get_or_init(|| std::array::from_fn(|_| Mutex::new(())))
+}
+
+fn bluetooth_calls_shard(shard: usize) -> &'static Mutex<()> {
+    &bluetooth_call_shards()[shard % BLUETOOTH_LOCK_SHARDS]
+}
+
+fn address_shard(address: u64) -> usize {
+    let mixed = address ^ (address >> 17) ^ (address >> 33);
+    (mixed as usize) % BLUETOOTH_LOCK_SHARDS
+}
+
+fn current_thread_shard() -> usize {
+    let mut hasher = DefaultHasher::new();
+    thread::current().id().hash(&mut hasher);
+    (hasher.finish() as usize) % BLUETOOTH_LOCK_SHARDS
+}
+
+struct OperationGuard<T: RuntimeType + 'static>(IAsyncOperation<T>);
+
+impl<T: RuntimeType + 'static> Drop for OperationGuard<T> {
+    fn drop(&mut self) {
+        let _ = self.0.Close();
+    }
 }
 
 pub(crate) struct BluetoothRequest<'a> {
     deadline: Instant,
     stop: Option<&'a AtomicBool>,
+    shard: usize,
 }
 
 #[derive(Debug)]
@@ -44,6 +72,19 @@ impl<'a> BluetoothRequest<'a> {
         Self {
             deadline: Instant::now() + timeout,
             stop,
+            shard: current_thread_shard(),
+        }
+    }
+
+    pub(crate) fn for_address(
+        address: u64,
+        timeout: Duration,
+        stop: Option<&'a AtomicBool>,
+    ) -> Self {
+        Self {
+            deadline: Instant::now() + timeout,
+            stop,
+            shard: address_shard(address),
         }
     }
 
@@ -85,20 +126,77 @@ impl<'a> BluetoothRequest<'a> {
             let initiating = Instant::now();
             let operation = start();
             initiation = initiating.elapsed();
-            // Only WinRT operation creation is serialized. Bluetooth I/O must
-            // release this guard so another remote can make progress.
+            // Only WinRT operation creation is serialized per shard. Bluetooth I/O
+            // releases this guard so other devices make progress concurrently.
             drop(guard);
-            let operation = operation?;
+            let operation = OperationGuard(operation?);
+            let signal = Arc::new((Mutex::new(false), Condvar::new()));
+            let callback_signal = Arc::clone(&signal);
+            let handler = AsyncOperationCompletedHandler::new(move |_, _| {
+                let (lock, cvar) = &*callback_signal;
+                let mut done = lock.lock().unwrap_or_else(|e| e.into_inner());
+                *done = true;
+                cvar.notify_all();
+                Ok(())
+            });
+            let event_registered = operation.0.SetCompleted(&handler).is_ok();
             loop {
                 if let Err(error) = self.check(stage, deadline) {
-                    let _ = operation.Cancel();
+                    let _ = operation.0.Cancel();
                     return Err(error);
                 }
-                match operation.Status() {
-                    Ok(AsyncStatus::Started) => Self::wait(deadline),
-                    Ok(_) => return operation.GetResults().map_err(Into::into),
+                match operation.0.Status() {
+                    Ok(AsyncStatus::Started) => {
+                        if event_registered {
+                            let remaining = deadline.saturating_duration_since(Instant::now());
+                            if remaining.is_zero() {
+                                continue;
+                            }
+                            let slice = if self.stop.is_some() {
+                                remaining.min(Duration::from_millis(20))
+                            } else {
+                                remaining.min(Duration::from_millis(100))
+                            };
+                            let (lock, cvar) = &*signal;
+                            let mut done = lock.lock().unwrap_or_else(|e| e.into_inner());
+                            if !*done {
+                                let (guard, _) = cvar
+                                    .wait_timeout(done, slice)
+                                    .unwrap_or_else(|e| e.into_inner());
+                                done = guard;
+                            }
+                            if *done {
+                                // Reset flag before re-checking status so a no-op
+                                // SetCompleted implementation cannot busy-spin.
+                                *done = false;
+                            }
+                        } else {
+                            Self::wait(deadline);
+                        }
+                    }
+                    Ok(AsyncStatus::Completed) => {
+                        return operation.0.GetResults().map_err(Into::into);
+                    }
+                    Ok(AsyncStatus::Error) => {
+                        let error = match operation.0.ErrorCode() {
+                            Ok(hr) if hr.is_err() => Error::from_hresult(hr),
+                            _ => match operation.0.GetResults() {
+                                Err(err) => err,
+                                Ok(_) => Error::from_hresult(HRESULT(0x80004005u32 as i32)),
+                            },
+                        };
+                        return Err(error.into());
+                    }
+                    Ok(AsyncStatus::Canceled) => {
+                        return Err(Error::new(
+                            HRESULT(0x800704c7u32 as i32),
+                            format!("{stage} 已取消"),
+                        )
+                        .into());
+                    }
+                    Ok(_) => return operation.0.GetResults().map_err(Into::into),
                     Err(error) => {
-                        let _ = operation.Cancel();
+                        let _ = operation.0.Cancel();
                         return Err(error.into());
                     }
                 }
@@ -130,9 +228,10 @@ impl<'a> BluetoothRequest<'a> {
         stage: &str,
         deadline: Instant,
     ) -> std::result::Result<MutexGuard<'static, ()>, BluetoothRequestError> {
+        let lock = bluetooth_calls_shard(self.shard);
         loop {
             self.check(stage, deadline)?;
-            match bluetooth_calls().try_lock() {
+            match lock.try_lock() {
                 Ok(guard) => return Ok(guard),
                 Err(TryLockError::Poisoned(poisoned)) => return Ok(poisoned.into_inner()),
                 Err(TryLockError::WouldBlock) => Self::wait(deadline),
@@ -170,17 +269,30 @@ impl<'a> BluetoothRequest<'a> {
     }
 }
 
+fn ensure_mta_once(
+    ready: &AtomicBool,
+    init_lock: &Mutex<()>,
+    init: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    if !ready.load(Ordering::Acquire) {
+        let _guard = init_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if !ready.load(Ordering::Acquire) {
+            init()?;
+            ready.store(true, Ordering::Release);
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn initialize_mta() -> Result<MtaApartment> {
-    static MTA: OnceLock<std::result::Result<(), HRESULT>> = OnceLock::new();
+    static MTA_READY: AtomicBool = AtomicBool::new(false);
+    static MTA_INIT: Mutex<()> = Mutex::new(());
     // windows-rs caches WinRT factories for the process. Keep their MTA alive
-    // when the last Bluetooth worker uninitializes COM between queries. This
-    // process reference intentionally lasts until exit, just like the cache.
-    (*MTA.get_or_init(|| {
-        unsafe { CoIncrementMTAUsage() }
-            .map(|_| ())
-            .map_err(|e| e.code())
-    }))
-    .map_err(Error::from_hresult)?;
+    // when the last Bluetooth worker uninitializes COM between queries, but do
+    // not permanently cache a transient failure.
+    ensure_mta_once(&MTA_READY, &MTA_INIT, || {
+        unsafe { CoIncrementMTAUsage() }.map(|_| ())
+    })?;
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
     Ok(MtaApartment(PhantomData))
 }
@@ -203,6 +315,7 @@ mod tests {
     #[implement(IAsyncOperation<u32>, IAsyncInfo)]
     struct PendingOperation {
         canceled: Arc<AtomicBool>,
+        closed: Arc<AtomicBool>,
         results: Arc<AtomicUsize>,
     }
 
@@ -225,6 +338,7 @@ mod tests {
             Ok(())
         }
         fn Close(&self) -> Result<()> {
+            self.closed.store(true, Ordering::Release);
             Ok(())
         }
     }
@@ -238,6 +352,44 @@ mod tests {
         }
         fn GetResults(&self) -> Result<u32> {
             self.results.fetch_add(1, Ordering::Relaxed);
+            Err(Error::from_hresult(HRESULT(0x8000000eu32 as i32)))
+        }
+    }
+
+    #[implement(IAsyncOperation<u32>, IAsyncInfo)]
+    struct ErroredOperation {
+        error_code: HRESULT,
+        closed: Arc<AtomicBool>,
+    }
+
+    impl IAsyncInfo_Impl for ErroredOperation_Impl {
+        fn Id(&self) -> Result<u32> {
+            Ok(2)
+        }
+        fn Status(&self) -> Result<AsyncStatus> {
+            Ok(AsyncStatus::Error)
+        }
+        fn ErrorCode(&self) -> Result<HRESULT> {
+            Ok(self.error_code)
+        }
+        fn Cancel(&self) -> Result<()> {
+            Ok(())
+        }
+        fn Close(&self) -> Result<()> {
+            self.closed.store(true, Ordering::Release);
+            Ok(())
+        }
+    }
+
+    impl IAsyncOperation_Impl<u32> for ErroredOperation_Impl {
+        fn SetCompleted(&self, _: Ref<'_, AsyncOperationCompletedHandler<u32>>) -> Result<()> {
+            Ok(())
+        }
+        fn Completed(&self) -> Result<AsyncOperationCompletedHandler<u32>> {
+            Err(Error::empty())
+        }
+        fn GetResults(&self) -> Result<u32> {
+            // Simulate a WinRT provider that masks the real error in GetResults.
             Err(Error::from_hresult(HRESULT(0x8000000eu32 as i32)))
         }
     }
@@ -261,9 +413,10 @@ mod tests {
     #[test]
     fn operation_wait_releases_the_bluetooth_guard() {
         let request = BluetoothRequest::new(Duration::from_secs(2), None);
+        let shard = request.shard;
         let result = request.run("spawn", || {
-            Ok(IAsyncOperation::spawn(|| {
-                let _guard = bluetooth_calls().lock().unwrap();
+            Ok(IAsyncOperation::spawn(move || {
+                let _guard = bluetooth_calls_shard(shard).lock().unwrap();
                 Ok(54u32)
             }))
         });
@@ -273,9 +426,11 @@ mod tests {
     #[test]
     fn timeout_cancels_pending_operation_without_reading_its_results() {
         let canceled = Arc::new(AtomicBool::new(false));
+        let closed = Arc::new(AtomicBool::new(false));
         let results = Arc::new(AtomicUsize::new(0));
         let operation: IAsyncOperation<u32> = PendingOperation {
             canceled: canceled.clone(),
+            closed: closed.clone(),
             results: results.clone(),
         }
         .into();
@@ -283,15 +438,18 @@ mod tests {
         let result = request.run("pending", || Ok(operation));
         assert_eq!(result.unwrap_err().code(), HRESULT(0x800705b4u32 as i32));
         assert!(canceled.load(Ordering::Acquire));
+        assert!(closed.load(Ordering::Acquire));
         assert_eq!(results.load(Ordering::Relaxed), 0);
     }
 
     #[test]
     fn operation_timeout_cancels_only_that_operation_and_allows_the_next_call() {
         let canceled = Arc::new(AtomicBool::new(false));
+        let closed = Arc::new(AtomicBool::new(false));
         let results = Arc::new(AtomicUsize::new(0));
         let operation: IAsyncOperation<u32> = PendingOperation {
             canceled: canceled.clone(),
+            closed: closed.clone(),
             results: results.clone(),
         }
         .into();
@@ -303,6 +461,7 @@ mod tests {
             Err(BluetoothRequestError::OperationTimeout(_))
         ));
         assert!(canceled.load(Ordering::Acquire));
+        assert!(closed.load(Ordering::Acquire));
         assert_eq!(results.load(Ordering::Relaxed), 0);
         assert_eq!(
             request
@@ -337,9 +496,11 @@ mod tests {
             })
             .unwrap();
         let canceled = Arc::new(AtomicBool::new(false));
+        let closed = Arc::new(AtomicBool::new(false));
         let results = Arc::new(AtomicUsize::new(0));
         let operation: IAsyncOperation<u32> = PendingOperation {
             canceled: canceled.clone(),
+            closed: closed.clone(),
             results: results.clone(),
         }
         .into();
@@ -351,6 +512,7 @@ mod tests {
                 if error.code() == HRESULT(0x800705b4u32 as i32)
         ));
         assert!(canceled.load(Ordering::Acquire));
+        assert!(closed.load(Ordering::Acquire));
         assert_eq!(results.load(Ordering::Relaxed), 0);
         let result =
             request.run_with_timeout::<u32>("expired request", Duration::from_secs(1), || {
@@ -367,8 +529,10 @@ mod tests {
     fn stop_cancels_an_inflight_operation_and_prevents_later_initiation() {
         let stop = Arc::new(AtomicBool::new(false));
         let canceled = Arc::new(AtomicBool::new(false));
+        let closed = Arc::new(AtomicBool::new(false));
         let operation: IAsyncOperation<u32> = PendingOperation {
             canceled: canceled.clone(),
+            closed: closed.clone(),
             results: Arc::new(AtomicUsize::new(0)),
         }
         .into();
@@ -379,6 +543,7 @@ mod tests {
         });
         assert_eq!(result.unwrap_err().code(), HRESULT(0x800704c7u32 as i32));
         assert!(canceled.load(Ordering::Acquire));
+        assert!(closed.load(Ordering::Acquire));
         assert!(request
             .run::<u32>("stopped", || panic!("must not initiate"))
             .is_err());
@@ -397,11 +562,69 @@ mod tests {
 
     #[test]
     fn canceled_request_does_not_wait_for_another_call_to_release_the_guard() {
-        let _guard = bluetooth_calls().lock().unwrap();
         let stop = AtomicBool::new(true);
         let request = BluetoothRequest::new(Duration::from_secs(1), Some(&stop));
+        let _guard = bluetooth_calls_shard(request.shard).lock().unwrap();
         let result =
             request.run::<u32>("canceled before initiation", || panic!("must not initiate"));
         assert_eq!(result.unwrap_err().code(), HRESULT(0x800704c7u32 as i32));
+    }
+
+    #[test]
+    fn errored_operation_prefers_async_error_code_and_closes_operation() {
+        let closed = Arc::new(AtomicBool::new(false));
+        let expected = HRESULT(0x80070490u32 as i32); // ERROR_NOT_FOUND
+        let operation: IAsyncOperation<u32> = ErroredOperation {
+            error_code: expected,
+            closed: closed.clone(),
+        }
+        .into();
+        let request = BluetoothRequest::new(Duration::from_secs(1), None);
+        let err = request.run("errored", || Ok(operation)).unwrap_err();
+        assert_eq!(err.code(), expected);
+        assert!(closed.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn different_bluetooth_addresses_use_independent_shards() {
+        let addr_a = 0x1122_3344_5566u64;
+        let addr_b = 0x1122_3344_5567u64;
+        assert_ne!(address_shard(addr_a), address_shard(addr_b));
+        let _guard_a = bluetooth_calls_shard(address_shard(addr_a)).lock().unwrap();
+        let request_b = BluetoothRequest::for_address(addr_b, Duration::from_secs(1), None);
+        let value = request_b
+            .run("independent device", || {
+                Ok(IAsyncOperation::ready(Ok(7u32)))
+            })
+            .unwrap();
+        assert_eq!(value, 7);
+    }
+
+    #[test]
+    fn mta_initialization_retries_after_failure_and_caches_only_success() {
+        let ready = AtomicBool::new(false);
+        let lock = Mutex::new(());
+        let mut attempts = 0usize;
+
+        let first = ensure_mta_once(&ready, &lock, || {
+            attempts += 1;
+            Err(Error::from_hresult(HRESULT(0x80004005u32 as i32)))
+        });
+        assert!(first.is_err());
+        assert!(!ready.load(Ordering::Acquire));
+
+        let second = ensure_mta_once(&ready, &lock, || {
+            attempts += 1;
+            Ok(())
+        });
+        assert!(second.is_ok());
+        assert!(ready.load(Ordering::Acquire));
+
+        let third = ensure_mta_once(&ready, &lock, || {
+            attempts += 1;
+            Ok(())
+        });
+        assert!(third.is_ok());
+        assert_eq!(attempts, 2);
     }
 }

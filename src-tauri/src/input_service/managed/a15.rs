@@ -39,7 +39,7 @@ impl A15Reader {
             settings,
             actions,
             output: RemoteOutput::default(),
-            app: shared.app.lock().unwrap().clone(),
+            app: lock_or_recover(&shared.app).clone(),
             instance_id: instance.id.clone(),
             switch: Box::new(move |direction, wrap| {
                 switch_profile(&switch_shared, &id, direction, wrap)
