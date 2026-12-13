@@ -27,6 +27,24 @@ static uint8_t s_matrix_map[G17_MATRIX_SLOTS] = {
     5U, 8U, 10U, 9U, 12U
 };
 
+/* Sense-line guard bit per charlieplex slot (0..19). K4/RST (bit 3) is independent. */
+#ifdef __SDCC
+static const __code uint8_t s_slot_sns_mask[20] = {
+#else
+static const uint8_t s_slot_sns_mask[20] = {
+#endif
+    /* drv=0 (K1): K2, K3, K4, K5 */
+    0x02U, 0x04U, 0x00U, 0x10U,
+    /* drv=1 (K2): K1, K3, K4, K5 */
+    0x01U, 0x04U, 0x00U, 0x10U,
+    /* drv=2 (K3): K1, K2, K4, K5 */
+    0x01U, 0x02U, 0x00U, 0x10U,
+    /* drv=3 (K4): K1, K2, K3, K5 */
+    0x01U, 0x02U, 0x04U, 0x10U,
+    /* drv=4 (K5): K1, K2, K3, K4 */
+    0x01U, 0x02U, 0x04U, 0x00U
+};
+
 static uint16_t abs_diff_u16(uint16_t a, uint16_t b) {
     return (a >= b) ? (a - b) : (b - a);
 }
@@ -106,11 +124,7 @@ void g17_engine_set_matrix_map(const uint8_t map[G17_MATRIX_SLOTS]) {
 }
 
 void g17_engine_init(G17_XDATA G17Engine *eng) {
-    uint8_t i;
     memset(eng, 0, sizeof(*eng));
-    for (i = 0U; i < G17_MATRIX_SLOTS; ++i) {
-        eng->matrix_change_ms[i] = (uint32_t)(0UL - G17_DEBOUNCE_MS);
-    }
     eng->touch_press_thresh = G17_TOUCH_DEFAULT_PRESS_THRESH;
     eng->touch_release_thresh = G17_TOUCH_DEFAULT_RELEASE_THRESH;
     eng->touch_swipe_step = G17_TOUCH_DEFAULT_SWIPE_STEP;
@@ -124,37 +138,66 @@ void g17_engine_init(G17_XDATA G17Engine *eng) {
 
 void g17_engine_poll_matrix(G17_XDATA G17Engine *eng, uint32_t raw_matrix_mask, uint32_t now_ms) {
     uint8_t i;
-    uint32_t raw = raw_matrix_mask;
-    uint32_t stable = eng->matrix_stable;
-    uint32_t next_stable = 0UL;
-    uint32_t bit = 1UL;
+    uint8_t b;
+    uint8_t slot = 0U;
+    uint8_t direct_active;
+    uint8_t guard;
+    uint8_t now8 = (uint8_t)now_ms;
 
-    for (i = 0U; i < G17_MATRIX_SLOTS; ++i) {
-        uint8_t raw_pressed = (uint8_t)(raw & 1UL);
-        uint8_t is_pressed = (uint8_t)(stable & 1UL);
-        uint32_t elapsed = (uint32_t)(now_ms - eng->matrix_change_ms[i]);
-
-        if (is_pressed == 0U) {
-            if (raw_pressed != 0U && elapsed >= G17_DEBOUNCE_MS) {
-                is_pressed = 1U;
-                eng->matrix_change_ms[i] = now_ms;
-            }
-        } else {
-            if (raw_pressed != 0U) {
-                eng->matrix_change_ms[i] = now_ms;
-            } else if (elapsed >= G17_DEBOUNCE_MS) {
-                is_pressed = 0U;
-                eng->matrix_change_ms[i] = now_ms;
+    /* Suppress charlieplex keys sensing K1/K2/K3/K5 while their direct-to-GND key (8/4/6/2) is active or bouncing. */
+    direct_active = (uint8_t)((((uint8_t)(raw_matrix_mask >> 16U) | eng->matrix_stable_b[2]) >> 4U) |
+                              (((uint8_t)(raw_matrix_mask >> 24U) | eng->matrix_stable_b[3]) << 4U)) & 0x1FU;
+    for (i = 0U; i < 5U; ++i) {
+        uint8_t gbit = (uint8_t)(1U << i);
+        if (i != 3U) {
+            if ((direct_active & gbit) != 0U) {
+                eng->direct_guard_active |= gbit;
+                eng->direct_guard_ms[i] = now8;
+            } else if ((eng->direct_guard_active & gbit) != 0U &&
+                       (uint8_t)(now8 - eng->direct_guard_ms[i]) >= G17_DIRECT_GUARD_MS) {
+                eng->direct_guard_active &= (uint8_t)~gbit;
             }
         }
-        if (is_pressed != 0U) {
-            next_stable |= bit;
-        }
-        raw >>= 1;
-        stable >>= 1;
-        bit <<= 1;
     }
-    eng->matrix_stable = next_stable;
+    guard = eng->direct_guard_active;
+
+    for (b = 0U; b < 4U; ++b) {
+        uint8_t raw_b = (uint8_t)(raw_matrix_mask & 0xFFU);
+        uint8_t last_b = eng->matrix_last_raw[b];
+        uint8_t stb_b = eng->matrix_stable_b[b];
+        uint8_t mask8 = 1U;
+        uint8_t bit_idx;
+        raw_matrix_mask >>= 8U;
+
+        for (bit_idx = 0U; bit_idx < 8U && slot < G17_MATRIX_SLOTS; ++bit_idx, ++slot) {
+            uint8_t raw_pressed = (raw_b & mask8) ? 1U : 0U;
+            uint8_t prev_raw = (last_b & mask8) ? 1U : 0U;
+            uint8_t is_pressed = (stb_b & mask8) ? 1U : 0U;
+
+            if (slot < 20U && (guard & s_slot_sns_mask[slot]) != 0U) {
+                raw_pressed = 0U;
+            }
+
+            if (raw_pressed != prev_raw) {
+                eng->matrix_change_ms[slot] = now8;
+                last_b ^= mask8;
+            } else if (raw_pressed != is_pressed) {
+                uint8_t thresh = (raw_pressed != 0U) ? G17_PRESS_DEBOUNCE_MS : G17_RELEASE_DEBOUNCE_MS;
+                if ((uint8_t)(now8 - eng->matrix_change_ms[slot]) >= thresh) {
+                    eng->matrix_change_ms[slot] = now8;
+                    stb_b ^= mask8;
+                }
+            }
+            mask8 <<= 1U;
+        }
+        eng->matrix_last_raw[b] = last_b;
+        eng->matrix_stable_b[b] = stb_b;
+    }
+
+    eng->matrix_stable = (uint32_t)eng->matrix_stable_b[0]
+        | ((uint32_t)eng->matrix_stable_b[1] << 8U)
+        | ((uint32_t)eng->matrix_stable_b[2] << 16U)
+        | ((uint32_t)eng->matrix_stable_b[3] << 24U);
 }
 
 void g17_engine_feed_touch(G17_XDATA G17Engine *eng, const uint16_t raw_counts[G17_TOUCH_CHANNELS],

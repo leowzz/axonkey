@@ -55,16 +55,8 @@ void hw_init_gpio_and_clock(void) {
     P1_DIR_PU |= 0xD2U;
 }
 
-/* Drive line `drv` low while reading the other 4 lines in K1..K5 order. */
-static uint8_t read_k_line(uint8_t idx) {
-    switch (idx) {
-        case 0U: return P3_0 ? 1U : 0U; /* K1 */
-        case 1U: return P3_1 ? 1U : 0U; /* K2 */
-        case 2U: return P3_2 ? 1U : 0U; /* K3 */
-        case 3U: return P3_4 ? 1U : 0U; /* K4 */
-        default: return P3_3 ? 1U : 0U; /* K5 */
-    }
-}
+/* P3 bit masks in K1..K5 logical order: P3.0, P3.1, P3.2, P3.4, P3.3 */
+static const __code uint8_t s_k_p3_bit[5] = {0x01U, 0x02U, 0x04U, 0x10U, 0x08U};
 
 static void write_k_line(uint8_t idx, uint8_t val) {
     switch (idx) {
@@ -76,22 +68,53 @@ static void write_k_line(uint8_t idx, uint8_t val) {
     }
 }
 
-uint32_t hw_scan_matrix_20(void) {
-    uint32_t mask = 0UL;
-    uint8_t slot = 0U;
+static uint8_t p3_to_idle_k_mask(uint8_t p3) {
     uint8_t idle_mask = 0U;
-    uint8_t drv;
     uint8_t sns;
 
-    P3 |= 0x1FU;
-    delay_short();
-    s_diag_idle_p3 = (uint8_t)((P3 & 0x1FU) | ((CLOCK_CFG & bRST) ? 0x20U : 0U));
     for (sns = 0U; sns < 5U; ++sns) {
         if (sns == 3U) {
             continue; /* Slot 23 is reserved for S21 (key 5 on RST -> VCC). */
         }
-        if (read_k_line(sns) == 0U) {
+        if ((p3 & s_k_p3_bit[sns]) == 0U) {
             idle_mask |= (uint8_t)(1U << sns);
+        }
+    }
+    return idle_mask;
+}
+
+uint32_t hw_scan_matrix_20(void) {
+    uint32_t mask = 0UL;
+    uint8_t p3;
+    uint8_t idle_any;
+    uint8_t slot = 0U;
+    uint8_t drv;
+    uint8_t sns;
+
+    /* Bracket the driven scan with idle snapshots so a direct-to-GND key closing mid-scan
+     * cannot masquerade as charlieplex keys sensing that line. */
+    P3 |= 0x1FU;
+    delay_short();
+    p3 = (uint8_t)(P3 & 0x1FU);
+    s_diag_idle_p3 = (uint8_t)(p3 | ((CLOCK_CFG & bRST) ? 0x20U : 0U));
+    idle_any = p3_to_idle_k_mask(p3);
+
+    for (drv = 0U; drv < 5U; ++drv) {
+        write_k_line(drv, 0U);
+        delay_short();
+        s_diag_drv_p3[drv] = (uint8_t)(P3 & 0x1FU);
+        write_k_line(drv, 1U);
+    }
+
+    P3 |= 0x1FU;
+    delay_short();
+    idle_any |= p3_to_idle_k_mask((uint8_t)(P3 & 0x1FU));
+
+    for (sns = 0U; sns < 5U; ++sns) {
+        if (sns == 3U) {
+            continue;
+        }
+        if ((idle_any & (uint8_t)(1U << sns)) != 0U) {
             mask |= (1UL << (20U + sns));
         }
     }
@@ -100,19 +123,16 @@ uint32_t hw_scan_matrix_20(void) {
     }
 
     for (drv = 0U; drv < 5U; ++drv) {
-        write_k_line(drv, 0U);
-        delay_short();
-        s_diag_drv_p3[drv] = (uint8_t)(P3 & 0x1FU);
+        p3 = s_diag_drv_p3[drv];
         for (sns = 0U; sns < 5U; ++sns) {
             if (sns == drv) {
                 continue;
             }
-            if (read_k_line(sns) == 0U && (idle_mask & (uint8_t)(1U << sns)) == 0U) {
+            if ((p3 & s_k_p3_bit[sns]) == 0U && (idle_any & (uint8_t)(1U << sns)) == 0U) {
                 mask |= (1UL << slot);
             }
             slot++;
         }
-        write_k_line(drv, 1U);
     }
     return mask;
 }

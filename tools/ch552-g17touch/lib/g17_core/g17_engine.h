@@ -37,6 +37,9 @@ extern "C" {
 #define G17_FLAG_LED_HOST_CTRL 0x04U
 
 #define G17_DEBOUNCE_MS 10U
+#define G17_PRESS_DEBOUNCE_MS 8U
+#define G17_RELEASE_DEBOUNCE_MS G17_DEBOUNCE_MS
+#define G17_DIRECT_GUARD_MS 20U
 #define G17_TOUCH_CAL_SAMPLES 16U
 #define G17_TOUCH_NOISE_FLOOR 16U
 #define G17_TOUCH_DEFAULT_PRESS_THRESH 140U
@@ -68,10 +71,13 @@ typedef struct {
 } G17LedConfig;
 
 typedef struct {
-    /* 20 matrix slots -> per-slot 10ms debounce */
+    /* 25 matrix slots -> symmetric defer debounce + direct-to-GND line guard */
     uint32_t matrix_stable;
-    uint32_t matrix_last_raw;
-    uint32_t matrix_change_ms[G17_MATRIX_SLOTS];
+    uint8_t matrix_stable_b[4];
+    uint8_t matrix_last_raw[4];
+    uint8_t matrix_change_ms[G17_MATRIX_SLOTS];
+    uint8_t direct_guard_active;
+    uint8_t direct_guard_ms[5];
 
     /* 4 capacitive touch channels (TIN1, TIN2, TIN4, TIN5) */
     uint16_t touch_baseline[G17_TOUCH_CHANNELS];
