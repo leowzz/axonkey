@@ -23,6 +23,7 @@ pub(crate) const KINDS: &[&str] = &[
     "oneplusRc001a",
     "xboxBluetooth",
     "kivoK18Lite",
+    "kivoK18S3",
     "g17Touch",
     "axonkeyMobile",
 ];
@@ -805,6 +806,7 @@ pub(crate) fn bundled_descriptor_for_kind(kind: &str) -> Option<&'static DeviceD
         "oneplusRc001a" => crate::devices::oneplus_rc_001a::descriptor(),
         "xboxBluetooth" => xbox(),
         "kivoK18Lite" => crate::devices::kivo_k18_lite::descriptor(),
+        "kivoK18S3" => kivo_k18_s3(),
         "g17Touch" => g17_touch(),
         "axonkeyMobile" => axonkey_mobile(),
         _ => None,
@@ -886,6 +888,14 @@ fn g17_touch() -> Option<&'static DeviceDescriptor> {
     static DESCRIPTOR: OnceLock<Option<DeviceDescriptor>> = OnceLock::new();
     load(
         include_str!("../../../public/device-descriptors/g17-touch.svg"),
+        &DESCRIPTOR,
+    )
+}
+
+fn kivo_k18_s3() -> Option<&'static DeviceDescriptor> {
+    static DESCRIPTOR: OnceLock<Option<DeviceDescriptor>> = OnceLock::new();
+    load(
+        include_str!("../../../public/device-descriptors/kivo-k18-s3.svg"),
         &DESCRIPTOR,
     )
 }
@@ -1358,6 +1368,20 @@ mod tests {
             Some(0x06)
         ));
         assert!(matches_hardware(
+            "kivoK18S3",
+            0x303a,
+            0xa018,
+            Some(0xff60),
+            Some(0x01)
+        ));
+        assert!(!matches_hardware(
+            "kivoK18S3",
+            0x303a,
+            0xa018,
+            Some(0x01),
+            Some(0x06)
+        ));
+        assert!(matches_hardware(
             "g17Touch",
             0x1209,
             0xa017,
@@ -1372,6 +1396,7 @@ mod tests {
             Some(0x06)
         ));
         assert!(uses_vendor_usb_hid("kivoK18Lite"));
+        assert!(uses_vendor_usb_hid("kivoK18S3"));
         assert!(uses_vendor_usb_hid("g17Touch"));
         assert!(!uses_vendor_usb_hid("xboxBluetooth"));
         assert!(!uses_vendor_usb_hid("rc003"));
@@ -1477,6 +1502,45 @@ mod tests {
             0x02e0,
             Some(1)
         ));
+    }
+
+    #[test]
+    fn kivo_k18_s3_decodes_all_18_keys_independently() {
+        let descriptor = descriptor_for_kind("kivoK18S3").expect("kivoK18S3 descriptor must parse");
+        assert_eq!(descriptor.inputs.len(), 18);
+
+        let mut engine = crate::devices::engine::DescriptorEngine::default();
+        // Press K01 (b0 bit0), K09 (b1 bit0), and K18 (b2 bit1) simultaneously
+        let events = engine.accept(
+            descriptor,
+            &[0x01, 0x01, 0x01, 0x02, 0x00, 0x00, 0x00, 0x01],
+        );
+        assert_eq!(
+            events,
+            vec![
+                ("kivo.k18S3.k01".to_string(), true),
+                ("kivo.k18S3.k09".to_string(), true),
+                ("kivo.k18S3.k18".to_string(), true),
+            ]
+        );
+        // Release K09 while keeping K01 and K18 held
+        let events = engine.accept(
+            descriptor,
+            &[0x01, 0x01, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02],
+        );
+        assert_eq!(events, vec![("kivo.k18S3.k09".to_string(), false)]);
+        // Release all
+        let events = engine.accept(
+            descriptor,
+            &[0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03],
+        );
+        assert_eq!(
+            events,
+            vec![
+                ("kivo.k18S3.k01".to_string(), false),
+                ("kivo.k18S3.k18".to_string(), false),
+            ]
+        );
     }
 
     #[test]

@@ -82,6 +82,8 @@ export function normalizeCliDeviceSelector(value: unknown): string {
     k18: 'kivok18lite',
     'k18-lite': 'kivok18lite',
     'kivo-k18-lite': 'kivok18lite',
+    'k18-s3': 'kivok18s3',
+    'kivo-k18-s3': 'kivok18s3',
     g17: 'g17touch',
     'g17-touch': 'g17touch',
   }

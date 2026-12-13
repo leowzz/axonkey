@@ -1,0 +1,373 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     xmlns:ak="urn:axonkey:device:1"
+     width="740" height="410" viewBox="0 0 740 410" fill="none"
+     class="kivo-keypad"
+     role="img" aria-labelledby="kivo-k18-s3-title kivo-k18-s3-description"
+     data-ak-schema="axonkey.device/1"
+     data-ak-device="kivo.k18S3"
+     data-ak-revision="1">
+  <title id="kivo-k18-s3-title">Kivo K18 S3 小键盘按键示意图</title>
+  <desc id="kivo-k18-s3-description">三分区 6 列 3 行机械小键盘俯视图，共 18 枚按键按行从左至右依次编号为 K01 至 K18。</desc>
+  <style>
+svg.kivo-keypad {
+  --blue: #1478e8;
+  --blue-soft: #dbeafe;
+  --green: #24975e;
+  --green-soft: #d1fae5;
+  font-family: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+.kivo-keypad text {
+  font-family: inherit;
+  pointer-events: none;
+  user-select: none;
+}
+.kivo-keypad .key {
+  cursor: pointer;
+  outline: none;
+}
+.kivo-keypad .key .cap-shadow {
+  fill: #0f172a;
+  fill-opacity: 0.32;
+}
+.kivo-keypad .key .halo {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 3.5;
+  transition: stroke 0.12s;
+}
+.kivo-keypad .key .hit {
+  fill: url(#k18s3-cap-skirt);
+  stroke: #cbd5e1;
+  stroke-width: 1.4;
+  transition: fill 0.12s, stroke 0.12s;
+}
+.kivo-keypad .key .cap-bevel {
+  stroke: #d7e0ea;
+  stroke-width: 1.1;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+.kivo-keypad .key .cap-top {
+  fill: url(#k18s3-cap-dish);
+  stroke: #ffffff;
+  stroke-width: 1.2;
+  pointer-events: none;
+  transition: fill 0.12s, stroke 0.12s;
+}
+.kivo-keypad .key text {
+  fill: #0f172a;
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.3px;
+  text-anchor: middle;
+  dominant-baseline: central;
+  text-rendering: geometricPrecision;
+  transition: fill 0.12s;
+}
+.kivo-keypad .key .mapped-dot {
+  fill: var(--blue);
+  stroke: #ffffff;
+  stroke-width: 2;
+  visibility: hidden;
+  pointer-events: none;
+}
+.kivo-keypad .key.mapped .mapped-dot {
+  visibility: visible;
+}
+.kivo-keypad .key:hover .halo,
+.kivo-keypad .key:focus-visible .halo {
+  stroke: #8cbcf0;
+}
+.kivo-keypad .key:hover .hit,
+.kivo-keypad .key:focus-visible .hit {
+  stroke: #60a5fa;
+}
+.kivo-keypad .key.selected .halo {
+  stroke: var(--blue);
+  stroke-width: 4;
+}
+.kivo-keypad .key.selected .hit {
+  fill: var(--blue-soft);
+  stroke: var(--blue);
+}
+.kivo-keypad .key.selected .cap-top {
+  fill: #eff6ff;
+  stroke: #93c5fd;
+}
+.kivo-keypad .key.selected text {
+  fill: #0f4c9c;
+}
+.kivo-keypad .key.pressed .halo {
+  stroke: #36bc77;
+  stroke-width: 4;
+}
+.kivo-keypad .key.pressed .hit {
+  fill: var(--green-soft);
+  stroke: var(--green);
+}
+.kivo-keypad .key.pressed .cap-top {
+  fill: #ecfdf5;
+  stroke: #6ee7b7;
+}
+.kivo-keypad .key.pressed text {
+  fill: #14532d;
+}
+@media (prefers-reduced-motion: reduce) {
+  .kivo-keypad .key .hit,
+  .kivo-keypad .key .halo,
+  .kivo-keypad .key .cap-top,
+  .kivo-keypad .key text {
+    transition: none;
+  }
+}
+  </style>
+  <metadata>
+    <ak:device schema="axonkey.device/1" id="kivo.k18S3" vendor="Kivo" model="K18 S3" revision="1" display-name="Kivo K18 S3">
+      <ak:identity>
+        <ak:match transport="usb-hid" vid="0x303A" pid="0xA018" usage-page="0xFF60" usage="0x01" serial-policy="reject-ambiguous" required="true" />
+      </ak:identity>
+      <ak:reports>
+        <ak:report id="keys" direction="input" report-id="0x01" length="8" encoding="bit-field" payload-offset="0" />
+      </ak:reports>
+      <ak:inputs>
+        <ak:input id="kivo.k18S3.k01" label="K01" short="K01" kind="button" icon="center" original="false" report="keys" offset="1" bit="0" width="1" target="#key-k01" order="0" />
+        <ak:input id="kivo.k18S3.k02" label="K02" short="K02" kind="button" icon="center" original="false" report="keys" offset="1" bit="1" width="1" target="#key-k02" order="1" />
+        <ak:input id="kivo.k18S3.k03" label="K03" short="K03" kind="button" icon="center" original="false" report="keys" offset="1" bit="2" width="1" target="#key-k03" order="2" />
+        <ak:input id="kivo.k18S3.k04" label="K04" short="K04" kind="button" icon="center" original="false" report="keys" offset="1" bit="3" width="1" target="#key-k04" order="3" />
+        <ak:input id="kivo.k18S3.k05" label="K05" short="K05" kind="button" icon="center" original="false" report="keys" offset="1" bit="4" width="1" target="#key-k05" order="4" />
+        <ak:input id="kivo.k18S3.k06" label="K06" short="K06" kind="button" icon="center" original="false" report="keys" offset="1" bit="5" width="1" target="#key-k06" order="5" />
+        <ak:input id="kivo.k18S3.k07" label="K07" short="K07" kind="button" icon="center" original="false" report="keys" offset="1" bit="6" width="1" target="#key-k07" order="6" />
+        <ak:input id="kivo.k18S3.k08" label="K08" short="K08" kind="button" icon="center" original="false" report="keys" offset="1" bit="7" width="1" target="#key-k08" order="7" />
+        <ak:input id="kivo.k18S3.k09" label="K09" short="K09" kind="button" icon="center" original="false" report="keys" offset="2" bit="0" width="1" target="#key-k09" order="8" />
+        <ak:input id="kivo.k18S3.k10" label="K10" short="K10" kind="button" icon="center" original="false" report="keys" offset="2" bit="1" width="1" target="#key-k10" order="9" />
+        <ak:input id="kivo.k18S3.k11" label="K11" short="K11" kind="button" icon="center" original="false" report="keys" offset="2" bit="2" width="1" target="#key-k11" order="10" />
+        <ak:input id="kivo.k18S3.k12" label="K12" short="K12" kind="button" icon="center" original="false" report="keys" offset="2" bit="3" width="1" target="#key-k12" order="11" />
+        <ak:input id="kivo.k18S3.k13" label="K13" short="K13" kind="button" icon="center" original="false" report="keys" offset="2" bit="4" width="1" target="#key-k13" order="12" />
+        <ak:input id="kivo.k18S3.k14" label="K14" short="K14" kind="button" icon="center" original="false" report="keys" offset="2" bit="5" width="1" target="#key-k14" order="13" />
+        <ak:input id="kivo.k18S3.k15" label="K15" short="K15" kind="button" icon="center" original="false" report="keys" offset="2" bit="6" width="1" target="#key-k15" order="14" />
+        <ak:input id="kivo.k18S3.k16" label="K16" short="K16" kind="button" icon="center" original="false" report="keys" offset="2" bit="7" width="1" target="#key-k16" order="15" />
+        <ak:input id="kivo.k18S3.k17" label="K17" short="K17" kind="button" icon="center" original="false" report="keys" offset="3" bit="0" width="1" target="#key-k17" order="16" />
+        <ak:input id="kivo.k18S3.k18" label="K18" short="K18" kind="button" icon="center" original="false" report="keys" offset="3" bit="1" width="1" target="#key-k18" order="17" />
+      </ak:inputs>
+    </ak:device>
+  </metadata>
+  <defs>
+    <linearGradient id="k18s3-case-fill" x1="370" y1="10" x2="370" y2="400" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#475569" />
+      <stop offset="0.52" stop-color="#3b4658" />
+      <stop offset="1" stop-color="#2e3746" />
+    </linearGradient>
+    <linearGradient id="k18s3-plate-fill" x1="370" y1="26" x2="370" y2="384" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2c3442" />
+      <stop offset="1" stop-color="#222935" />
+    </linearGradient>
+    <linearGradient id="k18s3-cap-skirt" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#ffffff" />
+      <stop offset="0.55" stop-color="#eef2f7" />
+      <stop offset="1" stop-color="#dde4ee" />
+    </linearGradient>
+    <linearGradient id="k18s3-cap-dish" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#f1f5f9" />
+      <stop offset="0.6" stop-color="#f8fafc" />
+      <stop offset="1" stop-color="#ffffff" />
+    </linearGradient>
+  </defs>
+
+  <g id="kivo-k18-s3-shell" aria-hidden="true">
+    <rect x="10" y="10" width="720" height="390" rx="22" fill="url(#k18s3-case-fill)" stroke="#1e293b" stroke-width="1.8" />
+    <rect x="13.5" y="13.5" width="713" height="383" rx="18.5" stroke="#94a3b8" stroke-opacity="0.34" stroke-width="1.4" />
+    <rect x="26" y="26" width="688" height="358" rx="14" fill="url(#k18s3-plate-fill)" stroke="#1e293b" stroke-width="1.3" />
+    <rect x="256" y="44" width="6" height="322" rx="3" fill="#1b222d" stroke="#475569" stroke-opacity="0.42" stroke-width="1" />
+    <rect x="478" y="44" width="6" height="322" rx="3" fill="#1b222d" stroke="#475569" stroke-opacity="0.42" stroke-width="1" />
+  </g>
+
+  <g id="kivo-k18-s3-keys" data-ak-view="front">
+    <g id="key-k01" class="key" data-ak-key="kivo.k18S3.k01" data-ak-role="input" aria-label="K01" tabindex="0" role="button">
+      <rect class="cap-shadow" x="50" y="55" width="94" height="94" rx="12" />
+      <rect class="halo" x="48" y="50" width="98" height="98" rx="14" />
+      <rect class="hit" x="50" y="52" width="94" height="94" rx="12" />
+      <path class="cap-bevel" d="M 54 56 L 65 65 M 140 56 L 129 65 M 54 142 L 65 129 M 140 142 L 129 129" />
+      <rect class="cap-top" x="62" y="62" width="70" height="68" rx="9" />
+      <text x="97" y="96">K01</text>
+      <circle class="mapped-dot" cx="132" cy="64" r="5.5" />
+    </g>
+    <g id="key-k02" class="key" data-ak-key="kivo.k18S3.k02" data-ak-role="input" aria-label="K02" tabindex="0" role="button">
+      <rect class="cap-shadow" x="152" y="55" width="94" height="94" rx="12" />
+      <rect class="halo" x="150" y="50" width="98" height="98" rx="14" />
+      <rect class="hit" x="152" y="52" width="94" height="94" rx="12" />
+      <path class="cap-bevel" d="M 156 56 L 167 65 M 242 56 L 231 65 M 156 142 L 167 129 M 242 142 L 231 129" />
+      <rect class="cap-top" x="164" y="62" width="70" height="68" rx="9" />
+      <text x="199" y="96">K02</text>
+      <circle class="mapped-dot" cx="234" cy="64" r="5.5" />
+    </g>
+    <g id="key-k03" class="key" data-ak-key="kivo.k18S3.k03" data-ak-role="input" aria-label="K03" tabindex="0" role="button">
+      <rect class="cap-shadow" x="272" y="55" width="94" height="94" rx="12" />
+      <rect class="halo" x="270" y="50" width="98" height="98" rx="14" />
+      <rect class="hit" x="272" y="52" width="94" height="94" rx="12" />
+      <path class="cap-bevel" d="M 276 56 L 287 65 M 362 56 L 351 65 M 276 142 L 287 129 M 362 142 L 351 129" />
+      <rect class="cap-top" x="284" y="62" width="70" height="68" rx="9" />
+      <text x="319" y="96">K03</text>
+      <circle class="mapped-dot" cx="354" cy="64" r="5.5" />
+    </g>
+    <g id="key-k04" class="key" data-ak-key="kivo.k18S3.k04" data-ak-role="input" aria-label="K04" tabindex="0" role="button">
+      <rect class="cap-shadow" x="374" y="55" width="94" height="94" rx="12" />
+      <rect class="halo" x="372" y="50" width="98" height="98" rx="14" />
+      <rect class="hit" x="374" y="52" width="94" height="94" rx="12" />
+      <path class="cap-bevel" d="M 378 56 L 389 65 M 464 56 L 453 65 M 378 142 L 389 129 M 464 142 L 453 129" />
+      <rect class="cap-top" x="386" y="62" width="70" height="68" rx="9" />
+      <text x="421" y="96">K04</text>
+      <circle class="mapped-dot" cx="456" cy="64" r="5.5" />
+    </g>
+    <g id="key-k05" class="key" data-ak-key="kivo.k18S3.k05" data-ak-role="input" aria-label="K05" tabindex="0" role="button">
+      <rect class="cap-shadow" x="494" y="55" width="94" height="94" rx="12" />
+      <rect class="halo" x="492" y="50" width="98" height="98" rx="14" />
+      <rect class="hit" x="494" y="52" width="94" height="94" rx="12" />
+      <path class="cap-bevel" d="M 498 56 L 509 65 M 584 56 L 573 65 M 498 142 L 509 129 M 584 142 L 573 129" />
+      <rect class="cap-top" x="506" y="62" width="70" height="68" rx="9" />
+      <text x="541" y="96">K05</text>
+      <circle class="mapped-dot" cx="576" cy="64" r="5.5" />
+    </g>
+    <g id="key-k06" class="key" data-ak-key="kivo.k18S3.k06" data-ak-role="input" aria-label="K06" tabindex="0" role="button">
+      <rect class="cap-shadow" x="596" y="55" width="94" height="94" rx="12" />
+      <rect class="halo" x="594" y="50" width="98" height="98" rx="14" />
+      <rect class="hit" x="596" y="52" width="94" height="94" rx="12" />
+      <path class="cap-bevel" d="M 600 56 L 611 65 M 686 56 L 675 65 M 600 142 L 611 129 M 686 142 L 675 129" />
+      <rect class="cap-top" x="608" y="62" width="70" height="68" rx="9" />
+      <text x="643" y="96">K06</text>
+      <circle class="mapped-dot" cx="678" cy="64" r="5.5" />
+    </g>
+
+    <g id="key-k07" class="key" data-ak-key="kivo.k18S3.k07" data-ak-role="input" aria-label="K07" tabindex="0" role="button">
+      <rect class="cap-shadow" x="50" y="161" width="94" height="94" rx="12" />
+      <rect class="halo" x="48" y="156" width="98" height="98" rx="14" />
+      <rect class="hit" x="50" y="158" width="94" height="94" rx="12" />
+      <path class="cap-bevel" d="M 54 162 L 65 171 M 140 162 L 129 171 M 54 248 L 65 235 M 140 248 L 129 235" />
+      <rect class="cap-top" x="62" y="168" width="70" height="68" rx="9" />
+      <text x="97" y="202">K07</text>
+      <circle class="mapped-dot" cx="132" cy="170" r="5.5" />
+    </g>
+    <g id="key-k08" class="key" data-ak-key="kivo.k18S3.k08" data-ak-role="input" aria-label="K08" tabindex="0" role="button">
+      <rect class="cap-shadow" x="152" y="161" width="94" height="94" rx="12" />
+      <rect class="halo" x="150" y="156" width="98" height="98" rx="14" />
+      <rect class="hit" x="152" y="158" width="94" height="94" rx="12" />
+      <path class="cap-bevel" d="M 156 162 L 167 171 M 242 162 L 231 171 M 156 248 L 167 235 M 242 248 L 231 235" />
+      <rect class="cap-top" x="164" y="168" width="70" height="68" rx="9" />
+      <text x="199" y="202">K08</text>
+      <circle class="mapped-dot" cx="234" cy="170" r="5.5" />
+    </g>
+    <g id="key-k09" class="key" data-ak-key="kivo.k18S3.k09" data-ak-role="input" aria-label="K09" tabindex="0" role="button">
+      <rect class="cap-shadow" x="272" y="161" width="94" height="94" rx="12" />
+      <rect class="halo" x="270" y="156" width="98" height="98" rx="14" />
+      <rect class="hit" x="272" y="158" width="94" height="94" rx="12" />
+      <path class="cap-bevel" d="M 276 162 L 287 171 M 362 162 L 351 171 M 276 248 L 287 235 M 362 248 L 351 235" />
+      <rect class="cap-top" x="284" y="168" width="70" height="68" rx="9" />
+      <text x="319" y="202">K09</text>
+      <circle class="mapped-dot" cx="354" cy="170" r="5.5" />
+    </g>
+    <g id="key-k10" class="key" data-ak-key="kivo.k18S3.k10" data-ak-role="input" aria-label="K10" tabindex="0" role="button">
+      <rect class="cap-shadow" x="374" y="161" width="94" height="94" rx="12" />
+      <rect class="halo" x="372" y="156" width="98" height="98" rx="14" />
+      <rect class="hit" x="374" y="158" width="94" height="94" rx="12" />
+      <path class="cap-bevel" d="M 378 162 L 389 171 M 464 162 L 453 171 M 378 248 L 389 235 M 464 248 L 453 235" />
+      <rect class="cap-top" x="386" y="168" width="70" height="68" rx="9" />
+      <text x="421" y="202">K10</text>
+      <circle class="mapped-dot" cx="456" cy="170" r="5.5" />
+    </g>
+    <g id="key-k11" class="key" data-ak-key="kivo.k18S3.k11" data-ak-role="input" aria-label="K11" tabindex="0" role="button">
+      <rect class="cap-shadow" x="494" y="161" width="94" height="94" rx="12" />
+      <rect class="halo" x="492" y="156" width="98" height="98" rx="14" />
+      <rect class="hit" x="494" y="158" width="94" height="94" rx="12" />
+      <path class="cap-bevel" d="M 498 162 L 509 171 M 584 162 L 573 171 M 498 248 L 509 235 M 584 248 L 573 235" />
+      <rect class="cap-top" x="506" y="168" width="70" height="68" rx="9" />
+      <text x="541" y="202">K11</text>
+      <circle class="mapped-dot" cx="576" cy="170" r="5.5" />
+    </g>
+    <g id="key-k12" class="key" data-ak-key="kivo.k18S3.k12" data-ak-role="input" aria-label="K12" tabindex="0" role="button">
+      <rect class="cap-shadow" x="596" y="161" width="94" height="94" rx="12" />
+      <rect class="halo" x="594" y="156" width="98" height="98" rx="14" />
+      <rect class="hit" x="596" y="158" width="94" height="94" rx="12" />
+      <path class="cap-bevel" d="M 600 162 L 611 171 M 686 162 L 675 171 M 600 248 L 611 235 M 686 248 L 675 235" />
+      <rect class="cap-top" x="608" y="168" width="70" height="68" rx="9" />
+      <text x="643" y="202">K12</text>
+      <circle class="mapped-dot" cx="678" cy="170" r="5.5" />
+    </g>
+
+    <g id="key-k13" class="key" data-ak-key="kivo.k18S3.k13" data-ak-role="input" aria-label="K13" tabindex="0" role="button">
+      <rect class="cap-shadow" x="50" y="267" width="94" height="94" rx="12" />
+      <rect class="halo" x="48" y="262" width="98" height="98" rx="14" />
+      <rect class="hit" x="50" y="264" width="94" height="94" rx="12" />
+      <path class="cap-bevel" d="M 54 268 L 65 277 M 140 268 L 129 277 M 54 354 L 65 341 M 140 354 L 129 341" />
+      <rect class="cap-top" x="62" y="274" width="70" height="68" rx="9" />
+      <text x="97" y="308">K13</text>
+      <circle class="mapped-dot" cx="132" cy="276" r="5.5" />
+    </g>
+    <g id="key-k14" class="key" data-ak-key="kivo.k18S3.k14" data-ak-role="input" aria-label="K14" tabindex="0" role="button">
+      <rect class="cap-shadow" x="152" y="267" width="94" height="94" rx="12" />
+      <rect class="halo" x="150" y="262" width="98" height="98" rx="14" />
+      <rect class="hit" x="152" y="264" width="94" height="94" rx="12" />
+      <path class="cap-bevel" d="M 156 268 L 167 277 M 242 268 L 231 277 M 156 354 L 167 341 M 242 354 L 231 341" />
+      <rect class="cap-top" x="164" y="274" width="70" height="68" rx="9" />
+      <text x="199" y="308">K14</text>
+      <circle class="mapped-dot" cx="234" cy="276" r="5.5" />
+    </g>
+    <g id="key-k15" class="key" data-ak-key="kivo.k18S3.k15" data-ak-role="input" aria-label="K15" tabindex="0" role="button">
+      <rect class="cap-shadow" x="272" y="267" width="94" height="94" rx="12" />
+      <rect class="halo" x="270" y="262" width="98" height="98" rx="14" />
+      <rect class="hit" x="272" y="264" width="94" height="94" rx="12" />
+      <path class="cap-bevel" d="M 276 268 L 287 277 M 362 268 L 351 277 M 276 354 L 287 341 M 362 354 L 351 341" />
+      <rect class="cap-top" x="284" y="274" width="70" height="68" rx="9" />
+      <text x="319" y="308">K15</text>
+      <circle class="mapped-dot" cx="354" cy="276" r="5.5" />
+    </g>
+    <g id="key-k16" class="key" data-ak-key="kivo.k18S3.k16" data-ak-role="input" aria-label="K16" tabindex="0" role="button">
+      <rect class="cap-shadow" x="374" y="267" width="94" height="94" rx="12" />
+      <rect class="halo" x="372" y="262" width="98" height="98" rx="14" />
+      <rect class="hit" x="374" y="264" width="94" height="94" rx="12" />
+      <path class="cap-bevel" d="M 378 268 L 389 277 M 464 268 L 453 277 M 378 354 L 389 341 M 464 354 L 453 341" />
+      <rect class="cap-top" x="386" y="274" width="70" height="68" rx="9" />
+      <text x="421" y="308">K16</text>
+      <circle class="mapped-dot" cx="456" cy="276" r="5.5" />
+    </g>
+    <g id="key-k17" class="key" data-ak-key="kivo.k18S3.k17" data-ak-role="input" aria-label="K17" tabindex="0" role="button">
+      <rect class="cap-shadow" x="494" y="267" width="94" height="94" rx="12" />
+      <rect class="halo" x="492" y="262" width="98" height="98" rx="14" />
+      <rect class="hit" x="494" y="264" width="94" height="94" rx="12" />
+      <path class="cap-bevel" d="M 498 268 L 509 277 M 584 268 L 573 277 M 498 354 L 509 341 M 584 354 L 573 341" />
+      <rect class="cap-top" x="506" y="274" width="70" height="68" rx="9" />
+      <text x="541" y="308">K17</text>
+      <circle class="mapped-dot" cx="576" cy="276" r="5.5" />
+    </g>
+    <g id="key-k18" class="key" data-ak-key="kivo.k18S3.k18" data-ak-role="input" aria-label="K18" tabindex="0" role="button">
+      <rect class="cap-shadow" x="596" y="267" width="94" height="94" rx="12" />
+      <rect class="halo" x="594" y="262" width="98" height="98" rx="14" />
+      <rect class="hit" x="596" y="264" width="94" height="94" rx="12" />
+      <path class="cap-bevel" d="M 600 268 L 611 277 M 686 268 L 675 277 M 600 354 L 611 341 M 686 354 L 675 341" />
+      <rect class="cap-top" x="608" y="274" width="70" height="68" rx="9" />
+      <text x="643" y="308">K18</text>
+      <circle class="mapped-dot" cx="678" cy="276" r="5.5" />
+    </g>
+  </g>
+
+  <g data-ak-regions="true" fill="transparent" pointer-events="none">
+    <path data-ak-region="kivo.k18S3.k01" data-ak-anchor="97 99" d="M 62 52 H 132 A 12 12 0 0 1 144 64 V 134 A 12 12 0 0 1 132 146 H 62 A 12 12 0 0 1 50 134 V 64 A 12 12 0 0 1 62 52 Z" />
+    <path data-ak-region="kivo.k18S3.k02" data-ak-anchor="199 99" d="M 164 52 H 234 A 12 12 0 0 1 246 64 V 134 A 12 12 0 0 1 234 146 H 164 A 12 12 0 0 1 152 134 V 64 A 12 12 0 0 1 164 52 Z" />
+    <path data-ak-region="kivo.k18S3.k03" data-ak-anchor="319 99" d="M 284 52 H 354 A 12 12 0 0 1 366 64 V 134 A 12 12 0 0 1 354 146 H 284 A 12 12 0 0 1 272 134 V 64 A 12 12 0 0 1 284 52 Z" />
+    <path data-ak-region="kivo.k18S3.k04" data-ak-anchor="421 99" d="M 386 52 H 456 A 12 12 0 0 1 468 64 V 134 A 12 12 0 0 1 456 146 H 386 A 12 12 0 0 1 374 134 V 64 A 12 12 0 0 1 386 52 Z" />
+    <path data-ak-region="kivo.k18S3.k05" data-ak-anchor="541 99" d="M 506 52 H 576 A 12 12 0 0 1 588 64 V 134 A 12 12 0 0 1 576 146 H 506 A 12 12 0 0 1 494 134 V 64 A 12 12 0 0 1 506 52 Z" />
+    <path data-ak-region="kivo.k18S3.k06" data-ak-anchor="643 99" d="M 608 52 H 678 A 12 12 0 0 1 690 64 V 134 A 12 12 0 0 1 678 146 H 608 A 12 12 0 0 1 596 134 V 64 A 12 12 0 0 1 608 52 Z" />
+    <path data-ak-region="kivo.k18S3.k07" data-ak-anchor="97 205" d="M 62 158 H 132 A 12 12 0 0 1 144 170 V 240 A 12 12 0 0 1 132 252 H 62 A 12 12 0 0 1 50 240 V 170 A 12 12 0 0 1 62 158 Z" />
+    <path data-ak-region="kivo.k18S3.k08" data-ak-anchor="199 205" d="M 164 158 H 234 A 12 12 0 0 1 246 170 V 240 A 12 12 0 0 1 234 252 H 164 A 12 12 0 0 1 152 240 V 170 A 12 12 0 0 1 164 158 Z" />
+    <path data-ak-region="kivo.k18S3.k09" data-ak-anchor="319 205" d="M 284 158 H 354 A 12 12 0 0 1 366 170 V 240 A 12 12 0 0 1 354 252 H 284 A 12 12 0 0 1 272 240 V 170 A 12 12 0 0 1 284 158 Z" />
+    <path data-ak-region="kivo.k18S3.k10" data-ak-anchor="421 205" d="M 386 158 H 456 A 12 12 0 0 1 468 170 V 240 A 12 12 0 0 1 456 252 H 386 A 12 12 0 0 1 374 240 V 170 A 12 12 0 0 1 386 158 Z" />
+    <path data-ak-region="kivo.k18S3.k11" data-ak-anchor="541 205" d="M 506 158 H 576 A 12 12 0 0 1 588 170 V 240 A 12 12 0 0 1 576 252 H 506 A 12 12 0 0 1 494 240 V 170 A 12 12 0 0 1 506 158 Z" />
+    <path data-ak-region="kivo.k18S3.k12" data-ak-anchor="643 205" d="M 608 158 H 678 A 12 12 0 0 1 690 170 V 240 A 12 12 0 0 1 678 252 H 608 A 12 12 0 0 1 596 240 V 170 A 12 12 0 0 1 608 158 Z" />
+    <path data-ak-region="kivo.k18S3.k13" data-ak-anchor="97 311" d="M 62 264 H 132 A 12 12 0 0 1 144 276 V 346 A 12 12 0 0 1 132 358 H 62 A 12 12 0 0 1 50 346 V 276 A 12 12 0 0 1 62 264 Z" />
+    <path data-ak-region="kivo.k18S3.k14" data-ak-anchor="199 311" d="M 164 264 H 234 A 12 12 0 0 1 246 276 V 346 A 12 12 0 0 1 234 358 H 164 A 12 12 0 0 1 152 346 V 276 A 12 12 0 0 1 164 264 Z" />
+    <path data-ak-region="kivo.k18S3.k15" data-ak-anchor="319 311" d="M 284 264 H 354 A 12 12 0 0 1 366 276 V 346 A 12 12 0 0 1 354 358 H 284 A 12 12 0 0 1 272 346 V 276 A 12 12 0 0 1 284 264 Z" />
+    <path data-ak-region="kivo.k18S3.k16" data-ak-anchor="421 311" d="M 386 264 H 456 A 12 12 0 0 1 468 276 V 346 A 12 12 0 0 1 456 358 H 386 A 12 12 0 0 1 374 346 V 276 A 12 12 0 0 1 386 264 Z" />
+    <path data-ak-region="kivo.k18S3.k17" data-ak-anchor="541 311" d="M 506 264 H 576 A 12 12 0 0 1 588 276 V 346 A 12 12 0 0 1 576 358 H 506 A 12 12 0 0 1 494 346 V 276 A 12 12 0 0 1 506 264 Z" />
+    <path data-ak-region="kivo.k18S3.k18" data-ak-anchor="643 311" d="M 608 264 H 678 A 12 12 0 0 1 690 276 V 346 A 12 12 0 0 1 678 358 H 608 A 12 12 0 0 1 596 346 V 276 A 12 12 0 0 1 608 264 Z" />
+  </g>
+</svg>

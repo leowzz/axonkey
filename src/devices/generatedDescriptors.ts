@@ -2193,6 +2193,322 @@ export const deviceDescriptors = {
       }
     ]
   },
+  "kivo-k18-s3": {
+    "id": "kivo.k18S3",
+    "ariaLabel": "Kivo K18 S3",
+    "artworkUrl": "/device-descriptors/kivo-k18-s3.svg",
+    "identities": [
+      {
+        "vendorIds": [
+          12346
+        ],
+        "productIds": [
+          40984
+        ],
+        "softwareContains": "",
+        "softwareFallback": false,
+        "windowsPrefix": "",
+        "informationRequired": false,
+        "modelContains": "",
+        "manufacturerContains": ""
+      }
+    ],
+    "voice": null,
+    "viewBox": {
+      "width": 740,
+      "height": 410
+    },
+    "inputs": [
+      {
+        "id": "kivo.k18S3.k01",
+        "stableId": "kivo.k18S3.k01",
+        "label": "K01",
+        "short": "K01",
+        "icon": "center",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 0,
+        "path": "M 62 52 H 132 A 12 12 0 0 1 144 64 V 134 A 12 12 0 0 1 132 146 H 62 A 12 12 0 0 1 50 134 V 64 A 12 12 0 0 1 62 52 Z",
+        "anchor": {
+          "x": 97,
+          "y": 99
+        }
+      },
+      {
+        "id": "kivo.k18S3.k02",
+        "stableId": "kivo.k18S3.k02",
+        "label": "K02",
+        "short": "K02",
+        "icon": "center",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 1,
+        "path": "M 164 52 H 234 A 12 12 0 0 1 246 64 V 134 A 12 12 0 0 1 234 146 H 164 A 12 12 0 0 1 152 134 V 64 A 12 12 0 0 1 164 52 Z",
+        "anchor": {
+          "x": 199,
+          "y": 99
+        }
+      },
+      {
+        "id": "kivo.k18S3.k03",
+        "stableId": "kivo.k18S3.k03",
+        "label": "K03",
+        "short": "K03",
+        "icon": "center",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 2,
+        "path": "M 284 52 H 354 A 12 12 0 0 1 366 64 V 134 A 12 12 0 0 1 354 146 H 284 A 12 12 0 0 1 272 134 V 64 A 12 12 0 0 1 284 52 Z",
+        "anchor": {
+          "x": 319,
+          "y": 99
+        }
+      },
+      {
+        "id": "kivo.k18S3.k04",
+        "stableId": "kivo.k18S3.k04",
+        "label": "K04",
+        "short": "K04",
+        "icon": "center",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 3,
+        "path": "M 386 52 H 456 A 12 12 0 0 1 468 64 V 134 A 12 12 0 0 1 456 146 H 386 A 12 12 0 0 1 374 134 V 64 A 12 12 0 0 1 386 52 Z",
+        "anchor": {
+          "x": 421,
+          "y": 99
+        }
+      },
+      {
+        "id": "kivo.k18S3.k05",
+        "stableId": "kivo.k18S3.k05",
+        "label": "K05",
+        "short": "K05",
+        "icon": "center",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 4,
+        "path": "M 506 52 H 576 A 12 12 0 0 1 588 64 V 134 A 12 12 0 0 1 576 146 H 506 A 12 12 0 0 1 494 134 V 64 A 12 12 0 0 1 506 52 Z",
+        "anchor": {
+          "x": 541,
+          "y": 99
+        }
+      },
+      {
+        "id": "kivo.k18S3.k06",
+        "stableId": "kivo.k18S3.k06",
+        "label": "K06",
+        "short": "K06",
+        "icon": "center",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 5,
+        "path": "M 608 52 H 678 A 12 12 0 0 1 690 64 V 134 A 12 12 0 0 1 678 146 H 608 A 12 12 0 0 1 596 134 V 64 A 12 12 0 0 1 608 52 Z",
+        "anchor": {
+          "x": 643,
+          "y": 99
+        }
+      },
+      {
+        "id": "kivo.k18S3.k07",
+        "stableId": "kivo.k18S3.k07",
+        "label": "K07",
+        "short": "K07",
+        "icon": "center",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 6,
+        "path": "M 62 158 H 132 A 12 12 0 0 1 144 170 V 240 A 12 12 0 0 1 132 252 H 62 A 12 12 0 0 1 50 240 V 170 A 12 12 0 0 1 62 158 Z",
+        "anchor": {
+          "x": 97,
+          "y": 205
+        }
+      },
+      {
+        "id": "kivo.k18S3.k08",
+        "stableId": "kivo.k18S3.k08",
+        "label": "K08",
+        "short": "K08",
+        "icon": "center",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 7,
+        "path": "M 164 158 H 234 A 12 12 0 0 1 246 170 V 240 A 12 12 0 0 1 234 252 H 164 A 12 12 0 0 1 152 240 V 170 A 12 12 0 0 1 164 158 Z",
+        "anchor": {
+          "x": 199,
+          "y": 205
+        }
+      },
+      {
+        "id": "kivo.k18S3.k09",
+        "stableId": "kivo.k18S3.k09",
+        "label": "K09",
+        "short": "K09",
+        "icon": "center",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 8,
+        "path": "M 284 158 H 354 A 12 12 0 0 1 366 170 V 240 A 12 12 0 0 1 354 252 H 284 A 12 12 0 0 1 272 240 V 170 A 12 12 0 0 1 284 158 Z",
+        "anchor": {
+          "x": 319,
+          "y": 205
+        }
+      },
+      {
+        "id": "kivo.k18S3.k10",
+        "stableId": "kivo.k18S3.k10",
+        "label": "K10",
+        "short": "K10",
+        "icon": "center",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 9,
+        "path": "M 386 158 H 456 A 12 12 0 0 1 468 170 V 240 A 12 12 0 0 1 456 252 H 386 A 12 12 0 0 1 374 240 V 170 A 12 12 0 0 1 386 158 Z",
+        "anchor": {
+          "x": 421,
+          "y": 205
+        }
+      },
+      {
+        "id": "kivo.k18S3.k11",
+        "stableId": "kivo.k18S3.k11",
+        "label": "K11",
+        "short": "K11",
+        "icon": "center",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 10,
+        "path": "M 506 158 H 576 A 12 12 0 0 1 588 170 V 240 A 12 12 0 0 1 576 252 H 506 A 12 12 0 0 1 494 240 V 170 A 12 12 0 0 1 506 158 Z",
+        "anchor": {
+          "x": 541,
+          "y": 205
+        }
+      },
+      {
+        "id": "kivo.k18S3.k12",
+        "stableId": "kivo.k18S3.k12",
+        "label": "K12",
+        "short": "K12",
+        "icon": "center",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 11,
+        "path": "M 608 158 H 678 A 12 12 0 0 1 690 170 V 240 A 12 12 0 0 1 678 252 H 608 A 12 12 0 0 1 596 240 V 170 A 12 12 0 0 1 608 158 Z",
+        "anchor": {
+          "x": 643,
+          "y": 205
+        }
+      },
+      {
+        "id": "kivo.k18S3.k13",
+        "stableId": "kivo.k18S3.k13",
+        "label": "K13",
+        "short": "K13",
+        "icon": "center",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 12,
+        "path": "M 62 264 H 132 A 12 12 0 0 1 144 276 V 346 A 12 12 0 0 1 132 358 H 62 A 12 12 0 0 1 50 346 V 276 A 12 12 0 0 1 62 264 Z",
+        "anchor": {
+          "x": 97,
+          "y": 311
+        }
+      },
+      {
+        "id": "kivo.k18S3.k14",
+        "stableId": "kivo.k18S3.k14",
+        "label": "K14",
+        "short": "K14",
+        "icon": "center",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 13,
+        "path": "M 164 264 H 234 A 12 12 0 0 1 246 276 V 346 A 12 12 0 0 1 234 358 H 164 A 12 12 0 0 1 152 346 V 276 A 12 12 0 0 1 164 264 Z",
+        "anchor": {
+          "x": 199,
+          "y": 311
+        }
+      },
+      {
+        "id": "kivo.k18S3.k15",
+        "stableId": "kivo.k18S3.k15",
+        "label": "K15",
+        "short": "K15",
+        "icon": "center",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 14,
+        "path": "M 284 264 H 354 A 12 12 0 0 1 366 276 V 346 A 12 12 0 0 1 354 358 H 284 A 12 12 0 0 1 272 346 V 276 A 12 12 0 0 1 284 264 Z",
+        "anchor": {
+          "x": 319,
+          "y": 311
+        }
+      },
+      {
+        "id": "kivo.k18S3.k16",
+        "stableId": "kivo.k18S3.k16",
+        "label": "K16",
+        "short": "K16",
+        "icon": "center",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 15,
+        "path": "M 386 264 H 456 A 12 12 0 0 1 468 276 V 346 A 12 12 0 0 1 456 358 H 386 A 12 12 0 0 1 374 346 V 276 A 12 12 0 0 1 386 264 Z",
+        "anchor": {
+          "x": 421,
+          "y": 311
+        }
+      },
+      {
+        "id": "kivo.k18S3.k17",
+        "stableId": "kivo.k18S3.k17",
+        "label": "K17",
+        "short": "K17",
+        "icon": "center",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 16,
+        "path": "M 506 264 H 576 A 12 12 0 0 1 588 276 V 346 A 12 12 0 0 1 576 358 H 506 A 12 12 0 0 1 494 346 V 276 A 12 12 0 0 1 506 264 Z",
+        "anchor": {
+          "x": 541,
+          "y": 311
+        }
+      },
+      {
+        "id": "kivo.k18S3.k18",
+        "stableId": "kivo.k18S3.k18",
+        "label": "K18",
+        "short": "K18",
+        "icon": "center",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 17,
+        "path": "M 608 264 H 678 A 12 12 0 0 1 690 276 V 346 A 12 12 0 0 1 678 358 H 608 A 12 12 0 0 1 596 346 V 276 A 12 12 0 0 1 608 264 Z",
+        "anchor": {
+          "x": 643,
+          "y": 311
+        }
+      }
+    ]
+  },
   "obe-rcu-r5": {
     "id": "obe.rcu-r5",
     "ariaLabel": "OBE RCU R5 投影仪遥控器",

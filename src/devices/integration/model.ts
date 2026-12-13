@@ -17,6 +17,7 @@ import { hisenseRcf3b65SupportPackage } from '../hisense-rcf3b65-remote/definiti
 import { phicommDb1RSupportPackage } from '../phicomm-db1-r-remote/definition.ts'
 import { oneplusRc001aSupportPackage } from '../oneplus-rc-001a-remote/definition.ts'
 import { kivoK18LiteSupportPackage } from '../kivo-k18-lite/definition.ts'
+import { kivoK18S3SupportPackage } from '../kivo-k18-s3/definition.ts'
 import { g17TouchSupportPackage } from '../g17-touch/definition.ts'
 import { axonkeyMobileSupportPackage } from '../axonkey-mobile/definition.ts'
 import { createDefaultAxonkeyMobileBehaviors } from '../axonkey-mobile/defaultBehaviors.ts'
@@ -137,6 +138,7 @@ export const bundledSupportPackages: readonly DeviceSupportPackage[] = Object.fr
   phicommDb1RSupportPackage,
   oneplusRc001aSupportPackage,
   kivoK18LiteSupportPackage,
+  kivoK18S3SupportPackage,
   g17TouchSupportPackage,
   axonkeyMobileSupportPackage,
   xboxSupportPackage,

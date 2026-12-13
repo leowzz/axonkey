@@ -45,6 +45,17 @@
       "links": []
     },
     {
+      "id": "01a1e362-3cc2-70ac-b87c-56ab26a8de8c",
+      "code": "kivoK18S3",
+      "name": "Kivo K18 S3",
+      "model": "K18 S3",
+      "brand_id": "01a1e362-3cbd-7337-b5fb-5dd18fb721e3",
+      "brand_name": "Kivo",
+      "description": "Kivo K18 S3 是一款基于 ESP32-S3 定制 Raw HID 固件的三分区 **18 键**（`K01`–`K18`，6×3 横向三区）无屏机械宏键盘，适合盲操分区快捷键、剪辑与高频组合操作。\n\n- **系统兼容**：**支持 Windows 与 macOS**（USB-C Vendor Raw HID `303A:A018` 用户态直连）。Windows 免安装 Quarbor 拦截驱动；macOS 需授予输入监控与辅助功能权限。暴露芯片唯一 eFuse 序列号，支持多台同型号独立绑定。\n- **三分区全键无冲**：18 颗直连机械按键分成左/中/右三个 2×3 物理分区，均支持单击、双击、长按以及多键独立按住组合触发。",
+      "tags": ["18 键三分区", "Win / macOS", "USB-C 免驱", "ESP32-S3", "多键组合按住", "序列号多台隔离"],
+      "links": []
+    },
+    {
       "id": "01a1f017-4000-7000-8000-000000000001",
       "code": "g17Touch",
       "name": "G17 Touch",

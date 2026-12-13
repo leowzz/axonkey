@@ -62,6 +62,7 @@ export type BuiltinDeviceKind =
   | 'phicommDb1R'
   | 'oneplusRc001a'
   | 'kivoK18Lite'
+  | 'kivoK18S3'
   | 'g17Touch'
   | 'axonkeyMobile'
 
