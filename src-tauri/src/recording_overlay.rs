@@ -82,7 +82,12 @@ impl RecordingSource {
             return;
         }
         let Some(app) = APP.get() else { return };
-        if ACTIVE.lock().unwrap().update(self.id, active).is_none() {
+        if ACTIVE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .update(self.id, active)
+            .is_none()
+        {
             return;
         }
         if let Err(error) = app.run_on_main_thread(refresh_window) {
@@ -103,11 +108,18 @@ impl Drop for RecordingSource {
 }
 
 fn refresh_window() {
-    let visible = ACTIVE.lock().unwrap().visible();
+    let visible = ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).visible();
     #[cfg(windows)]
     windows::refresh_window(visible);
     #[cfg(target_os = "macos")]
     macos::refresh_window(visible);
+}
+
+fn supports_overlay_stop_recording(kind: &str) -> bool {
+    matches!(
+        crate::devices::descriptor_registry::voice_engine(kind),
+        Some("cmiot-a15.g7221" | "obe-rcu-r5.sbc" | "tcl-rc802a.ico" | "tcl-rc902v-atvv")
+    )
 }
 
 fn recording_a15_instances(snapshot: &crate::input_service::managed::Snapshot) -> Vec<String> {
@@ -116,13 +128,11 @@ fn recording_a15_instances(snapshot: &crate::input_service::managed::Snapshot) -
         .instances
         .iter()
         .filter(|instance| {
-            matches!(
-                instance.kind.as_str(),
-                "cmiotA15" | "xmBt29" | "rc313" | "gsR30d" | "obeRcuR5" | "tclRc802a" | "tclRc902n"
-            ) && snapshot
-                .runtime
-                .get(&instance.id)
-                .is_some_and(|status| status.recording)
+            supports_overlay_stop_recording(&instance.kind)
+                && snapshot
+                    .runtime
+                    .get(&instance.id)
+                    .is_some_and(|status| status.recording)
         })
         .map(|instance| instance.id.clone())
         .collect()
@@ -133,16 +143,37 @@ fn stop_active_recording() {
     let Some(manager) = app.try_state::<crate::DeviceManager>() else {
         return;
     };
-    let instances = recording_a15_instances(&manager.snapshot());
-    if instances.is_empty() {
+    let mut snapshot = manager.snapshot();
+    crate::commands::devices::enrich_device_snapshot_with_app(app, &mut snapshot);
+    let targets: Vec<(String, String)> = snapshot
+        .store
+        .instances
+        .iter()
+        .filter(|instance| {
+            supports_overlay_stop_recording(&instance.kind)
+                && snapshot
+                    .runtime
+                    .get(&instance.id)
+                    .is_some_and(|status| status.recording)
+        })
+        .map(|instance| (instance.id.clone(), instance.kind.clone()))
+        .collect();
+    if targets.is_empty() {
         return;
     }
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let manager = app.state::<crate::DeviceManager>();
-        for id in instances {
-            if let Err(error) = manager.stop_recording(&id) {
-                log::warn!(target: "axonkey::recording", "Cannot stop A15 {id}: {error}");
+        let Some(manager) = app.try_state::<crate::DeviceManager>() else {
+            return;
+        };
+        let audio = app.try_state::<crate::audio_service::AudioServiceManager>();
+        for (id, kind) in targets {
+            if crate::devices::descriptor_registry::voice_engine(&kind) == Some("tcl-rc902v-atvv") {
+                if let Some(audio) = audio.as_ref() {
+                    audio.handle_voice_key_edge(Some(&id), false);
+                }
+            } else if let Err(error) = manager.stop_recording(&id) {
+                log::warn!(target: "axonkey::recording", "Cannot stop recording for {id}: {error}");
             }
         }
     });
@@ -168,6 +199,8 @@ mod tests {
             ("xiaomi", "rc003", true),
             ("a15-idle", "cmiotA15", false),
             ("a15-two", "cmiotA15", true),
+            ("tcl-v", "tclRc902v", true),
+            ("sony-rmf", "rmfTx800c", true),
         ] {
             snapshot.store.instances.push(
                 serde_json::from_value(serde_json::json!({
@@ -184,7 +217,10 @@ mod tests {
                 },
             );
         }
-        assert_eq!(recording_a15_instances(&snapshot), ["a15-one", "a15-two"]);
+        assert_eq!(
+            recording_a15_instances(&snapshot),
+            ["a15-one", "a15-two", "tcl-v", "sony-rmf"]
+        );
     }
 
     #[test]

@@ -2,6 +2,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::Manager;
@@ -9,7 +10,14 @@ use uuid::Uuid;
 
 static WRITER: OnceLock<mpsc::SyncSender<Message>> = OnceLock::new();
 static LAST_TRIGGER: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+static DROP_WARN_STATE: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+static DROPPED_EVENTS: AtomicU64 = AtomicU64::new(0);
 const DEBOUNCE: Duration = Duration::from_millis(250);
+const BUSY_TIMEOUT_MS: u64 = 2_000;
+const RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+const DROP_WARN_INTERVAL: Duration = Duration::from_secs(30);
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug, Serialize, serde::Deserialize, PartialEq, Eq)]
 pub(crate) struct UsageItem {
@@ -45,6 +53,42 @@ enum Message {
     },
     Take(mpsc::Sender<Result<Option<UsageBatch>, String>>),
     Ack(String, mpsc::Sender<Result<(), String>>),
+    Shutdown(mpsc::Sender<()>),
+}
+
+fn run_writer_loop(store: &mut Store, receiver: mpsc::Receiver<Message>) {
+    let mut write_failed = false;
+    let mut last_maintenance = Instant::now();
+    let _ = store.cleanup_old_synced(now_ms());
+    while let Ok(message) = receiver.recv() {
+        match message {
+            Message::Take(reply) => {
+                let _ = reply.send(store.take().map_err(|e| e.to_string()));
+            }
+            Message::Ack(id, reply) => {
+                let res = store.ack(&id).map_err(|e| e.to_string());
+                if res.is_ok() && last_maintenance.elapsed() >= MAINTENANCE_INTERVAL {
+                    let _ = store.cleanup_old_synced(now_ms());
+                    last_maintenance = Instant::now();
+                }
+                let _ = reply.send(res);
+            }
+            Message::Shutdown(reply) => {
+                store.flush_for_shutdown();
+                let _ = reply.send(());
+                break;
+            }
+            event => match store.record(event) {
+                Ok(()) => write_failed = false,
+                Err(error) => {
+                    if !write_failed {
+                        log::warn!("Cannot save usage event: {error}");
+                    }
+                    write_failed = true;
+                }
+            },
+        }
+    }
 }
 
 pub(crate) fn initialize(app: &tauri::AppHandle) {
@@ -64,26 +108,7 @@ pub(crate) fn initialize(app: &tauri::AppHandle) {
             std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
             let mut store =
                 Store::open(&directory.join("usage.sqlite3")).map_err(|e| e.to_string())?;
-            let mut write_failed = false;
-            while let Ok(message) = receiver.recv() {
-                match message {
-                    Message::Take(reply) => {
-                        let _ = reply.send(store.take().map_err(|e| e.to_string()));
-                    }
-                    Message::Ack(id, reply) => {
-                        let _ = reply.send(store.ack(&id).map_err(|e| e.to_string()));
-                    }
-                    event => match store.record(event) {
-                        Ok(()) => write_failed = false,
-                        Err(error) => {
-                            if !write_failed {
-                                log::warn!("Cannot save usage event: {error}");
-                            }
-                            write_failed = true;
-                        }
-                    },
-                }
-            }
+            run_writer_loop(&mut store, receiver);
             Ok(())
         })();
         if let Err(error) = result {
@@ -92,13 +117,61 @@ pub(crate) fn initialize(app: &tauri::AppHandle) {
     });
 }
 
+#[allow(dead_code)]
+pub(crate) fn shutdown() {
+    let Some(writer) = WRITER.get() else {
+        return;
+    };
+    let (reply, receiver) = mpsc::channel();
+    let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
+    let mut pending = Message::Shutdown(reply);
+    loop {
+        match writer.try_send(pending) {
+            Ok(()) => break,
+            Err(mpsc::TrySendError::Full(msg)) => {
+                if Instant::now() >= deadline {
+                    log::warn!(
+                        target: "axonkey::usage",
+                        "Usage writer queue full during shutdown; skipping flush wait"
+                    );
+                    return;
+                }
+                pending = msg;
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => return,
+        }
+    }
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if receiver.recv_timeout(remaining).is_err() {
+        log::warn!(
+            target: "axonkey::usage",
+            "Usage writer did not finish flushing within {}s",
+            SHUTDOWN_TIMEOUT.as_secs()
+        );
+    }
+}
+
 fn now_ms() -> i64 {
     crate::now_ms() as i64
 }
 
 fn send(message: Message) {
     if let Some(writer) = WRITER.get() {
-        let _ = writer.try_send(message);
+        if let Err(mpsc::TrySendError::Full(_)) = writer.try_send(message) {
+            let dropped = DROPPED_EVENTS.fetch_add(1, Ordering::Relaxed) + 1;
+            let state = DROP_WARN_STATE.get_or_init(|| Mutex::new(None));
+            if let Ok(mut last_warn) = state.try_lock() {
+                let now = Instant::now();
+                if last_warn.is_none_or(|prev| now.duration_since(prev) >= DROP_WARN_INTERVAL) {
+                    *last_warn = Some(now);
+                    log::warn!(
+                        target: "axonkey::usage",
+                        "Usage event queue full; dropped {dropped} event(s)"
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -209,7 +282,7 @@ struct Store {
 impl Store {
     fn open(path: &Path) -> rusqlite::Result<Self> {
         let connection = Connection::open(path)?;
-        connection.busy_timeout(Duration::from_millis(100))?;
+        connection.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         connection.execute_batch("CREATE TABLE IF NOT EXISTS usage_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -278,22 +351,37 @@ impl Store {
     }
 
     fn take(&mut self) -> rusqlite::Result<Option<UsageBatch>> {
-        let pending: Option<String> = self
-            .connection
-            .query_row(
-                "SELECT payload FROM usage_upload_batches LIMIT 1",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if let Some(payload) = pending {
-            return serde_json::from_str(&payload).map(Some).map_err(|error| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    0,
-                    rusqlite::types::Type::Text,
-                    Box::new(error),
+        loop {
+            let pending: Option<(String, String)> = self
+                .connection
+                .query_row(
+                    "SELECT batch_id, payload FROM usage_upload_batches LIMIT 1",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
-            });
+                .optional()?;
+            let Some((batch_id, payload)) = pending else {
+                break;
+            };
+            match serde_json::from_str::<UsageBatch>(&payload) {
+                Ok(batch) => return Ok(Some(batch)),
+                Err(error) => {
+                    log::warn!(
+                        target: "axonkey::usage",
+                        "Corrupt usage upload batch {batch_id}, resetting linked events: {error}"
+                    );
+                    let transaction = self.connection.transaction()?;
+                    transaction.execute(
+                        "UPDATE usage_event_sources SET batch_id=NULL WHERE batch_id=?1 AND synced_at_ms IS NULL",
+                        [&batch_id],
+                    )?;
+                    transaction.execute(
+                        "DELETE FROM usage_upload_batches WHERE batch_id=?1",
+                        [&batch_id],
+                    )?;
+                    transaction.commit()?;
+                }
+            }
         }
         let transaction = self.connection.transaction()?;
         let rows: Vec<(i64, String, String)> = {
@@ -361,6 +449,43 @@ impl Store {
             [batch_id],
         )?;
         transaction.commit()
+    }
+
+    fn checkpoint_truncate(&self) -> rusqlite::Result<()> {
+        let _ = self
+            .connection
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+        Ok(())
+    }
+
+    fn cleanup_old_synced(&mut self, current_ms: i64) -> rusqlite::Result<usize> {
+        let cutoff = current_ms.saturating_sub(RETENTION_MS);
+        let transaction = self.connection.transaction()?;
+        let deleted_sources = transaction.execute(
+            "DELETE FROM usage_event_sources WHERE synced_at_ms IS NOT NULL AND synced_at_ms < ?1",
+            [cutoff],
+        )?;
+        let deleted_events = transaction.execute(
+            "DELETE FROM usage_events WHERE created_at_ms < ?1 AND NOT EXISTS (SELECT 1 FROM usage_event_sources s WHERE s.event_id = usage_events.id)",
+            [cutoff],
+        )?;
+        let deleted_voices = transaction.execute(
+            "DELETE FROM voice_sessions WHERE status != 'recording' AND COALESCE(ended_at_ms, started_at_ms) < ?1",
+            [cutoff],
+        )?;
+        transaction.commit()?;
+        self.checkpoint_truncate()?;
+        Ok(deleted_sources + deleted_events + deleted_voices)
+    }
+
+    fn flush_for_shutdown(&mut self) {
+        for (_, (id, _)) in self.voices.drain() {
+            let _ = self.connection.execute(
+                "UPDATE voice_sessions SET status='interrupted' WHERE id=?1 AND status='recording'",
+                [id],
+            );
+        }
+        let _ = self.checkpoint_truncate();
     }
 }
 
@@ -526,5 +651,126 @@ mod tests {
                 1
             );
         }
+    }
+
+    #[test]
+    fn corrupt_upload_batch_is_purged_and_rebuilt_from_unsynced_events() {
+        let mut store = Store::open(Path::new(":memory:")).unwrap();
+        store.record(event("addition", &["item-a"])).unwrap();
+        store.record(event("trigger", &["item-a"])).unwrap();
+        let original = store.take().unwrap().unwrap();
+
+        // Corrupt the persisted batch JSON to simulate a poison pill.
+        store
+            .connection
+            .execute(
+                "UPDATE usage_upload_batches SET payload = '{not-valid-json' WHERE batch_id = ?1",
+                [&original.batch_id],
+            )
+            .unwrap();
+
+        // Next take() must purge the corrupt batch, clear batch_id, and rebuild cleanly.
+        let rebuilt = store.take().unwrap().expect("rebuilt batch");
+        assert_ne!(rebuilt.batch_id, original.batch_id);
+        assert_eq!(rebuilt.items.len(), 1);
+        assert_eq!(rebuilt.items[0].item_id, "item-a");
+        assert_eq!(rebuilt.items[0].addition_count, 1);
+        assert_eq!(rebuilt.items[0].execution_count, 1);
+    }
+
+    #[test]
+    fn cleanup_old_synced_prunes_records_older_than_30_days_and_keeps_unsynced() {
+        let mut store = Store::open(Path::new(":memory:")).unwrap();
+        let now = RETENTION_MS + 10_000;
+        let old_ts = 1_000;
+
+        // Old synced event -> should be pruned.
+        store
+            .record(Message::Event {
+                kind: "trigger",
+                input: "old".into(),
+                sources: vec!["old-item".into()],
+                at_ms: old_ts,
+            })
+            .unwrap();
+        let batch = store.take().unwrap().unwrap();
+        store.ack(&batch.batch_id).unwrap();
+        store
+            .connection
+            .execute(
+                "UPDATE usage_event_sources SET synced_at_ms = ?1 WHERE item_id = 'old-item'",
+                [old_ts],
+            )
+            .unwrap();
+
+        // Old UNSYNCED event -> must NOT be pruned.
+        store
+            .record(Message::Event {
+                kind: "trigger",
+                input: "pending".into(),
+                sources: vec!["pending-item".into()],
+                at_ms: old_ts,
+            })
+            .unwrap();
+
+        // Recent synced event -> must NOT be pruned.
+        store
+            .record(Message::Event {
+                kind: "trigger",
+                input: "fresh".into(),
+                sources: vec!["fresh-item".into()],
+                at_ms: now - 1_000,
+            })
+            .unwrap();
+
+        let deleted = store.cleanup_old_synced(now).unwrap();
+        assert!(deleted >= 2);
+        let remaining_sources: Vec<String> = {
+            let mut stmt = store
+                .connection
+                .prepare("SELECT item_id FROM usage_event_sources ORDER BY item_id")
+                .unwrap();
+            stmt.query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        assert_eq!(remaining_sources, vec!["fresh-item", "pending-item"]);
+    }
+
+    #[test]
+    fn writer_loop_handles_shutdown_gracefully_and_interrupts_active_voice() {
+        let path =
+            std::env::temp_dir().join(format!("axonkey-shutdown-{}.sqlite3", Uuid::new_v4()));
+        let (tx, rx) = mpsc::sync_channel(16);
+        let path_for_thread = path.clone();
+        let handle = std::thread::spawn(move || {
+            let mut store = Store::open(&path_for_thread).unwrap();
+            run_writer_loop(&mut store, rx);
+        });
+        tx.send(Message::VoiceStart {
+            key: "v1".into(),
+            mode: "hold".into(),
+            at_ms: 500,
+            at: Instant::now(),
+        })
+        .unwrap();
+        let (done_tx, done_rx) = mpsc::channel();
+        tx.send(Message::Shutdown(done_tx)).unwrap();
+        done_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        handle.join().unwrap();
+
+        let store = Store::open(&path).unwrap();
+        let status: String = store
+            .connection
+            .query_row("SELECT status FROM voice_sessions LIMIT 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(status, "interrupted");
+        drop(store);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(format!("{}-wal", path.display()));
+        let _ = std::fs::remove_file(format!("{}-shm", path.display()));
     }
 }

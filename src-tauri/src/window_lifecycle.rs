@@ -511,6 +511,20 @@ pub(crate) fn install_tray(_app: &tauri::App) -> tauri::Result<()> {
 pub(crate) fn shutdown_device_services(app: &tauri::AppHandle) {
     device_capture::set_workbench_active(false);
     let _ = device_capture::stop_session();
+    crate::quick_overlay::shutdown();
+    if let Some(audio) = app.try_state::<crate::audio_service::AudioServiceManager>() {
+        #[cfg(target_os = "macos")]
+        {
+            audio.stop_signal_monitor(None);
+            if let Some(manager) = app.try_state::<DeviceManager>() {
+                for instance in manager.snapshot().store.instances {
+                    audio.stop_signal_monitor(Some(&instance.id));
+                }
+            }
+        }
+        audio.sync_instances(&[]);
+        audio.pause(None);
+    }
     if let Some(mobile_host) = app.try_state::<mobile_host::MobileHostHandle>() {
         mobile_host.shutdown();
     }
@@ -526,4 +540,8 @@ pub(crate) fn shutdown_device_services(app: &tauri::AppHandle) {
     if let Some(service) = app.try_state::<InputService>() {
         service.shutdown();
     }
+    #[cfg(target_os = "windows")]
+    crate::windows_vmic::shutdown();
+    crate::clipboard_history::clear_all();
+    crate::library_usage::shutdown();
 }

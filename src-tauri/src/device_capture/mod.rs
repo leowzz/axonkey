@@ -217,6 +217,18 @@ fn default_session_schema() -> String {
     CAPTURE_SESSION_SCHEMA.to_string()
 }
 
+pub fn set_state_dir(dir: std::path::PathBuf) {
+    candidates::set_state_dir(dir);
+}
+
+pub fn confirm_driver_attach(instance_id: Option<&str>) -> bool {
+    candidates::confirm_driver_attach(instance_id)
+}
+
+pub fn recover_unconfirmed_driver_attach(resource_dir: Option<&Path>) {
+    candidates::recover_unconfirmed_driver_attach(resource_dir);
+}
+
 pub fn list_candidates(include_gatt: bool) -> Result<Vec<CaptureCandidate>, String> {
     candidates::list_candidates(include_gatt)
 }
@@ -327,6 +339,26 @@ pub fn compile_svg_with_metadata(
     compiler::compile_svg_with_metadata(draft_svg, candidate, samples, target_status, metadata)
 }
 
+pub const MAX_CAPTURE_EXPORT_BYTES: usize = 4_000_000;
+
+fn validate_export_size(content: &str, label: &str) -> Result<(), String> {
+    if content.len() > MAX_CAPTURE_EXPORT_BYTES {
+        return Err(format!("{label}过大（超过 4 MB 限制）。"));
+    }
+    Ok(())
+}
+
+fn ensure_required_extension(path: &Path, required_ext: &str) -> Result<(), String> {
+    let ok = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(required_ext));
+    if !ok {
+        return Err(format!("导出文件扩展名必须为 .{required_ext}。"));
+    }
+    Ok(())
+}
+
 pub fn save_export(
     svg_path: &str,
     svg_content: &str,
@@ -337,15 +369,58 @@ pub fn save_export(
     if svg_trimmed.is_empty() {
         return Err("SVG 导出路径不能为空。".into());
     }
+    validate_export_size(svg_content, "SVG 导出内容")?;
+    let svg_target = Path::new(svg_trimmed);
+    ensure_required_extension(svg_target, "svg")?;
     compiler::validate_compiled_svg(svg_content)?;
-    write_file_creating_parent(Path::new(svg_trimmed), svg_content)?;
+    write_file_creating_parent(svg_target, svg_content)?;
     if let (Some(md_path), Some(md_body)) = (markdown_path, markdown_content) {
         let md_trimmed = md_path.trim();
         if !md_trimmed.is_empty() {
-            write_file_creating_parent(Path::new(md_trimmed), md_body)?;
+            validate_export_size(md_body, "Markdown 摘要内容")?;
+            let md_target = Path::new(md_trimmed);
+            ensure_required_extension(md_target, "md")?;
+            write_file_creating_parent(md_target, md_body)?;
         }
     }
     Ok(true)
+}
+
+pub fn save_export_with_sibling_markdown(
+    svg_path: &Path,
+    svg_content: &str,
+    markdown_filename: Option<&str>,
+    markdown_content: Option<&str>,
+) -> Result<(), String> {
+    validate_export_size(svg_content, "SVG 导出内容")?;
+    ensure_required_extension(svg_path, "svg")?;
+    compiler::validate_compiled_svg(svg_content)?;
+    fs::write(svg_path, svg_content)
+        .map_err(|error| format!("无法写入导出文件 {}：{error}", svg_path.display()))?;
+    if let Some(md_body) = markdown_content.filter(|body| !body.trim().is_empty()) {
+        validate_export_size(md_body, "Markdown 摘要内容")?;
+        let parent = svg_path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .ok_or_else(|| "无法解析 SVG 所在目录。".to_string())?;
+        let fallback_stem = svg_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("device-capture");
+        let raw_md_name = markdown_filename.unwrap_or(fallback_stem);
+        let safe_md_name = crate::commands::devices::sanitize_filename_with_extension(
+            raw_md_name,
+            "md",
+            fallback_stem,
+        );
+        let md_target = parent.join(&safe_md_name);
+        if md_target.parent() != Some(parent) {
+            return Err("无效的 Markdown 文件名。".into());
+        }
+        fs::write(&md_target, md_body)
+            .map_err(|error| format!("无法写入导出文件 {}：{error}", md_target.display()))?;
+    }
+    Ok(())
 }
 
 pub fn format_hex(bytes: &[u8]) -> String {

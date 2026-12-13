@@ -592,10 +592,6 @@ impl DeckStore {
     }
 
     fn save(&self) -> Result<(), String> {
-        if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed to create deck parent dir: {e}"))?;
-        }
         let persisted = PersistedDeck {
             version: 1,
             revision: self.revision,
@@ -603,13 +599,9 @@ impl DeckStore {
             bindings: self.bindings.clone(),
             preset_applied: self.preset_applied,
         };
-        let tmp = self.path.with_extension("json.tmp");
         let bytes = serde_json::to_vec_pretty(&persisted)
             .map_err(|e| format!("Failed to serialize mobile-deck.json: {e}"))?;
-        fs::write(&tmp, bytes).map_err(|e| format!("Failed to write mobile-deck tmp: {e}"))?;
-        fs::rename(&tmp, &self.path)
-            .map_err(|e| format!("Failed to commit mobile-deck.json: {e}"))?;
-        Ok(())
+        super::tls::write_atomic_private(&self.path, &bytes)
     }
 }
 

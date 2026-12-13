@@ -1,10 +1,18 @@
 fn main() {
     // Small, bundled Siren7 codec shared by Windows and macOS. No FFmpeg/runtime SDK.
+    // `encoder.c` is only used to synthesize test vectors in `#[cfg(test)]` and is
+    // excluded from release binaries unless `test-siren-encoder` is explicitly enabled.
     let siren = "../vendor/libsiren";
+    let include_siren_encoder = std::env::var("PROFILE").as_deref() != Ok("release")
+        || std::env::var_os("CARGO_FEATURE_TEST_SIREN_ENCODER").is_some();
+    println!("cargo:rerun-if-env-changed=PROFILE");
     let mut codec = cc::Build::new();
     codec.include(siren);
-    for source in ["common", "dct4", "rmlt", "huffman", "decoder", "encoder"] {
+    for source in ["common", "dct4", "rmlt", "huffman", "decoder"] {
         codec.file(format!("{siren}/{source}.c"));
+    }
+    if include_siren_encoder {
+        codec.file(format!("{siren}/encoder.c"));
     }
     codec.compile("axonkey_siren7");
     println!("cargo:rerun-if-changed={siren}");

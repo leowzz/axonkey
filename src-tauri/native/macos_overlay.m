@@ -380,3 +380,27 @@ void axonkey_hide_quick_overlay_window(void *window_ptr) {
         [window orderOut:nil];
     }
 }
+
+void axonkey_release_quick_overlay_window(void *window_ptr) {
+    NSCAssert(NSThread.isMainThread, @"Quick overlay teardown requires AppKit's main thread");
+    ++quickOverlayShowSerial;
+    NSWindow *tauriWindow = window_ptr ? (__bridge NSWindow *)window_ptr : nil;
+    if (quickOverlayPanel) {
+        NSView *webContent = quickOverlayPanel.contentView;
+        quickOverlayPanel.contentView = [[NSView alloc] initWithFrame:NSZeroRect];
+        [quickOverlayPanel orderOut:nil];
+        // Reattach WKWebView back to Tauri's NSWindow right before Tauri destroys it so
+        // AppKit/WebKit actually tears down the WKWebView and releases WebContent memory.
+        if (tauriWindow && webContent && quickOverlaySourceWindow == tauriWindow) {
+            tauriWindow.contentView = webContent;
+        }
+        [quickOverlayPanel close];
+        quickOverlayPanel = nil;
+    }
+    if (tauriWindow && quickOverlaySourceWindow == tauriWindow) {
+        quickOverlaySourceWindow = nil;
+    }
+    if (tauriWindow) {
+        [tauriWindow orderOut:nil];
+    }
+}

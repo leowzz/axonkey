@@ -2,7 +2,6 @@ use std::{
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 const DIRECTORY: &str = "QuarborVirtualMicrophoneDriverInstaller";
@@ -100,34 +99,67 @@ fn find(resource_dir: &Path) -> Result<PathBuf, String> {
     if cfg!(debug_assertions) {
         roots.push(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
     }
-    roots
-        .into_iter()
-        .map(|root| root.join("vendor").join(DIRECTORY).join(INSTALLER))
-        .find(|candidate| candidate.is_file())
-        .ok_or_else(|| format!("未找到 Quarbor 虚拟麦克风安装器：{INSTALLER}"))
+    for root in roots {
+        let Ok(canonical_root) = root.canonicalize() else {
+            continue;
+        };
+        let candidate = root.join("vendor").join(DIRECTORY).join(INSTALLER);
+        if candidate.is_file() && !crate::commands::driver::is_reparse_point(&candidate) {
+            if let Ok(canonical) = candidate.canonicalize() {
+                if canonical.starts_with(&canonical_root) {
+                    return Ok(canonical);
+                }
+            }
+        }
+    }
+    Err(format!("未找到 Quarbor 虚拟麦克风安装器：{INSTALLER}"))
 }
 
 fn invoke(exe: &Path, action: &str, log_path: Option<&Path>) -> Result<Reply, String> {
-    let output_path = std::env::temp_dir().join(format!(
-        "axonkey-vmic-{}-{}.json",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|error| format!("无法创建驱动结果文件名：{error}"))?
-            .as_nanos()
-    ));
-    let output = Command::new(exe)
-        .current_dir(exe.parent().unwrap())
+    if !matches!(action, "status" | "install" | "uninstall") {
+        return Err("不支持的 Quarbor 虚拟麦克风驱动操作。".into());
+    }
+    crate::commands::driver::verify_windows_authenticode(exe, true)?;
+    let exe_dir = exe
+        .parent()
+        .ok_or_else(|| "无法解析虚拟麦克风安装器目录。".to_string())?;
+
+    let temp_dir = std::env::temp_dir().join(format!("axonkey-vmic-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&temp_dir).map_err(|error| format!("无法创建驱动结果临时目录：{error}"))?;
+    if crate::commands::driver::is_reparse_point(&temp_dir) {
+        let _ = std::fs::remove_dir(&temp_dir);
+        return Err("拒绝使用符号链接或重解析点临时目录。".into());
+    }
+    let output_path = temp_dir.join("reply.json");
+
+    let output = match Command::new(exe)
+        .current_dir(exe_dir)
         .creation_flags(0x0800_0000)
         .arg(format!("--{action}"))
         .arg("--output")
         .arg(&output_path)
         .stdin(Stdio::null())
         .output()
-        .map_err(|error| format!("无法启动 Quarbor 虚拟麦克风安装器：{error}"))?;
-    let bytes = std::fs::read(&output_path);
-    let _ = std::fs::remove_file(&output_path);
+    {
+        Ok(output) => output,
+        Err(error) => {
+            let _ = std::fs::remove_dir_all(&temp_dir);
+            return Err(format!("无法启动 Quarbor 虚拟麦克风安装器：{error}"));
+        }
+    };
+    let bytes = if crate::commands::driver::is_reparse_point(&output_path) {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "refusing reparse point output file",
+        ))
+    } else {
+        std::fs::read(&output_path)
+    };
+    let _ = std::fs::remove_dir_all(&temp_dir);
     if let Some(path) = log_path {
+        if crate::commands::driver::is_reparse_point(path) {
+            return Err("拒绝向符号链接驱动日志写入。".into());
+        }
         std::fs::write(
             path,
             format!(

@@ -331,13 +331,36 @@ fn global_slot() -> &'static Mutex<Option<RunningSession>> {
     SLOT.get_or_init(|| Mutex::new(None))
 }
 
+/// Serializes session start/stop transitions so `worker.join()` is NEVER called
+/// while holding `global_slot()`.
+fn session_lifecycle_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn stop_global_session_locked() -> Result<bool, String> {
+    let existing = global_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    if let Some(mut session) = existing {
+        session.stop_and_join();
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
 pub(crate) fn start_global_session(
     target_id: String,
     instance_id: String,
     passthrough_standard_keys: bool,
     sink: Arc<dyn Fn(CaptureEvent) + Send + Sync>,
 ) -> Result<CaptureSessionStatus, String> {
-    stop_global_session()?;
+    let _lifecycle = session_lifecycle_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    stop_global_session_locked()?;
 
     let stop = Arc::new(AtomicBool::new(false));
     let initial_status = CaptureSessionStatus {
@@ -378,12 +401,15 @@ pub(crate) fn start_global_session(
 
     match ready_rx.recv_timeout(Duration::from_secs(6)) {
         Ok(Ok(status)) => {
-            let mut slot = global_slot().lock().unwrap();
-            *slot = Some(RunningSession {
-                stop,
-                shared,
-                worker: Some(worker),
-            });
+            let previous = {
+                let mut slot = global_slot().lock().unwrap_or_else(|e| e.into_inner());
+                slot.replace(RunningSession {
+                    stop,
+                    shared,
+                    worker: Some(worker),
+                })
+            };
+            drop(previous);
             Ok(status)
         }
         Ok(Err(error)) => {
@@ -393,24 +419,27 @@ pub(crate) fn start_global_session(
         }
         Err(_) => {
             stop.store(true, Ordering::Release);
-            let _ = worker.join();
+            // Detach cleanup onto a helper thread if underlying OS open() is slow to return,
+            // preventing the caller from hanging indefinitely past the 6s timeout.
+            let _ = thread::Builder::new()
+                .name("Axonkey Capture Timeout Reap".into())
+                .spawn(move || {
+                    let _ = worker.join();
+                });
             Err("连接输入采集通道超时，请确认设备在线并已唤醒。".into())
         }
     }
 }
 
 pub(crate) fn stop_global_session() -> Result<bool, String> {
-    let existing = global_slot().lock().unwrap().take();
-    if let Some(mut session) = existing {
-        session.stop_and_join();
-        Ok(true)
-    } else {
-        Ok(false)
-    }
+    let _lifecycle = session_lifecycle_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    stop_global_session_locked()
 }
 
 pub(crate) fn global_session_status() -> CaptureSessionStatus {
-    let slot = global_slot().lock().unwrap();
+    let slot = global_slot().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(session) = slot.as_ref() {
         if let Ok(guard) = session.shared.lock() {
             return guard.status.clone();
@@ -420,11 +449,11 @@ pub(crate) fn global_session_status() -> CaptureSessionStatus {
 }
 
 pub(crate) fn arm_global_key(input_id: Option<String>) -> Result<bool, String> {
-    let slot = global_slot().lock().unwrap();
+    let slot = global_slot().lock().unwrap_or_else(|e| e.into_inner());
     let session = slot
         .as_ref()
         .ok_or_else(|| "当前没有运行中的采集会话，请先开始采集。".to_string())?;
-    let mut guard = session.shared.lock().unwrap();
+    let mut guard = session.shared.lock().unwrap_or_else(|e| e.into_inner());
     if !guard.status.active {
         return Err("采集会话已断开，请重新开始采集。".into());
     }
@@ -444,7 +473,7 @@ pub(crate) fn set_global_live_preview_svg(svg_content: Option<String>) -> Result
         }
         _ => None,
     };
-    let slot = global_slot().lock().unwrap();
+    let slot = global_slot().lock().unwrap_or_else(|e| e.into_inner());
     let Some(session) = slot.as_ref() else {
         return if parsed.is_none() {
             Ok(false)
@@ -452,7 +481,7 @@ pub(crate) fn set_global_live_preview_svg(svg_content: Option<String>) -> Result
             Err("当前没有运行中的采集会话，请先开始采集。".to_string())
         };
     };
-    let mut guard = session.shared.lock().unwrap();
+    let mut guard = session.shared.lock().unwrap_or_else(|e| e.into_inner());
     guard.live_preview = parsed;
     Ok(true)
 }
@@ -550,10 +579,7 @@ fn open_transport(
         }
     }
 
-    #[cfg(not(target_os = "windows"))]
-    let _ = stop;
-
-    let reader = hid_fallback::HidCaptureReader::open(instance_id)?;
+    let reader = hid_fallback::HidCaptureReader::open(instance_id, stop)?;
     Ok((
         TransportReader::Hid(reader),
         "hidapi".into(),
@@ -603,11 +629,13 @@ fn run_session_worker(
 
     while !stop.load(Ordering::Acquire) {
         let now_ms = epoch.elapsed().as_millis() as u64;
+        let mut received_frame = false;
         match reader.poll_report(passthrough_standard_keys) {
             Ok(Some(bytes)) => {
+                received_frame = true;
                 let mut events_to_emit = Vec::new();
                 {
-                    let mut guard = shared.lock().unwrap();
+                    let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(outcome) = guard.sampler.push_frame(&bytes, now_ms) {
                         guard.status.frame_count = guard.sampler.frame_count();
                         if outcome.streaming_changed {
@@ -650,20 +678,23 @@ fn run_session_worker(
                     sink(event);
                 }
             }
-            Ok(None) => {
-                let timeout_sample = {
-                    let mut guard = shared.lock().unwrap();
-                    guard.sampler.poll_timeout(now_ms)
-                };
-                if let Some(sample) = timeout_sample {
-                    sink(CaptureEvent::KeyCaptured { sample });
-                }
-                thread::sleep(Duration::from_millis(4));
-            }
+            Ok(None) => {}
             Err(error) => {
                 disconnect_message = Some(error);
                 break;
             }
+        }
+        // Always evaluate pulse-key release timeout on every iteration so high-frequency
+        // streaming noise (e.g. IMU/gyro) can never starve the 450 ms pulse timeout.
+        let timeout_sample = {
+            let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+            guard.sampler.poll_timeout(now_ms)
+        };
+        if let Some(sample) = timeout_sample {
+            sink(CaptureEvent::KeyCaptured { sample });
+        }
+        if !received_frame {
+            thread::sleep(Duration::from_millis(4));
         }
     }
 
@@ -736,6 +767,8 @@ mod windows_pipe {
 
     const MAX_REPORT: usize = 65_536;
     const MAX_MESSAGE: usize = 66_048;
+    const MAX_OUTGOING_QUEUE: usize = 256;
+    const FRAME_TIMEOUT: Duration = Duration::from_secs(2);
     const UNIVERSAL_DRIVER_NAME: &str = "QuarborUniversalKeyboardDriver";
 
     #[derive(PartialEq, Eq)]
@@ -755,6 +788,7 @@ mod windows_pipe {
         frame: Box<[u8; MAX_MESSAGE + 4]>,
         offset: usize,
         target: usize,
+        partial_frame_since: Option<Instant>,
         max_payload: usize,
         next_request: u64,
         outgoing: VecDeque<(Vec<u8>, usize)>,
@@ -845,6 +879,7 @@ mod windows_pipe {
                 frame: Box::new([0; MAX_MESSAGE + 4]),
                 offset: 0,
                 target: 4,
+                partial_frame_since: None,
                 max_payload: MAX_MESSAGE,
                 next_request: 1,
                 outgoing: VecDeque::new(),
@@ -991,6 +1026,15 @@ mod windows_pipe {
         }
 
         fn enqueue(&mut self, body: proto::client_message::Body) -> io::Result<()> {
+            if self.outgoing.len() >= MAX_OUTGOING_QUEUE {
+                let _ = self.flush();
+                if self.outgoing.len() >= MAX_OUTGOING_QUEUE {
+                    return Err(io::Error::new(
+                        io::ErrorKind::WouldBlock,
+                        "Quarbor outgoing queue full",
+                    ));
+                }
+            }
             let request_id = self.next_request;
             self.next_request = self.next_request.saturating_add(1);
             let encoded = proto::ClientMessage {
@@ -1049,9 +1093,24 @@ mod windows_pipe {
                         ))
                     }
                     Ok(read) => {
+                        if self.offset == 0 {
+                            self.partial_frame_since = Some(Instant::now());
+                        }
                         self.offset += read;
                     }
-                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => return Ok(None),
+                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                        if self.offset > 0
+                            && self
+                                .partial_frame_since
+                                .is_some_and(|started| started.elapsed() >= FRAME_TIMEOUT)
+                        {
+                            return Err(io::Error::new(
+                                io::ErrorKind::TimedOut,
+                                "Quarbor partial frame read timed out",
+                            ));
+                        }
+                        return Ok(None);
+                    }
                     Err(err) => return Err(err),
                 }
                 if self.offset < self.target {
@@ -1074,6 +1133,7 @@ mod windows_pipe {
                 self.frame[..self.target].fill(0);
                 self.offset = 0;
                 self.target = 4;
+                self.partial_frame_since = None;
                 return Ok(Some(decoded));
             }
             Ok(None)
@@ -1145,7 +1205,15 @@ mod hid_fallback {
     }
 
     impl HidCaptureReader {
-        pub(super) fn open(instance_id: &str) -> Result<Self, String> {
+        pub(super) fn open(
+            instance_id: &str,
+            stop: &std::sync::atomic::AtomicBool,
+        ) -> Result<Self, String> {
+            use std::sync::atomic::Ordering;
+
+            if stop.load(Ordering::Acquire) {
+                return Err("采集已取消".into());
+            }
             let api =
                 hidapi::HidApi::new().map_err(|error| format!("无法初始化 HID 读取器：{error}"))?;
             let upper = instance_id.to_ascii_uppercase();
@@ -1157,6 +1225,9 @@ mod hid_fallback {
 
             let mut matched_paths = Vec::new();
             for info in api.device_list() {
+                if stop.load(Ordering::Acquire) {
+                    return Err("采集已取消".into());
+                }
                 let path_str = info.path().to_string_lossy();
                 let p_upper = path_str.to_ascii_uppercase();
                 let direct_match = p_upper == upper || p_upper.contains(&path_needle);
@@ -1172,6 +1243,9 @@ mod hid_fallback {
 
             let mut opened = Vec::new();
             for path in &matched_paths {
+                if stop.load(Ordering::Acquire) {
+                    return Err("采集已取消".into());
+                }
                 if let Ok(dev) = api.open_path(path) {
                     let _ = dev.set_blocking_mode(false);
                     opened.push(dev);

@@ -71,6 +71,7 @@ pub(crate) fn open_log_directory(app: tauri::AppHandle) -> Result<LogInfo, Strin
         };
         let output = std::process::Command::new("/usr/bin/open")
             .arg("-R")
+            .arg("--")
             .arg(reveal_target)
             .output()
             .map_err(|error| format!("Cannot open the Axonkey log directory: {error}"))?;
@@ -93,24 +94,56 @@ pub(crate) fn open_log_directory(app: tauri::AppHandle) -> Result<LogInfo, Strin
     Ok(info)
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn windows_settings_target(page: &str) -> Result<&'static str, String> {
+    match page {
+        "bluetooth" => Ok("ms-settings:bluetooth"),
+        "deviceManager" => Ok("devmgmt.msc"),
+        "sound" => Ok("ms-settings:sound"),
+        "services" => Ok("services.msc"),
+        _ => Err("Unsupported settings page".into()),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn shell_execute_open(target: &str, context: &str) -> Result<(), String> {
+    if target.is_empty() || target.chars().any(char::is_control) {
+        return Err(format!("{context}: invalid target"));
+    }
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(
+            window: *mut std::ffi::c_void,
+            operation: *const u16,
+            file: *const u16,
+            parameters: *const u16,
+            directory: *const u16,
+            show: i32,
+        ) -> isize;
+    }
+    let operation: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
+    let target_w: Vec<u16> = target.encode_utf16().chain(Some(0)).collect();
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            operation.as_ptr(),
+            target_w.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1,
+        )
+    };
+    if result <= 32 {
+        return Err(format!("{context} (system error {result})"));
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "windows")]
 fn open_windows_settings(page: String) -> Result<(), String> {
-    let target = match page.as_str() {
-        "bluetooth" => "ms-settings:bluetooth",
-        "deviceManager" => "devmgmt.msc",
-        "sound" => "ms-settings:sound",
-        "services" => "services.msc",
-        _ => return Err("Unsupported settings page".into()),
-    };
+    let target = windows_settings_target(&page)?;
     log::info!(target: "axonkey::runtime", "Opening Windows settings page: {page}");
-    std::process::Command::new("cmd")
-        .arg("/C")
-        .arg("start")
-        .arg("")
-        .arg(target)
-        .spawn()
-        .map_err(|error| format!("Cannot open Windows settings: {error}"))?;
-    Ok(())
+    shell_execute_open(target, "Cannot open Windows settings")
 }
 
 #[tauri::command]
@@ -135,6 +168,7 @@ pub(crate) fn open_system_settings(page: String) -> Result<(), String> {
             _ => return Err("Unsupported settings page".into()),
         };
         let output = std::process::Command::new("/usr/bin/open")
+            .arg("--")
             .arg(uri)
             .output()
             .map_err(|error| format!("Cannot open macOS System Settings: {error}"))?;
@@ -186,6 +220,7 @@ pub(crate) fn reveal_current_app() -> Result<(), String> {
         let target = reveal_target_for_executable(&executable);
         let output = std::process::Command::new("/usr/bin/open")
             .arg("-R")
+            .arg("--")
             .arg(target)
             .output()
             .map_err(|error| format!("Cannot reveal Axonkey in Finder: {error}"))?;
@@ -275,31 +310,29 @@ pub(crate) fn open_external_url(url: String) -> Result<(), String> {
     input_service::launch::open_website(&url)
 }
 
+fn resolve_external_page_url(page: &str, ticket: Option<&str>) -> Result<String, String> {
+    match page {
+        "github" => Ok("https://github.com/leowzz/axonkey".to_owned()),
+        "releases" => Ok("https://github.com/leowzz/axonkey/releases".to_owned()),
+        "console" => relay::console_url(ticket.unwrap_or("")),
+        _ => Err("Unsupported external page".into()),
+    }
+}
+
 #[tauri::command]
 pub(crate) fn open_external_page(page: String, ticket: Option<String>) -> Result<(), String> {
-    let url = match page.as_str() {
-        "github" => "https://github.com/leowzz/axonkey".to_owned(),
-        "releases" => "https://github.com/leowzz/axonkey/releases".to_owned(),
-        "console" => relay::console_url(ticket.as_deref().unwrap_or(""))?,
-        _ => return Err("Unsupported external page".into()),
-    };
+    let url = resolve_external_page_url(&page, ticket.as_deref())?;
     log::info!(target: "axonkey::runtime", "Opening external page: {page}");
 
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .arg("/C")
-            .arg("start")
-            .arg("")
-            .arg(url)
-            .spawn()
-            .map_err(|error| format!("Cannot open the external page: {error}"))?;
-        Ok(())
+        shell_execute_open(&url, "Cannot open the external page")
     }
 
     #[cfg(target_os = "macos")]
     {
-        let status = std::process::Command::new("open")
+        let status = std::process::Command::new("/usr/bin/open")
+            .arg("--")
             .arg(url)
             .status()
             .map_err(|error| format!("Cannot open the external page: {error}"))?;
@@ -403,4 +436,37 @@ pub(crate) async fn restart_app(app: tauri::AppHandle) -> Result<(), String> {
         move || restart_app.request_restart(),
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_only_whitelisted_windows_settings_and_external_pages() {
+        assert_eq!(
+            windows_settings_target("bluetooth").unwrap(),
+            "ms-settings:bluetooth"
+        );
+        assert_eq!(
+            windows_settings_target("deviceManager").unwrap(),
+            "devmgmt.msc"
+        );
+        assert_eq!(
+            windows_settings_target("sound").unwrap(),
+            "ms-settings:sound"
+        );
+        assert_eq!(windows_settings_target("services").unwrap(), "services.msc");
+        assert!(windows_settings_target("cmd.exe & calc").is_err());
+
+        assert_eq!(
+            resolve_external_page_url("github", None).unwrap(),
+            "https://github.com/leowzz/axonkey"
+        );
+        assert_eq!(
+            resolve_external_page_url("releases", None).unwrap(),
+            "https://github.com/leowzz/axonkey/releases"
+        );
+        assert!(resolve_external_page_url("evil", None).is_err());
+    }
 }

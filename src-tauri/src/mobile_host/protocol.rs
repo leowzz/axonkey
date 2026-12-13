@@ -1010,4 +1010,56 @@ mod version_compat_tests {
         assert_eq!(soft_desktop.severity, VersionCompatSeverity::Soft);
         assert_eq!(soft_desktop.target, VersionCompatTarget::Desktop);
     }
+
+    #[test]
+    fn binary_pointer_and_audio_parsers_reject_malformed_and_oversized_frames() {
+        // Valid AKP1 round-trip
+        let valid_ptr = encode_akp1_frame(Akp1PointerKind::GyroAbsolute, 3, 42, 999, 0.5, -0.25);
+        let parsed_ptr = parse_akp1_frame(&valid_ptr).expect("valid AKP1");
+        assert_eq!(parsed_ptr.kind, Akp1PointerKind::GyroAbsolute);
+        assert_eq!(parsed_ptr.input_generation, 3);
+        assert_eq!(parsed_ptr.seq, 42);
+
+        // Non-finite floats, bad magic, bad kind, bad length
+        assert!(parse_akp1_frame(&encode_akp1_frame(
+            Akp1PointerKind::TrackpadRelative,
+            1,
+            1,
+            0,
+            f32::NAN,
+            0.0
+        ))
+        .is_none());
+        assert!(parse_akp1_frame(&encode_akp1_frame(
+            Akp1PointerKind::TrackpadRelative,
+            1,
+            1,
+            0,
+            0.0,
+            f32::INFINITY
+        ))
+        .is_none());
+        let mut bad_kind = valid_ptr;
+        bad_kind[4] = 99;
+        assert!(parse_akp1_frame(&bad_kind).is_none());
+        assert!(parse_akp1_frame(&valid_ptr[..AKP1_FRAME_BYTES - 1]).is_none());
+
+        // Valid AKA1 round-trip
+        let valid_audio = encode_aka1_frame(2, 7, 160, &[100, -200, 300]);
+        let parsed_audio = parse_aka1_frame(&valid_audio).expect("valid AKA1");
+        assert_eq!(parsed_audio.stream_id, 7);
+        assert_eq!(parsed_audio.pcm_le_bytes.len(), 6);
+
+        // Zero stream_id, empty PCM, odd-byte PCM, oversized PCM, wrong format
+        assert!(parse_aka1_frame(&encode_aka1_frame(2, 0, 0, &[1, 2])).is_none());
+        assert!(parse_aka1_frame(&encode_aka1_frame(2, 1, 0, &[])).is_none());
+        let mut odd_audio = valid_audio.clone();
+        odd_audio.push(0xAA);
+        assert!(parse_aka1_frame(&odd_audio).is_none());
+        let huge_samples = vec![0i16; (MAX_AUDIO_PCM_BYTES / 2) + 1];
+        assert!(parse_aka1_frame(&encode_aka1_frame(2, 1, 0, &huge_samples)).is_none());
+        let mut bad_fmt = valid_audio;
+        bad_fmt[4] = 2;
+        assert!(parse_aka1_frame(&bad_fmt).is_none());
+    }
 }

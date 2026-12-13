@@ -1,12 +1,120 @@
 use super::NativeBehavior;
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
+use std::time::Duration;
 
 const MAX_WEBSITE_URL_BYTES: usize = 2048;
 const MAX_COMMAND_CHARS: usize = 4096;
 const MAX_HTTP_HEADERS: usize = 16;
 const MAX_HTTP_HEADER_VALUE_BYTES: usize = 2048;
 const MAX_HTTP_BODY_CHARS: usize = 16_384;
+const MAX_CONCURRENT_COMMANDS: usize = 4;
+#[cfg(not(test))]
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_COMMAND_OUTPUT_BYTES: usize = 64 * 1024;
+
+static ACTIVE_COMMANDS: AtomicUsize = AtomicUsize::new(0);
+static HTTP_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+
+const BLOCKED_OPEN_PATH_EXTENSIONS: &[&str] = &[
+    "exe", "com", "bat", "cmd", "ps1", "psm1", "psd1", "vbs", "vbe", "js", "jse", "hta", "scr",
+    "msi", "msp", "mst", "lnk", "cpl", "pif", "wsf", "wsh", "msc", "reg", "url", "scf", "jar",
+    "app", "command", "sh",
+];
+
+fn is_unc_or_device_path(value: &str) -> bool {
+    value.starts_with(r"\\") || value.starts_with("//") || value.starts_with(r"\??\")
+}
+
+fn normalized_extension_for_blocklist(path: &Path) -> Option<String> {
+    let file_name = path.file_name()?.to_str()?;
+    // Windows strips trailing dots and spaces when resolving extensions.
+    let trimmed = file_name.trim_end_matches(['.', ' ']);
+    let dot = trimmed.rfind('.')?;
+    let ext = &trimmed[dot + 1..];
+    if ext.is_empty() {
+        None
+    } else {
+        Some(ext.to_ascii_lowercase())
+    }
+}
+
+fn is_blocked_open_path(path: &Path) -> bool {
+    let Some(ext) = normalized_extension_for_blocklist(path) else {
+        return false;
+    };
+    if !BLOCKED_OPEN_PATH_EXTENSIONS.contains(&ext.as_str()) {
+        return false;
+    }
+    // Plain directories (other than macOS .app bundles) are not executed by ShellExecute/open.
+    !path.is_dir() || ext == "app"
+}
+
+fn try_acquire_command_slot(counter: &AtomicUsize, limit: usize) -> bool {
+    let mut current = counter.load(Ordering::Acquire);
+    while current < limit {
+        match counter.compare_exchange_weak(
+            current,
+            current + 1,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => return true,
+            Err(observed) => current = observed,
+        }
+    }
+    false
+}
+
+struct CommandSlotGuard<'a>(&'a AtomicUsize);
+
+impl Drop for CommandSlotGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn read_bounded_output<R: std::io::Read>(mut reader: R, limit: usize) -> (Vec<u8>, bool) {
+    let mut captured = Vec::new();
+    let mut truncated = false;
+    let mut buf = [0u8; 4096];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                if captured.len() < limit {
+                    let take = (limit - captured.len()).min(n);
+                    captured.extend_from_slice(&buf[..take]);
+                    if take < n {
+                        truncated = true;
+                    }
+                } else {
+                    truncated = true;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    (captured, truncated)
+}
+
+fn build_http_client() -> Result<reqwest::Client, String> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|error| format!("HTTP client initialization failed: {error}"))
+}
+
+fn shared_http_client() -> Result<&'static reqwest::Client, &'static str> {
+    HTTP_CLIENT
+        .get_or_init(build_http_client)
+        .as_ref()
+        .map_err(String::as_str)
+}
 
 fn website_target(value: &str) -> Result<String, String> {
     if value.is_empty() || value.len() > MAX_WEBSITE_URL_BYTES {
@@ -35,13 +143,20 @@ pub(crate) fn open_website(url: &str) -> Result<(), String> {
 }
 
 fn path_target(value: &str) -> Result<String, String> {
-    if value.chars().any(char::is_control) || !Path::new(value).is_absolute() {
+    if value.chars().any(char::is_control)
+        || is_unc_or_device_path(value)
+        || !Path::new(value).is_absolute()
+    {
         return Err(
-            "File or folder path must be an absolute path without control characters".into(),
+            "File or folder path must be a local absolute path without control characters".into(),
         );
     }
-    if !Path::new(value).exists() {
+    let path = Path::new(value);
+    if !path.exists() {
         return Err("File or folder does not exist".into());
+    }
+    if is_blocked_open_path(path) {
+        return Err("Opening executable or script files via OpenPath is not allowed".into());
     }
     Ok(value.to_owned())
 }
@@ -49,6 +164,9 @@ fn path_target(value: &str) -> Result<String, String> {
 fn application_target(value: &str) -> Result<String, String> {
     if value.chars().any(char::is_control) {
         return Err("Application path contains control characters".into());
+    }
+    if is_unc_or_device_path(value) {
+        return Err("Application path cannot use UNC or device path prefixes".into());
     }
     let path = Path::new(value);
     if !path.is_absolute() {
@@ -87,9 +205,13 @@ fn command_target(
         .filter(|dir| !dir.is_empty())
     {
         Some(dir) => {
-            if dir.chars().any(char::is_control) || !Path::new(dir).is_absolute() {
+            if dir.chars().any(char::is_control)
+                || is_unc_or_device_path(dir)
+                || !Path::new(dir).is_absolute()
+            {
                 return Err(
-                    "Working directory must be an absolute path without control characters".into(),
+                    "Working directory must be a local absolute path without control characters"
+                        .into(),
                 );
             }
             if !Path::new(dir).is_dir() {
@@ -228,9 +350,13 @@ pub(super) fn execute(behavior: &NativeBehavior) {
 
 #[cfg(not(test))]
 fn dispatch_command(command: String, working_directory: Option<String>) -> Result<(), String> {
-    std::thread::Builder::new()
+    if !try_acquire_command_slot(&ACTIVE_COMMANDS, MAX_CONCURRENT_COMMANDS) {
+        return Err("Too many concurrent commands running".into());
+    }
+    let spawn_result = std::thread::Builder::new()
         .name("axonkey-cmd".into())
         .spawn(move || {
+            let _slot = CommandSlotGuard(&ACTIVE_COMMANDS);
             #[cfg(target_os = "macos")]
             let mut process = {
                 let mut cmd = std::process::Command::new("/bin/zsh");
@@ -264,35 +390,88 @@ fn dispatch_command(command: String, working_directory: Option<String>) -> Resul
             }
             #[cfg(any(target_os = "windows", target_os = "macos"))]
             {
-                process.stdin(std::process::Stdio::null());
+                process
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped());
                 if let Some(dir) = working_directory {
                     process.current_dir(dir);
                 }
-                match process.output() {
-                    Ok(output) if output.status.success() => {
-                        log::info!(target: "axonkey::input", "Mapped command finished cleanly");
-                    }
-                    Ok(output) => {
-                        let stderr = String::from_utf8_lossy(&output.stderr);
-                        let snippet: String = stderr.trim().chars().take(240).collect();
-                        log::warn!(
-                            target: "axonkey::input",
-                            "Mapped command exited with {:?}: {snippet}",
-                            output.status.code()
-                        );
-                    }
+                let mut child = match process.spawn() {
+                    Ok(child) => child,
                     Err(error) => {
                         log::warn!(target: "axonkey::input", "Mapped command failed to spawn: {error}");
+                        return;
+                    }
+                };
+                let stdout_handle = child.stdout.take().map(|out| {
+                    std::thread::spawn(move || read_bounded_output(out, MAX_COMMAND_OUTPUT_BYTES))
+                });
+                let stderr_handle = child.stderr.take().map(|err| {
+                    std::thread::spawn(move || read_bounded_output(err, MAX_COMMAND_OUTPUT_BYTES))
+                });
+
+                let started = std::time::Instant::now();
+                let mut timed_out = false;
+                let status = loop {
+                    match child.try_wait() {
+                        Ok(Some(status)) => break Some(status),
+                        Ok(None) => {
+                            if started.elapsed() >= COMMAND_TIMEOUT {
+                                timed_out = true;
+                                let _ = child.kill();
+                                break child.wait().ok();
+                            }
+                            std::thread::sleep(Duration::from_millis(25));
+                        }
+                        Err(error) => {
+                            log::warn!(target: "axonkey::input", "Mapped command wait error: {error}");
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            break None;
+                        }
+                    }
+                };
+
+                let _ = stdout_handle.and_then(|handle| handle.join().ok());
+                let (stderr_bytes, stderr_truncated) = stderr_handle
+                    .and_then(|handle| handle.join().ok())
+                    .unwrap_or_default();
+
+                if timed_out {
+                    log::warn!(
+                        target: "axonkey::input",
+                        "Mapped command timed out after {}s and was terminated",
+                        COMMAND_TIMEOUT.as_secs()
+                    );
+                } else if let Some(status) = status {
+                    if status.success() {
+                        log::info!(target: "axonkey::input", "Mapped command finished cleanly");
+                    } else {
+                        let stderr = String::from_utf8_lossy(&stderr_bytes);
+                        let snippet: String = stderr.trim().chars().take(240).collect();
+                        let suffix = if stderr_truncated { " [truncated]" } else { "" };
+                        log::warn!(
+                            target: "axonkey::input",
+                            "Mapped command exited with {:?}: {snippet}{suffix}",
+                            status.code()
+                        );
                     }
                 }
             }
-        })
-        .map(|_| ())
-        .map_err(|error| format!("Failed to spawn command worker: {error}"))
+        });
+    match spawn_result {
+        Ok(_) => Ok(()),
+        Err(error) => {
+            ACTIVE_COMMANDS.fetch_sub(1, Ordering::AcqRel);
+            Err(format!("Failed to spawn command worker: {error}"))
+        }
+    }
 }
 
 #[cfg(not(test))]
 fn dispatch_http_request(prepared: PreparedHttpRequest) -> Result<(), String> {
+    let client = shared_http_client().map_err(str::to_owned)?;
     tauri::async_runtime::spawn(async move {
         let safe_url = prepared
             .url
@@ -300,13 +479,6 @@ fn dispatch_http_request(prepared: PreparedHttpRequest) -> Result<(), String> {
             .next()
             .unwrap_or(&prepared.url)
             .to_owned();
-        let Ok(client) = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(10))
-            .build()
-        else {
-            log::warn!(target: "axonkey::input", "Mapped HTTP client initialization failed");
-            return;
-        };
         let mut request = client
             .request(prepared.method, &prepared.url)
             .headers(prepared.headers);
@@ -322,9 +494,10 @@ fn dispatch_http_request(prepared: PreparedHttpRequest) -> Result<(), String> {
                 );
             }
             Err(error) => {
+                let redacted = error.without_url();
                 log::warn!(
                     target: "axonkey::input",
-                    "Mapped HTTP request failed: url={safe_url}, error={error}"
+                    "Mapped HTTP request failed: url={safe_url}, error={redacted}"
                 );
             }
         }
@@ -334,6 +507,9 @@ fn dispatch_http_request(prepared: PreparedHttpRequest) -> Result<(), String> {
 
 #[cfg(all(target_os = "windows", not(test)))]
 fn open_target(target: &str, application: bool) -> Result<(), String> {
+    if is_unc_or_device_path(target) {
+        return Err("UNC and device paths are not allowed".into());
+    }
     use std::{ffi::c_void, os::windows::ffi::OsStrExt};
     #[link(name = "shell32")]
     extern "system" {
@@ -394,6 +570,9 @@ fn open_target(target: &str, application: bool) -> Result<(), String> {
 
 #[cfg(all(target_os = "macos", not(test)))]
 fn open_target(target: &str, _application: bool) -> Result<(), String> {
+    if is_unc_or_device_path(target) {
+        return Err("UNC and device paths are not allowed".into());
+    }
     let output = std::process::Command::new("/usr/bin/open")
         .arg("--")
         .arg(target)
@@ -422,6 +601,9 @@ thread_local! {
 
 #[cfg(test)]
 fn open_target(target: &str, application: bool) -> Result<(), String> {
+    if is_unc_or_device_path(target) {
+        return Err("UNC and device paths are not allowed".into());
+    }
     OPENED_TARGETS.with(|targets| targets.borrow_mut().push((target.into(), application)));
     Ok(())
 }
@@ -681,5 +863,91 @@ mod tests {
             http_request_target("POST", "https://example.com", None, Some(&oversized_body))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn rejects_unc_device_paths_and_executable_open_path_extensions() {
+        for unc in [
+            r"\\attacker\share\payload.txt",
+            r"\\?\C:\Windows\System32\calc.exe",
+            r"\\.\pipe\demo",
+            "//attacker/share/payload.txt",
+            r"\??\C:\Windows\notepad.exe",
+        ] {
+            assert!(is_unc_or_device_path(unc), "expected UNC reject: {unc}");
+            assert!(path_target(unc).is_err(), "path_target should reject {unc}");
+            assert!(
+                application_target(unc).is_err(),
+                "application_target should reject {unc}"
+            );
+            assert!(
+                command_target("echo ok", Some(unc)).is_err(),
+                "command_target cwd should reject {unc}"
+            );
+            assert!(
+                open_target(unc, false).is_err(),
+                "open_target should reject {unc}"
+            );
+        }
+
+        let dir = std::env::temp_dir().join(format!("axonkey-sec-openpath-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for filename in [
+            "run.exe",
+            "RUN.EXE",
+            "script.bat",
+            "script.CMD",
+            "task.ps1",
+            "hook.vbs",
+            "hook.js",
+            "drop.hta",
+            "screen.scr",
+            "pkg.msi",
+            "link.lnk",
+            "panel.cpl",
+            "tool.com",
+        ] {
+            let candidate = dir.join(filename);
+            std::fs::write(&candidate, b"dummy").unwrap();
+            assert!(
+                path_target(candidate.to_str().unwrap()).is_err(),
+                "OpenPath must reject executable/script {filename}"
+            );
+        }
+        let doc = dir.join("notes.md");
+        std::fs::write(&doc, b"# safe").unwrap();
+        assert!(path_target(doc.to_str().unwrap()).is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn command_concurrency_limit_and_bounded_output_reader_work() {
+        let counter = AtomicUsize::new(0);
+        for _ in 0..MAX_CONCURRENT_COMMANDS {
+            assert!(try_acquire_command_slot(&counter, MAX_CONCURRENT_COMMANDS));
+        }
+        assert!(!try_acquire_command_slot(&counter, MAX_CONCURRENT_COMMANDS));
+        {
+            let _guard = CommandSlotGuard(&counter);
+        }
+        assert_eq!(counter.load(Ordering::Acquire), MAX_CONCURRENT_COMMANDS - 1);
+        assert!(try_acquire_command_slot(&counter, MAX_CONCURRENT_COMMANDS));
+
+        let payload = vec![b'x'; MAX_COMMAND_OUTPUT_BYTES + 1024];
+        let (captured, truncated) =
+            read_bounded_output(std::io::Cursor::new(payload), MAX_COMMAND_OUTPUT_BYTES);
+        assert_eq!(captured.len(), MAX_COMMAND_OUTPUT_BYTES);
+        assert!(truncated);
+
+        let small = b"hello".to_vec();
+        let (captured_small, truncated_small) =
+            read_bounded_output(std::io::Cursor::new(small), MAX_COMMAND_OUTPUT_BYTES);
+        assert_eq!(captured_small, b"hello");
+        assert!(!truncated_small);
+
+        let client_a = shared_http_client().expect("shared http client");
+        let client_b = shared_http_client().expect("shared http client reuse");
+        assert!(std::ptr::eq(client_a, client_b));
     }
 }

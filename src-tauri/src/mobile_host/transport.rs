@@ -10,15 +10,51 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Semaphore};
 use tokio_rustls::TlsAcceptor;
-use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
-use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
 
+const MAX_CONCURRENT_CONNECTIONS: usize = 16;
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub type SnapshotProvider =
     Arc<dyn Fn() -> Option<crate::input_service::managed::Snapshot> + Send + Sync>;
+
+fn reject_ws_handshake(status: StatusCode, body: &'static str) -> ErrorResponse {
+    tokio_tungstenite::tungstenite::http::Response::builder()
+        .status(status)
+        .body(Some(body.to_owned()))
+        .unwrap_or_else(|_| ErrorResponse::new(Some(body.to_owned())))
+}
+
+/// Validates WebSocket upgrade headers against CSWSH (`Origin`) and subprotocol rules.
+/// Native mobile clients do not send an `Origin` header; browser-originated cross-site upgrades
+/// are rejected. If `Sec-WebSocket-Protocol` is offered, it must include `MOBILE_SUBPROTOCOL`.
+fn validate_ws_handshake(req: &Request) -> Result<Option<HeaderValue>, ErrorResponse> {
+    if req.headers().contains_key("Origin") {
+        return Err(reject_ws_handshake(
+            StatusCode::FORBIDDEN,
+            "Cross-origin WebSocket connections are not allowed",
+        ));
+    }
+    if let Some(proto_header) = req.headers().get("Sec-WebSocket-Protocol") {
+        let offered = proto_header.to_str().unwrap_or("");
+        let matches = offered
+            .split(',')
+            .any(|p| p.trim().eq_ignore_ascii_case(MOBILE_SUBPROTOCOL));
+        if !matches {
+            return Err(reject_ws_handshake(
+                StatusCode::BAD_REQUEST,
+                "Unsupported WebSocket subprotocol",
+            ));
+        }
+        return Ok(Some(HeaderValue::from_static(MOBILE_SUBPROTOCOL)));
+    }
+    Ok(None)
+}
 
 pub async fn run_wss_server<B: MobileInputBackend + 'static>(
     listener: TcpListener,
@@ -27,15 +63,22 @@ pub async fn run_wss_server<B: MobileInputBackend + 'static>(
     snapshot_provider: Arc<Mutex<Option<SnapshotProvider>>>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
+    let conn_semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
     let mut tick_interval = tokio::time::interval(Duration::from_millis(DEFAULT_TICK_INTERVAL_MS));
     let mut last_fg_gen: u64 = 0;
     let mut last_synced_sig: Option<(String, u64, String, i16)> = None;
+    let host_id = coordinator
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .host_id()
+        .to_owned();
 
     loop {
         if *shutdown_rx.borrow() {
             if let Ok(mut guard) = coordinator.lock() {
                 guard.revoke_active_session("host_shutdown");
             }
+            super::discovery::clear_host_gate(&host_id);
             break;
         }
         tokio::select! {
@@ -44,6 +87,7 @@ pub async fn run_wss_server<B: MobileInputBackend + 'static>(
                     if let Ok(mut guard) = coordinator.lock() {
                         guard.revoke_active_session("host_shutdown");
                     }
+                    super::discovery::clear_host_gate(&host_id);
                     break;
                 }
             }
@@ -56,6 +100,7 @@ pub async fn run_wss_server<B: MobileInputBackend + 'static>(
                 let maybe_dev_snapshot = provider.and_then(|f| f());
 
                 let mut parsed_sync = None;
+                let mut mobile_enabled_state: Option<bool> = None;
                 if let Some(ref snap) = maybe_dev_snapshot {
                     if let Some(instance) = snap
                         .store
@@ -63,6 +108,7 @@ pub async fn run_wss_server<B: MobileInputBackend + 'static>(
                         .iter()
                         .find(|i| i.kind == "axonkeyMobile" && i.enabled)
                     {
+                        mobile_enabled_state = Some(true);
                         let active_id = snap
                             .runtime
                             .get(&instance.id)
@@ -103,6 +149,7 @@ pub async fn run_wss_server<B: MobileInputBackend + 'static>(
                             }
                         }
                     } else {
+                        mobile_enabled_state = Some(false);
                         last_synced_sig = None;
                     }
                 }
@@ -123,15 +170,31 @@ pub async fn run_wss_server<B: MobileInputBackend + 'static>(
                             &behaviors,
                         );
                     }
+                    if let Some(mobile_enabled) = mobile_enabled_state {
+                        super::discovery::update_host_gate(
+                            guard.host_id(),
+                            mobile_enabled,
+                            guard.active_pairing_expiry(),
+                        );
+                    }
                     guard.tick(Instant::now());
                 }
             }
             accepted = listener.accept() => {
                 match accepted {
                     Ok((stream, peer_addr)) => {
+                        let Ok(permit) = Arc::clone(&conn_semaphore).try_acquire_owned() else {
+                            log::warn!(
+                                target: "axonkey::mobile",
+                                "Mobile WSS connection cap ({MAX_CONCURRENT_CONNECTIONS}) reached; rejecting {peer_addr}"
+                            );
+                            drop(stream);
+                            continue;
+                        };
                         let acceptor = acceptor.clone();
                         let coord = Arc::clone(&coordinator);
                         tokio::spawn(async move {
+                            let _permit = permit;
                             handle_connection(stream, peer_addr, acceptor, coord).await;
                         });
                     }
@@ -151,10 +214,14 @@ async fn handle_connection<B: MobileInputBackend + 'static>(
     coordinator: Arc<Mutex<MobileCoordinator<B>>>,
 ) {
     let _ = stream.set_nodelay(true);
-    let tls_stream = match acceptor.accept(stream).await {
-        Ok(s) => s,
-        Err(err) => {
+    let tls_stream = match tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
+        Ok(Ok(s)) => s,
+        Ok(Err(err)) => {
             log::debug!(target: "axonkey::mobile", "TLS handshake failed from {peer_addr}: {err}");
+            return;
+        }
+        Err(_) => {
+            log::debug!(target: "axonkey::mobile", "TLS handshake timed out from {peer_addr}");
             return;
         }
     };
@@ -163,32 +230,29 @@ async fn handle_connection<B: MobileInputBackend + 'static>(
     ws_config.max_message_size = Some(MAX_WS_FRAME_BYTES);
     ws_config.max_frame_size = Some(MAX_WS_FRAME_BYTES);
 
-    let ws_stream = match tokio_tungstenite::accept_hdr_async_with_config(
-        tls_stream,
-        |req: &Request, mut resp: Response| {
-            let offered = req
-                .headers()
-                .get("Sec-WebSocket-Protocol")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("");
-            let matches = offered
-                .split(',')
-                .any(|p| p.trim().eq_ignore_ascii_case(MOBILE_SUBPROTOCOL));
-            if matches {
-                resp.headers_mut().insert(
-                    "Sec-WebSocket-Protocol",
-                    HeaderValue::from_static(MOBILE_SUBPROTOCOL),
-                );
-            }
-            Ok(resp)
-        },
-        Some(ws_config),
+    let ws_stream = match tokio::time::timeout(
+        HANDSHAKE_TIMEOUT,
+        tokio_tungstenite::accept_hdr_async_with_config(
+            tls_stream,
+            |req: &Request, mut resp: Response| {
+                let selected_proto = validate_ws_handshake(req)?;
+                if let Some(proto) = selected_proto {
+                    resp.headers_mut().insert("Sec-WebSocket-Protocol", proto);
+                }
+                Ok(resp)
+            },
+            Some(ws_config),
+        ),
     )
     .await
     {
-        Ok(ws) => ws,
-        Err(err) => {
+        Ok(Ok(ws)) => ws,
+        Ok(Err(err)) => {
             log::debug!(target: "axonkey::mobile", "WS upgrade failed from {peer_addr}: {err}");
+            return;
+        }
+        Err(_) => {
+            log::debug!(target: "axonkey::mobile", "WS upgrade timed out from {peer_addr}");
             return;
         }
     };
@@ -284,7 +348,12 @@ async fn handle_connection<B: MobileInputBackend + 'static>(
                     let reply = coordinator
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .handle_pair_request_with_handshake(&pair_token, &device_name, &hs);
+                        .handle_pair_request_from_peer(
+                            &pair_token,
+                            &device_name,
+                            &hs,
+                            Some(peer_addr.ip()),
+                        );
                     let _ = out_tx.send(reply).await;
                 }
                 ClientMessage::ClientAuth {
@@ -375,4 +444,54 @@ async fn handle_connection<B: MobileInputBackend + 'static>(
     }
     drop(out_tx);
     let _ = writer.await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio_tungstenite::tungstenite::http::Request as HttpRequest;
+
+    fn make_req(origin: Option<&str>, subprotocol: Option<&str>) -> Request {
+        let mut builder = HttpRequest::builder().uri("/ws");
+        if let Some(o) = origin {
+            builder = builder.header("Origin", o);
+        }
+        if let Some(p) = subprotocol {
+            builder = builder.header("Sec-WebSocket-Protocol", p);
+        }
+        builder.body(()).unwrap()
+    }
+
+    #[test]
+    fn ws_handshake_rejects_browser_origins_and_unknown_subprotocols() {
+        // Cross-site browser Origin must be rejected with 403.
+        let evil = make_req(Some("https://evil.example"), Some(MOBILE_SUBPROTOCOL));
+        let err = validate_ws_handshake(&evil).unwrap_err();
+        assert_eq!(err.status(), StatusCode::FORBIDDEN);
+
+        // Even localhost Origin from browser page is rejected for native mobile endpoint.
+        let browser_local = make_req(Some("http://localhost:5173"), Some(MOBILE_SUBPROTOCOL));
+        assert_eq!(
+            validate_ws_handshake(&browser_local).unwrap_err().status(),
+            StatusCode::FORBIDDEN
+        );
+
+        // Unknown subprotocol must be rejected with 400.
+        let bad_proto = make_req(None, Some("unknown.proto/9"));
+        assert_eq!(
+            validate_ws_handshake(&bad_proto).unwrap_err().status(),
+            StatusCode::BAD_REQUEST
+        );
+
+        // Matching subprotocol (even among comma-separated list) is accepted and echoed.
+        let valid_proto = make_req(None, Some("legacy/0, axonkey.mobile/1"));
+        assert_eq!(
+            validate_ws_handshake(&valid_proto).unwrap(),
+            Some(HeaderValue::from_static(MOBILE_SUBPROTOCOL))
+        );
+
+        // Native client omitting Sec-WebSocket-Protocol and Origin stays compatible.
+        let no_proto = make_req(None, None);
+        assert_eq!(validate_ws_handshake(&no_proto).unwrap(), None);
+    }
 }

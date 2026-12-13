@@ -477,8 +477,8 @@ fn inspect_svg(svg: &str) -> Result<ParsedDraftInternal, String> {
                 let qname = String::from_utf8_lossy(el.name().as_ref()).into_owned();
                 let local = local_name(&qname);
                 let attrs_ordered = ordered_attributes(&el)?;
+                check_safe_element(&local, &attrs_ordered)?;
                 let attrs: BTreeMap<String, String> = attrs_ordered.iter().cloned().collect();
-                check_safe_element(&local, &attrs)?;
 
                 if let Some(id) = attrs.get("id") {
                     out.svg_ids.insert(id.clone());
@@ -509,8 +509,8 @@ fn inspect_svg(svg: &str) -> Result<ParsedDraftInternal, String> {
                 let qname = String::from_utf8_lossy(el.name().as_ref()).into_owned();
                 let local = local_name(&qname);
                 let attrs_ordered = ordered_attributes(&el)?;
+                check_safe_element(&local, &attrs_ordered)?;
                 let attrs: BTreeMap<String, String> = attrs_ordered.iter().cloned().collect();
-                check_safe_element(&local, &attrs)?;
 
                 if let Some(id) = attrs.get("id") {
                     out.svg_ids.insert(id.clone());
@@ -686,15 +686,85 @@ fn collect_hotzone_fallback(
     }
 }
 
-fn check_safe_element(local: &str, attrs: &BTreeMap<String, String>) -> Result<(), String> {
-    if local.eq_ignore_ascii_case("script") {
-        return Err("SVG 中禁止包含 <script> 元素。".into());
+fn check_safe_element(local: &str, attrs: &[(String, String)]) -> Result<(), String> {
+    if matches!(
+        local.to_ascii_lowercase().as_str(),
+        "script"
+            | "foreignobject"
+            | "style"
+            | "handler"
+            | "iframe"
+            | "object"
+            | "embed"
+            | "applet"
+            | "audio"
+            | "video"
+            | "canvas"
+            | "link"
+            | "meta"
+            | "base"
+            | "animate"
+            | "animatemotion"
+            | "animatetransform"
+            | "set"
+            | "mpath"
+            | "a"
+            | "feimage"
+    ) {
+        return Err(format!("SVG 中禁止包含 <{local}> 元素。"));
     }
-    if attrs
-        .keys()
-        .any(|key| key.to_ascii_lowercase().starts_with("on"))
-    {
-        return Err("SVG 中禁止包含事件处理属性。".into());
+
+    let mut seen_lower_keys: BTreeSet<String> = BTreeSet::new();
+    for (key, value) in attrs {
+        let lower_key = key.to_ascii_lowercase();
+        if !seen_lower_keys.insert(lower_key.clone()) {
+            return Err(format!("SVG 中禁止包含重复属性：{key}。"));
+        }
+        let attr_local = lower_key.rsplit(':').next().unwrap_or(&lower_key);
+        if lower_key.starts_with("on") || attr_local.starts_with("on") {
+            return Err("SVG 中禁止包含事件处理属性。".into());
+        }
+        if matches!(attr_local, "href" | "src") {
+            let trimmed = value.trim();
+            if !trimmed.starts_with('#')
+                || trimmed.len() <= 1
+                || trimmed
+                    .chars()
+                    .any(|ch| ch.is_whitespace() || ch.is_control())
+            {
+                return Err(format!(
+                    "SVG 属性 {key} 仅允许引用文档内部 #id，禁止外部或脚本 URI。"
+                ));
+            }
+        }
+        let compact_lower: String = value
+            .chars()
+            .filter(|ch| !ch.is_ascii_whitespace() && !ch.is_control())
+            .map(|ch| ch.to_ascii_lowercase())
+            .collect();
+        if compact_lower.contains("javascript:")
+            || compact_lower.contains("vbscript:")
+            || compact_lower.contains("data:text/html")
+        {
+            return Err(format!("SVG 属性 {key} 包含禁止的脚本或 HTML URI。"));
+        }
+        if attr_local == "style" {
+            if value.contains('\\') {
+                return Err("SVG style 属性中禁止使用反斜杠转义。".into());
+            }
+            if compact_lower.contains("@import") || compact_lower.contains("expression(") {
+                return Err("SVG style 属性包含禁止的 CSS 规则。".into());
+            }
+            let mut rest = compact_lower.as_str();
+            while let Some(pos) = rest.find("url(") {
+                let after = &rest[pos + 4..];
+                let inner = after.trim_start_matches(['"', '\'']);
+                if !inner.starts_with('#') {
+                    return Err("SVG style 属性中的 url() 仅允许引用文档内部 #id。".into());
+                }
+                rest = after;
+            }
+        }
     }
     Ok(())
 }
@@ -1369,6 +1439,142 @@ fn render_metadata_xml(
     Ok(xml)
 }
 
+/// Scans an XML/SVG slice for the closing `>` of the opening tag starting at `start`,
+/// skipping single- and double-quoted attribute values so `>` inside attributes never
+/// truncates the tag.
+fn find_tag_end(xml: &str, start: usize) -> Option<usize> {
+    let bytes = xml.as_bytes();
+    let mut i = start;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(q) => {
+                if b == q {
+                    quote = None;
+                }
+            }
+            None => match b {
+                b'"' | b'\'' => quote = Some(b),
+                b'>' => return Some(i),
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    None
+}
+
+fn tag_name_matches(xml: &str, name_start: usize, expected: &str) -> bool {
+    let Some(rest) = xml.get(name_start..) else {
+        return false;
+    };
+    if rest.len() < expected.len() {
+        return false;
+    }
+    let Some(prefix) = rest.get(..expected.len()) else {
+        return false;
+    };
+    if !prefix.eq_ignore_ascii_case(expected) {
+        return false;
+    }
+    match rest.as_bytes().get(expected.len()) {
+        None => true,
+        Some(&next) => next.is_ascii_whitespace() || matches!(next, b'>' | b'/'),
+    }
+}
+
+/// Finds the byte span `(open_start, open_end_inclusive, is_self_closing)` of the first
+/// real top-level `<tag ...>` skipping XML comments (`<!--...-->`), processing instructions
+/// (`<?...?>`), and CDATA sections (`<![CDATA[...]]>`).
+fn find_element_open_tag(xml: &str, from: usize, tag: &str) -> Option<(usize, usize, bool)> {
+    let bytes = xml.as_bytes();
+    let mut i = from;
+    while i < bytes.len() {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        let rest = &xml[i..];
+        if rest.starts_with("<!--") {
+            let end = rest.find("-->")?;
+            i += end + 3;
+            continue;
+        }
+        if rest.starts_with("<![CDATA[") {
+            let end = rest.find("]]>")?;
+            i += end + 3;
+            continue;
+        }
+        if rest.starts_with("<?") {
+            let end = rest.find("?>")?;
+            i += end + 2;
+            continue;
+        }
+        if rest.starts_with("<!") {
+            let end = find_tag_end(xml, i + 2)?;
+            i = end + 1;
+            continue;
+        }
+        if tag_name_matches(xml, i + 1, tag) {
+            let end = find_tag_end(xml, i + 1 + tag.len())?;
+            let raw = &xml[i..=end];
+            let is_self_closing = raw.trim_end().ends_with("/>");
+            return Some((i, end, is_self_closing));
+        }
+        let end = find_tag_end(xml, i + 1)?;
+        i = end + 1;
+    }
+    None
+}
+
+/// Finds the matching `</tag>` closing tag span `(close_start, close_end_inclusive)`
+/// starting from `from`, skipping comments/CDATA/PIs and respecting nested same-name tags.
+fn find_matching_close_tag(xml: &str, from: usize, tag: &str) -> Option<(usize, usize)> {
+    let bytes = xml.as_bytes();
+    let mut i = from;
+    let mut depth = 1usize;
+    while i < bytes.len() {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        let rest = &xml[i..];
+        if rest.starts_with("<!--") {
+            let end = rest.find("-->")?;
+            i += end + 3;
+            continue;
+        }
+        if rest.starts_with("<![CDATA[") {
+            let end = rest.find("]]>")?;
+            i += end + 3;
+            continue;
+        }
+        if rest.starts_with("<?") {
+            let end = rest.find("?>")?;
+            i += end + 2;
+            continue;
+        }
+        if rest.starts_with("</") {
+            let end = find_tag_end(xml, i + 2)?;
+            if tag_name_matches(xml, i + 2, tag) {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((i, end));
+                }
+            }
+            i = end + 1;
+            continue;
+        }
+        let end = find_tag_end(xml, i + 1)?;
+        if tag_name_matches(xml, i + 1, tag) && !xml[i..=end].trim_end().ends_with("/>") {
+            depth += 1;
+        }
+        i = end + 1;
+    }
+    None
+}
+
 fn splice_svg_document(
     draft_svg: &str,
     device_id: &str,
@@ -1376,15 +1582,10 @@ fn splice_svg_document(
     status: &str,
     metadata_xml: &str,
 ) -> Result<String, String> {
-    let svg_open_start = draft_svg
-        .find("<svg")
-        .ok_or_else(|| "未在文档中找到 <svg> 标签。".to_string())?;
-    let svg_open_rel_end = draft_svg[svg_open_start..]
-        .find('>')
-        .ok_or_else(|| "未闭合的 <svg> 起始标签。".to_string())?;
-    let svg_open_end = svg_open_start + svg_open_rel_end;
+    let (svg_open_start, svg_open_end, is_self_closing) =
+        find_element_open_tag(draft_svg, 0, "svg")
+            .ok_or_else(|| "未在文档中找到有效的 <svg> 标签。".to_string())?;
     let raw_svg_tag = &draft_svg[svg_open_start..=svg_open_end];
-    let is_self_closing = raw_svg_tag.trim_end().ends_with("/>");
 
     let updated_svg_open = rewrite_root_svg_tag(raw_svg_tag, device_id, revision, status)?;
     if is_self_closing {
@@ -1399,12 +1600,23 @@ fn splice_svg_document(
         ));
     }
 
-    let body = &draft_svg[svg_open_end + 1..];
-    if let (Some(meta_start), Some(meta_end_rel)) =
-        (body.find("<metadata"), body.find("</metadata>"))
+    let body_offset = svg_open_end + 1;
+    let body = &draft_svg[body_offset..];
+    if let Some((meta_start, meta_open_end, meta_self_closing)) =
+        find_element_open_tag(body, 0, "metadata")
     {
-        if meta_start < meta_end_rel {
-            let after_meta = &body[meta_end_rel + "</metadata>".len()..];
+        if meta_self_closing {
+            let after_meta = &body[meta_open_end + 1..];
+            return Ok(format!(
+                "{}{updated_svg_open}{}{metadata_xml}{after_meta}",
+                &draft_svg[..svg_open_start],
+                &body[..meta_start]
+            ));
+        }
+        if let Some((_, meta_close_end)) =
+            find_matching_close_tag(body, meta_open_end + 1, "metadata")
+        {
+            let after_meta = &body[meta_close_end + 1..];
             return Ok(format!(
                 "{}{updated_svg_open}{}{metadata_xml}{after_meta}",
                 &draft_svg[..svg_open_start],
@@ -1544,7 +1756,7 @@ fn render_markdown_summary(
 
 fn ordered_attributes(el: &BytesStart<'_>) -> Result<Vec<(String, String)>, String> {
     let mut out = Vec::new();
-    for attr in el.attributes().with_checks(false) {
+    for attr in el.attributes() {
         let attr = attr.map_err(|e| format!("无效的 XML 属性：{e}"))?;
         let key = String::from_utf8_lossy(attr.key.as_ref()).into_owned();
         let val = attr
@@ -1924,5 +2136,61 @@ mod tests {
             engine.accept(&descriptor, &[0x01, 0, 0, 0x4A, 0, 0, 0, 0, 0]),
             vec![("demo-remote.home".into(), true)]
         );
+    }
+
+    #[test]
+    fn rejects_dangerous_svg_elements_uris_styles_and_duplicate_attributes() {
+        let dangerous_cases = [
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><div/></foreignObject></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><style>body{background:red}</style></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><handler/></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><animate attributeName="x"/></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><set attributeName="x"/></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><feImage href="https://evil.example/x.png"/></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><a href="https://evil.example"/></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><use href="javascript:alert(1)"/></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><use HREF="https://evil.example/a.svg#x"/></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><image src="data:text/html,<script>1</script>"/></svg>"#,
+            r##"<svg xmlns="http://www.w3.org/2000/svg"><use href="https://evil.example" href="#ok"/></svg>"##,
+            r##"<svg xmlns="http://www.w3.org/2000/svg"><use href="#ok" HREF="https://evil.example"/></svg>"##,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:\75 rl(https://evil.example)"/></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><rect style="background:url(https://evil.example)"/></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><rect onload="alert(1)"/></svg>"#,
+        ];
+        for svg in dangerous_cases {
+            assert!(
+                parse_draft_svg(svg).is_err(),
+                "expected malicious SVG to be rejected: {svg}"
+            );
+        }
+
+        // Valid internal #id references and safe inline style must remain accepted.
+        let safe_svg = r##"<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g"/></defs><use href="#g"/><rect style="fill:url(#g)" data-ak-key="k1"/></svg>"##;
+        assert!(parse_draft_svg(safe_svg).is_ok());
+    }
+
+    #[test]
+    fn splice_svg_document_handles_comments_and_gt_inside_root_attributes() {
+        let tricky = r##"<!-- <svg fake="1"> -->
+<svg xmlns="http://www.w3.org/2000/svg" data-note="a>b" viewBox="0 0 100 100">
+  <!-- <metadata>commented out</metadata> -->
+  <metadata><old/></metadata>
+  <rect id="k1" data-ak-key="k1" width="10" height="10"/>
+</svg>"##;
+        let spliced = splice_svg_document(
+            tricky,
+            "demo-tricky",
+            2,
+            "active",
+            "  <metadata><new/></metadata>",
+        )
+        .unwrap();
+        assert!(spliced.contains("<!-- <svg fake=\"1\"> -->"));
+        assert!(spliced.contains("data-note=\"a&gt;b\""));
+        assert!(spliced.contains("data-ak-device=\"demo-tricky\""));
+        assert!(spliced.contains("<!-- <metadata>commented out</metadata> -->"));
+        assert!(spliced.contains("<metadata><new/></metadata>"));
+        assert!(!spliced.contains("<old/>"));
     }
 }

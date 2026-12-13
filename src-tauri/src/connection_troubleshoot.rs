@@ -226,47 +226,58 @@ fn filetime_to_unix_ms(filetime: u64) -> Option<u64> {
 }
 
 #[cfg(any(target_os = "windows", test))]
-fn parse_wevtutil_events(xml: &str) -> Vec<PairingFailureRecord> {
-    let mut records = Vec::new();
-    let mut rest = xml;
-    while let Some(start) = rest.find("<Event") {
-        let after_start = &rest[start..];
-        let Some(end_offset) = after_start.find("</Event>") else {
-            break;
-        };
-        let block = &after_start[..end_offset + "</Event>".len()];
-        rest = &after_start[end_offset + "</Event>".len()..];
-        if let Some(record) = parse_single_event(block) {
-            records.push(record);
+fn xml_attr(el: &quick_xml::events::BytesStart<'_>, target: &str) -> Option<String> {
+    for attr in el.attributes().with_checks(false).flatten() {
+        let key = attr.key.as_ref();
+        let local = key.rsplit(|b| *b == b':').next().unwrap_or(key);
+        if local.eq_ignore_ascii_case(target.as_bytes()) {
+            if let Ok(val) = attr.normalized_value(quick_xml::XmlVersion::default()) {
+                return Some(val.into_owned());
+            }
         }
     }
-    records.sort_by(|a, b| b.timestamp_ms.cmp(&a.timestamp_ms));
-    records
+    None
 }
 
 #[cfg(any(target_os = "windows", test))]
-fn parse_single_event(block: &str) -> Option<PairingFailureRecord> {
-    let provider = extract_tag_attr(block, "Provider", "Name")?;
-    let event_id: u32 = extract_tag_text(block, "EventID")?.trim().parse().ok()?;
-    let timestamp_iso = extract_tag_attr(block, "TimeCreated", "SystemTime")?;
+fn resolve_xml_ref(raw: &quick_xml::events::BytesRef<'_>) -> Option<String> {
+    if let Ok(Some(ch)) = raw.resolve_char_ref() {
+        return Some(ch.to_string());
+    }
+    let name = raw.decode().ok()?;
+    let resolved = match name.as_ref() {
+        "amp" => "&",
+        "lt" => "<",
+        "gt" => ">",
+        "quot" => "\"",
+        "apos" => "'",
+        _ => return None,
+    };
+    Some(resolved.to_string())
+}
+
+#[cfg(any(target_os = "windows", test))]
+#[derive(Default)]
+struct ParsedRawEvent {
+    provider: Option<String>,
+    event_id: Option<u32>,
+    timestamp_iso: Option<String>,
+    data_values: Vec<String>,
+    named_data: std::collections::HashMap<String, String>,
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn build_failure_record(raw: ParsedRawEvent) -> Option<PairingFailureRecord> {
+    let provider = raw.provider?;
+    let event_id = raw.event_id?;
+    let timestamp_iso = raw.timestamp_iso?;
     let timestamp_ms = parse_iso_utc_ms(&timestamp_iso).unwrap_or(0);
 
     if provider.eq_ignore_ascii_case("BTHUSB") && event_id == 35 {
-        let mut data_values = Vec::new();
-        let mut scan = block;
-        while let Some(pos) = scan.find("<Data") {
-            let after = &scan[pos..];
-            let Some(gt) = after.find('>') else {
-                break;
-            };
-            let after_gt = &after[gt + 1..];
-            let Some(end) = after_gt.find("</Data>") else {
-                break;
-            };
-            data_values.push(after_gt[..end].trim());
-            scan = &after_gt[end + "</Data>".len()..];
-        }
-        let target_address = data_values.into_iter().find_map(normalize_mac);
+        let target_address = raw
+            .data_values
+            .iter()
+            .find_map(|value| normalize_mac(value));
         return Some(PairingFailureRecord {
             timestamp_iso,
             timestamp_ms,
@@ -287,12 +298,16 @@ fn parse_single_event(block: &str) -> Option<PairingFailureRecord> {
     if provider.eq_ignore_ascii_case("Microsoft-Windows-DeviceAssociationService")
         && matches!(event_id, 3501 | 3505)
     {
-        let aep_id = extract_named_data(block, "AepId");
-        let association_error: u64 = extract_named_data(block, "AssociationError")
-            .and_then(|v| v.parse().ok())
+        let aep_id = raw.named_data.get("AepId").cloned();
+        let association_error: u64 = raw
+            .named_data
+            .get("AssociationError")
+            .and_then(|v| v.trim().parse().ok())
             .unwrap_or(0);
-        let protocol_error: u64 = extract_named_data(block, "ProtocolError")
-            .and_then(|v| v.parse().ok())
+        let protocol_error: u64 = raw
+            .named_data
+            .get("ProtocolError")
+            .and_then(|v| v.trim().parse().ok())
             .unwrap_or(0);
         if association_error == 0 && protocol_error == 0 {
             return None;
@@ -338,54 +353,138 @@ fn parse_single_event(block: &str) -> Option<PairingFailureRecord> {
 }
 
 #[cfg(any(target_os = "windows", test))]
+fn parse_wevtutil_events(xml: &str) -> Vec<PairingFailureRecord> {
+    use quick_xml::events::Event;
+    use quick_xml::Reader;
+
+    let mut reader = Reader::from_str(xml);
+    let mut records = Vec::new();
+    let mut current: Option<ParsedRawEvent> = None;
+    let mut in_event_id = false;
+    let mut event_id_buf = String::new();
+    let mut in_data = false;
+    let mut current_data_name: Option<String> = None;
+    let mut data_buf = String::new();
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(el)) => {
+                let raw_name = el.name();
+                let local = raw_name
+                    .as_ref()
+                    .rsplit(|b| *b == b':')
+                    .next()
+                    .unwrap_or(raw_name.as_ref());
+                if local.eq_ignore_ascii_case(b"Event") {
+                    current = Some(ParsedRawEvent::default());
+                } else if let Some(ev) = current.as_mut() {
+                    if local.eq_ignore_ascii_case(b"Provider") {
+                        if let Some(name) = xml_attr(&el, "Name") {
+                            ev.provider = Some(name);
+                        }
+                    } else if local.eq_ignore_ascii_case(b"TimeCreated") {
+                        if let Some(ts) = xml_attr(&el, "SystemTime") {
+                            ev.timestamp_iso = Some(ts);
+                        }
+                    } else if local.eq_ignore_ascii_case(b"EventID") {
+                        in_event_id = true;
+                        event_id_buf.clear();
+                    } else if local.eq_ignore_ascii_case(b"Data") {
+                        in_data = true;
+                        current_data_name = xml_attr(&el, "Name");
+                        data_buf.clear();
+                    }
+                }
+            }
+            Ok(Event::Empty(el)) => {
+                let raw_name = el.name();
+                let local = raw_name
+                    .as_ref()
+                    .rsplit(|b| *b == b':')
+                    .next()
+                    .unwrap_or(raw_name.as_ref());
+                if let Some(ev) = current.as_mut() {
+                    if local.eq_ignore_ascii_case(b"Provider") {
+                        if let Some(name) = xml_attr(&el, "Name") {
+                            ev.provider = Some(name);
+                        }
+                    } else if local.eq_ignore_ascii_case(b"TimeCreated") {
+                        if let Some(ts) = xml_attr(&el, "SystemTime") {
+                            ev.timestamp_iso = Some(ts);
+                        }
+                    } else if local.eq_ignore_ascii_case(b"Data") {
+                        if let Some(name) = xml_attr(&el, "Name") {
+                            ev.named_data.insert(name, String::new());
+                        }
+                        ev.data_values.push(String::new());
+                    }
+                }
+            }
+            Ok(Event::Text(text)) => {
+                let piece = text
+                    .decode()
+                    .map(|cow| cow.into_owned())
+                    .unwrap_or_else(|_| String::from_utf8_lossy(text.as_ref()).into_owned());
+                if in_event_id {
+                    event_id_buf.push_str(&piece);
+                } else if in_data {
+                    data_buf.push_str(&piece);
+                }
+            }
+            Ok(Event::GeneralRef(entity)) => {
+                if let Some(resolved) = resolve_xml_ref(&entity) {
+                    if in_event_id {
+                        event_id_buf.push_str(&resolved);
+                    } else if in_data {
+                        data_buf.push_str(&resolved);
+                    }
+                }
+            }
+            Ok(Event::End(el)) => {
+                let raw_name = el.name();
+                let local = raw_name
+                    .as_ref()
+                    .rsplit(|b| *b == b':')
+                    .next()
+                    .unwrap_or(raw_name.as_ref());
+                if local.eq_ignore_ascii_case(b"EventID") {
+                    if let Some(ev) = current.as_mut() {
+                        ev.event_id = event_id_buf.trim().parse().ok();
+                    }
+                    in_event_id = false;
+                    event_id_buf.clear();
+                } else if local.eq_ignore_ascii_case(b"Data") {
+                    if let Some(ev) = current.as_mut() {
+                        let value = data_buf.trim().to_string();
+                        if let Some(name) = current_data_name.take() {
+                            ev.named_data.insert(name, value.clone());
+                        }
+                        ev.data_values.push(value);
+                    }
+                    in_data = false;
+                    data_buf.clear();
+                } else if local.eq_ignore_ascii_case(b"Event") {
+                    if let Some(finished) = current.take() {
+                        if let Some(record) = build_failure_record(finished) {
+                            records.push(record);
+                        }
+                    }
+                }
+            }
+            Ok(Event::Eof) => break,
+            Err(_) => break,
+            _ => {}
+        }
+    }
+
+    records.sort_by(|a, b| b.timestamp_ms.cmp(&a.timestamp_ms));
+    records
+}
+
+#[cfg(any(target_os = "windows", test))]
 fn extract_mac_from_aep_id(aep_id: &str) -> Option<String> {
     let tail = aep_id.rsplit('-').next().unwrap_or(aep_id);
     normalize_mac(tail)
-}
-
-#[cfg(any(target_os = "windows", test))]
-fn extract_tag_attr(xml: &str, tag: &str, attr: &str) -> Option<String> {
-    let needle = format!("<{tag}");
-    let start = xml.find(&needle)?;
-    let tag_slice = &xml[start..];
-    let gt = tag_slice.find('>')?;
-    let header = &tag_slice[..gt];
-    for quote in ['\'', '"'] {
-        let pattern = format!("{attr}={quote}");
-        if let Some(attr_start) = header.find(&pattern) {
-            let value_start = &header[attr_start + pattern.len()..];
-            if let Some(attr_end) = value_start.find(quote) {
-                return Some(value_start[..attr_end].to_string());
-            }
-        }
-    }
-    None
-}
-
-#[cfg(any(target_os = "windows", test))]
-fn extract_tag_text<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
-    let needle = format!("<{tag}");
-    let start = xml.find(&needle)?;
-    let after = &xml[start..];
-    let gt = after.find('>')?;
-    let content = &after[gt + 1..];
-    let close_tag = format!("</{tag}>");
-    let end = content.find(&close_tag)?;
-    Some(&content[..end])
-}
-
-#[cfg(any(target_os = "windows", test))]
-fn extract_named_data(xml: &str, name: &str) -> Option<String> {
-    for quote in ['\'', '"'] {
-        let open = format!("<Data Name={quote}{name}{quote}>");
-        if let Some(start) = xml.find(&open) {
-            let value_start = &xml[start + open.len()..];
-            if let Some(end) = value_start.find("</Data>") {
-                return Some(value_start[..end].trim().to_string());
-            }
-        }
-    }
-    None
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -663,7 +762,78 @@ mod win_impl {
         adapter.IsLowEnergySupported().ok()
     }
 
+    pub(super) fn run_command_with_timeout(
+        command: &mut Command,
+        timeout: Duration,
+    ) -> Result<std::process::Output, String> {
+        use std::io::Read;
+        use std::process::Stdio;
+        use std::time::Instant;
+
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("启动命令失败：{error}"))?;
+
+        let stdout_handle = child.stdout.take().map(|mut pipe| {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = pipe.read_to_end(&mut buf);
+                buf
+            })
+        });
+        let stderr_handle = child.stderr.take().map(|mut pipe| {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = pipe.read_to_end(&mut buf);
+                buf
+            })
+        });
+
+        let deadline = Instant::now() + timeout;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        if let Some(h) = stdout_handle {
+                            let _ = h.join();
+                        }
+                        if let Some(h) = stderr_handle {
+                            let _ = h.join();
+                        }
+                        return Err(format!("命令执行超时（{} 秒）", timeout.as_secs()));
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(error) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("等待命令结束失败：{error}"));
+                }
+            }
+        };
+
+        let stdout = stdout_handle
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default();
+        let stderr = stderr_handle
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default();
+        Ok(std::process::Output {
+            status,
+            stdout,
+            stderr,
+        })
+    }
+
     fn collect_event_log_failures(warnings: &mut Vec<String>) -> Vec<PairingFailureRecord> {
+        const WEVTUTIL_TIMEOUT: Duration = Duration::from_secs(10);
+
         let wevtutil_path = std::env::var_os("SystemRoot")
             .map(|root| {
                 std::path::PathBuf::from(root)
@@ -673,11 +843,11 @@ mod win_impl {
             .filter(|path| path.is_file())
             .unwrap_or_else(|| std::path::PathBuf::from("wevtutil.exe"));
         let query = "/q:*[System[(Provider[@Name='BTHUSB'] and EventID=35) or (Provider[@Name='Microsoft-Windows-DeviceAssociationService'] and (EventID=3501 or EventID=3505))]]";
-        let output = match Command::new(&wevtutil_path)
+        let mut command = Command::new(&wevtutil_path);
+        command
             .args(["qe", "System", query, "/c:40", "/rd:true", "/f:xml"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-        {
+            .creation_flags(CREATE_NO_WINDOW);
+        let output = match run_command_with_timeout(&mut command, WEVTUTIL_TIMEOUT) {
             Ok(out) => out,
             Err(error) => {
                 warnings.push(format!("未能读取 Windows 系统事件日志：{error}"));
@@ -1140,6 +1310,47 @@ mod tests {
         let err_report = build_macos_report(Err("读取蓝牙配对列表超时".into()));
         assert!(err_report.paired_devices.is_empty());
         assert_eq!(err_report.warnings, vec!["读取蓝牙配对列表超时"]);
+    }
+
+    #[test]
+    fn parses_wevtutil_xml_with_entities_and_arbitrary_attribute_order() {
+        let xml = r#"
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Guid="{56c71c31-cfbd-4cdd-8559-505e042bbbe1}" Name="Microsoft-Windows-DeviceAssociationService" />
+    <EventID Qualifiers="0">3505</EventID>
+    <TimeCreated SystemTime="2026-11-16T03:00:00.500Z" />
+  </System>
+  <EventData>
+    <Data Name="AepId">BluetoothLE#Dev&amp;01-11:22:33:44:55:66</Data>
+    <Data Name="AssociationError">0</Data>
+    <Data Name="ProtocolError">2147942401</Data>
+  </EventData>
+</Event>
+"#;
+        let records = parse_wevtutil_events(xml);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].event_id, 3505);
+        assert_eq!(records[0].kind, "protocol_error");
+        assert_eq!(
+            records[0].target_address.as_deref(),
+            Some("11:22:33:44:55:66")
+        );
+        assert!(records[0]
+            .error_code_hex
+            .as_deref()
+            .is_some_and(|code| code.contains("0x80070001")));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn wevtutil_timeout_helper_kills_stalled_child_process() {
+        let mut cmd = std::process::Command::new("ping.exe");
+        cmd.args(["127.0.0.1", "-n", "10"]);
+        let err =
+            win_impl::run_command_with_timeout(&mut cmd, std::time::Duration::from_millis(200))
+                .unwrap_err();
+        assert!(err.contains("超时"), "expected timeout error, got: {err}");
     }
 
     #[cfg(target_os = "windows")]

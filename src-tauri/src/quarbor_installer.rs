@@ -2,7 +2,7 @@ use std::io::Write;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 const INSTALLER: &str = "QuarborUniversalKeyboardDriverInstaller.exe";
 
@@ -98,6 +98,27 @@ fn decode_reply(bytes: &[u8], code: Option<i32>, action: &str) -> Result<Reply, 
     Ok(reply)
 }
 
+pub(crate) fn validate_device_instance_id(id: &str) -> Result<(), String> {
+    let trimmed = id.trim();
+    if trimmed.is_empty() || trimmed.len() > 260 {
+        return Err("无效的设备实例 ID。".into());
+    }
+    if trimmed.starts_with('-') || trimmed.starts_with('/') {
+        return Err("设备实例 ID 不能以命令行参数前缀开头。".into());
+    }
+    let valid_chars = trimmed.bytes().all(|b| {
+        b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b'\\' | b'&' | b'_' | b'-' | b'{' | b'}' | b'.' | b'#' | b':' | b'(' | b')'
+            )
+    });
+    if !valid_chars || !trimmed.contains('\\') {
+        return Err("设备实例 ID 包含非法字符或格式无效。".into());
+    }
+    Ok(())
+}
+
 pub(crate) fn find(resource_dir: &Path) -> Result<PathBuf, String> {
     let mut roots = vec![resource_dir.to_path_buf()];
     if let Ok(exe) = std::env::current_exe() {
@@ -110,12 +131,19 @@ pub(crate) fn find(resource_dir: &Path) -> Result<PathBuf, String> {
         roots.push(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
     }
     for root in roots {
+        let Ok(canonical_root) = root.canonicalize() else {
+            continue;
+        };
         let candidate = root
             .join("vendor")
             .join("QuarborUniversalKeyboardDriverInstaller")
             .join(INSTALLER);
-        if candidate.is_file() {
-            return Ok(candidate);
+        if candidate.is_file() && !crate::commands::driver::is_reparse_point(&candidate) {
+            if let Ok(canonical) = candidate.canonicalize() {
+                if canonical.starts_with(&canonical_root) {
+                    return Ok(canonical);
+                }
+            }
         }
     }
     Err(format!("未找到 Quarbor 安装器：{INSTALLER}"))
@@ -127,14 +155,26 @@ pub(crate) fn invoke(
     id: Option<&str>,
     log: Option<&Path>,
 ) -> Result<Reply, String> {
-    let output_path = std::env::temp_dir().join(format!(
-        "axonkey-quarbor-{}-{}.json",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|error| format!("无法生成 Quarbor 输出文件名：{error}"))?
-            .as_nanos()
-    ));
+    if !matches!(action, "install" | "uninstall" | "uninstall-all" | "list") {
+        return Err("不支持的 Quarbor 驱动操作。".into());
+    }
+    if let Some(id) = id {
+        validate_device_instance_id(id)?;
+    }
+    crate::commands::driver::verify_windows_authenticode(exe, true)?;
+
+    // Create a fresh unguessable subdirectory via CreateDirectoryW (fails if existing
+    // or if a symlink/junction sits at that path) so the elevated installer cannot be
+    // tricked into overwriting an arbitrary target through %TEMP%.
+    let temp_dir = std::env::temp_dir().join(format!("axonkey-quarbor-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&temp_dir)
+        .map_err(|error| format!("无法创建 Quarbor 临时目录：{error}"))?;
+    if crate::commands::driver::is_reparse_point(&temp_dir) {
+        let _ = std::fs::remove_dir(&temp_dir);
+        return Err("拒绝使用符号链接或重解析点临时目录。".into());
+    }
+    let output_path = temp_dir.join("reply.json");
+
     let mut command = Command::new(exe);
     command
         .creation_flags(0x0800_0000)
@@ -146,16 +186,19 @@ pub(crate) fn invoke(
     if let Some(parent) = exe.parent() {
         command.current_dir(parent);
     }
-    let output = command
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| format!("无法启动 Quarbor 安装器：{error}"))?;
+    let output = match command.stdin(Stdio::null()).output() {
+        Ok(output) => output,
+        Err(error) => {
+            let _ = std::fs::remove_dir_all(&temp_dir);
+            return Err(format!("无法启动 Quarbor 安装器：{error}"));
+        }
+    };
     // The installer is a GUI-subsystem executable. Its command-line worker can
     // finish writing --output after the parent process has returned, so wait
     // briefly for the documented JSON file instead of relying on stdout.
     let mut reply_bytes = None;
     for _ in 0..100 {
-        if output_path.is_file() {
+        if output_path.is_file() && !crate::commands::driver::is_reparse_point(&output_path) {
             match std::fs::read(&output_path) {
                 Ok(bytes) if !bytes.is_empty() => {
                     reply_bytes = Some(bytes);
@@ -167,18 +210,22 @@ pub(crate) fn invoke(
         std::thread::sleep(Duration::from_millis(50));
     }
     let log_result = if let Some(path) = log {
-        let response = String::from_utf8_lossy(reply_bytes.as_deref().unwrap_or_default());
-        match std::fs::OpenOptions::new().append(true).open(path) {
-            Ok(mut file) => writeln!(
-                file,
-                "Installer: {}\nAction: {action}, device: {id:?}\nExit: {:?}\noutput:\n{}\nstderr:\n{}",
-                exe.display(),
-                output.status.code(),
-                response,
-                String::from_utf8_lossy(&output.stderr)
-            )
-            .map_err(|error| format!("无法写入驱动日志：{error}")),
-            Err(error) => Err(format!("无法写入驱动日志：{error}")),
+        if crate::commands::driver::is_reparse_point(path) {
+            Err("拒绝向符号链接驱动日志文件写入。".into())
+        } else {
+            let response = String::from_utf8_lossy(reply_bytes.as_deref().unwrap_or_default());
+            match std::fs::OpenOptions::new().append(true).open(path) {
+                Ok(mut file) => writeln!(
+                    file,
+                    "Installer: {}\nAction: {action}, device: {id:?}\nExit: {:?}\noutput:\n{}\nstderr:\n{}",
+                    exe.display(),
+                    output.status.code(),
+                    response,
+                    String::from_utf8_lossy(&output.stderr)
+                )
+                .map_err(|error| format!("无法写入驱动日志：{error}")),
+                Err(error) => Err(format!("无法写入驱动日志：{error}")),
+            }
         }
     } else {
         Ok(())
@@ -188,7 +235,7 @@ pub(crate) fn invoke(
         output.status.code(),
         action,
     );
-    let _ = std::fs::remove_file(&output_path);
+    let _ = std::fs::remove_dir_all(&temp_dir);
     log_result?;
     result
 }
@@ -438,5 +485,20 @@ mod tests {
             .unwrap()
             .devices
             .is_empty());
+    }
+
+    #[test]
+    fn validates_device_instance_ids_and_rejects_option_injection() {
+        assert!(validate_device_instance_id(
+            r"BTHLEDEVICE\{00001812-0000-1000-8000-00805F9B34FB}_DEV_VID&012717_PID&32B8_REV&00A4_C05D39C2CF83\8&7CE84E7&0&0055"
+        )
+        .is_ok());
+        assert!(validate_device_instance_id(r"HID\VID_2717&PID_32B8\8&1234&0&0000").is_ok());
+        assert!(validate_device_instance_id("--uninstall-all").is_err());
+        assert!(validate_device_instance_id("-f").is_err());
+        assert!(validate_device_instance_id("/uninstall").is_err());
+        assert!(validate_device_instance_id("").is_err());
+        assert!(validate_device_instance_id(r"HID\VID_2717 & calc").is_err());
+        assert!(validate_device_instance_id("NO_BACKSLASH").is_err());
     }
 }

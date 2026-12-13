@@ -135,6 +135,166 @@ fn resolve_installed_quarbor_target(
 }
 
 #[cfg(target_os = "windows")]
+pub(crate) fn is_reparse_point(path: &std::path::Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    std::fs::symlink_metadata(path)
+        .map(|meta| (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn verify_windows_authenticode(
+    path: &std::path::Path,
+    require_signed: bool,
+) -> Result<(), String> {
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::GUID;
+
+    const WTD_UI_NONE: u32 = 2;
+    const WTD_REVOKE_NONE: u32 = 0;
+    const WTD_CHOICE_FILE: u32 = 1;
+    const WTD_STATEACTION_VERIFY: u32 = 1;
+    const WTD_STATEACTION_CLOSE: u32 = 2;
+    const WTD_CACHE_ONLY_URL_RETRIEVAL: u32 = 0x0000_1000;
+    const TRUST_E_NOSIGNATURE: i32 = 0x800B_0100_u32 as i32;
+    const TRUST_E_SUBJECT_FORM_UNKNOWN: i32 = 0x800B_0003_u32 as i32;
+    const TRUST_E_PROVIDER_UNKNOWN: i32 = 0x800B_0001_u32 as i32;
+
+    #[repr(C)]
+    struct WinTrustFileInfo {
+        cb_struct: u32,
+        pcwsz_file_path: *const u16,
+        h_file: *mut c_void,
+        pg_known_subject: *mut GUID,
+    }
+
+    #[repr(C)]
+    struct WinTrustData {
+        cb_struct: u32,
+        p_policy_callback_data: *mut c_void,
+        p_sip_client_data: *mut c_void,
+        dw_ui_choice: u32,
+        fdw_revocation_checks: u32,
+        dw_union_choice: u32,
+        p_file: *mut WinTrustFileInfo,
+        dw_state_action: u32,
+        h_wvt_state_data: *mut c_void,
+        pwsz_url_reference: *const u16,
+        dw_prov_flags: u32,
+        dw_ui_context: u32,
+        p_signature_settings: *mut c_void,
+    }
+
+    #[link(name = "wintrust")]
+    unsafe extern "system" {
+        fn WinVerifyTrust(
+            hwnd: *mut c_void,
+            pg_action_id: *mut GUID,
+            p_wvt_data: *mut c_void,
+        ) -> i32;
+    }
+
+    if is_reparse_point(path) {
+        return Err(format!("拒绝执行符号链接或重解析点：{}", path.display()));
+    }
+
+    let wide_path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut file_info = WinTrustFileInfo {
+        cb_struct: std::mem::size_of::<WinTrustFileInfo>() as u32,
+        pcwsz_file_path: wide_path.as_ptr(),
+        h_file: std::ptr::null_mut(),
+        pg_known_subject: std::ptr::null_mut(),
+    };
+    let mut data = WinTrustData {
+        cb_struct: std::mem::size_of::<WinTrustData>() as u32,
+        p_policy_callback_data: std::ptr::null_mut(),
+        p_sip_client_data: std::ptr::null_mut(),
+        dw_ui_choice: WTD_UI_NONE,
+        fdw_revocation_checks: WTD_REVOKE_NONE,
+        dw_union_choice: WTD_CHOICE_FILE,
+        p_file: &mut file_info,
+        dw_state_action: WTD_STATEACTION_VERIFY,
+        h_wvt_state_data: std::ptr::null_mut(),
+        pwsz_url_reference: std::ptr::null(),
+        dw_prov_flags: WTD_CACHE_ONLY_URL_RETRIEVAL,
+        dw_ui_context: 0,
+        p_signature_settings: std::ptr::null_mut(),
+    };
+    let mut action_guid = GUID::from_u128(0x00aac56b_cd44_11d0_8cc2_00c04fc295ee);
+
+    let status = unsafe {
+        WinVerifyTrust(
+            (-1_isize) as *mut c_void, // INVALID_HANDLE_VALUE => no UI
+            &mut action_guid,
+            (&mut data as *mut WinTrustData).cast(),
+        )
+    };
+
+    data.dw_state_action = WTD_STATEACTION_CLOSE;
+    unsafe {
+        let _ = WinVerifyTrust(
+            (-1_isize) as *mut c_void,
+            &mut action_guid,
+            (&mut data as *mut WinTrustData).cast(),
+        );
+    }
+
+    if status == 0 {
+        return Ok(());
+    }
+    let unsigned = matches!(
+        status,
+        TRUST_E_NOSIGNATURE | TRUST_E_SUBJECT_FORM_UNKNOWN | TRUST_E_PROVIDER_UNKNOWN
+    );
+    if unsigned && !require_signed {
+        log::warn!(
+            target: "axonkey::security",
+            "Bundled helper {} is not Authenticode-signed (status=0x{:08X}); allowing only because path is locked to resource_dir",
+            path.display(),
+            status as u32
+        );
+        return Ok(());
+    }
+    Err(format!(
+        "驱动安装程序数字签名校验失败（0x{:08X}）：{}",
+        status as u32,
+        path.display()
+    ))
+}
+
+#[cfg(target_os = "windows")]
+fn resolve_inside_root(
+    root: &std::path::Path,
+    candidate: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    if !candidate.is_file() || is_reparse_point(candidate) {
+        return None;
+    }
+    let canonical_root = root.canonicalize().ok()?;
+    let canonical_candidate = candidate.canonicalize().ok()?;
+    canonical_candidate
+        .starts_with(&canonical_root)
+        .then_some(canonical_candidate)
+}
+
+#[cfg(target_os = "windows")]
+fn find_driver_helper_in_roots(
+    file_name: &str,
+    roots: &[std::path::PathBuf],
+) -> Result<std::path::PathBuf, String> {
+    for root in roots {
+        for candidate in [root.join(file_name), root.join("scripts").join(file_name)] {
+            if let Some(verified) = resolve_inside_root(root, &candidate) {
+                return Ok(verified);
+            }
+        }
+    }
+    Err(format!("Driver helper was not found: {file_name}"))
+}
+
+#[cfg(target_os = "windows")]
 pub(crate) fn find_driver_helper(
     driver: &str,
     action: &str,
@@ -147,27 +307,22 @@ pub(crate) fn find_driver_helper(
     };
 
     let mut roots = vec![resource_dir.to_path_buf()];
-    if let Ok(current) = std::env::current_dir() {
-        roots.push(current.clone());
-        if let Some(parent) = current.parent() {
-            roots.push(parent.to_path_buf());
+    #[cfg(debug_assertions)]
+    {
+        if let Ok(current) = std::env::current_dir() {
+            roots.push(current.clone());
+            if let Some(parent) = current.parent() {
+                roots.push(parent.to_path_buf());
+            }
         }
-    }
-    if let Ok(executable) = std::env::current_exe() {
-        if let Some(directory) = executable.parent() {
-            roots.push(directory.to_path_buf());
-        }
-    }
-
-    for root in roots {
-        for candidate in [root.join(file_name), root.join("scripts").join(file_name)] {
-            if candidate.is_file() {
-                return Ok(candidate);
+        if let Ok(executable) = std::env::current_exe() {
+            if let Some(directory) = executable.parent() {
+                roots.push(directory.to_path_buf());
             }
         }
     }
 
-    Err(format!("Driver helper was not found: {file_name}"))
+    find_driver_helper_in_roots(file_name, &roots)
 }
 
 #[cfg(target_os = "windows")]
@@ -207,6 +362,54 @@ fn macos_driver_log_path(action: &str) -> Result<std::path::PathBuf, String> {
     Ok(directory.join(format!("miremotev-{action}.log")))
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn validate_pkgutil_signature_output(
+    stdout: &str,
+    stderr: &str,
+    success: bool,
+    allow_unsigned_in_debug: bool,
+) -> Result<(), String> {
+    let combined = format!("{stdout}\n{stderr}");
+    let lower = combined.to_ascii_lowercase();
+    let is_signed = lower.contains("status: signed");
+    let is_unsigned = lower.contains("status: unsigned") || lower.contains("not signed");
+    if success && is_signed && !is_unsigned {
+        return Ok(());
+    }
+    if allow_unsigned_in_debug && is_unsigned {
+        log::warn!(
+            target: "axonkey::security",
+            "macOS driver package is unsigned in debug build; continuing for local development only"
+        );
+        return Ok(());
+    }
+    let detail = combined
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("unknown signature error")
+        .trim();
+    Err(format!(
+        "macOS 驱动安装包数字签名校验失败，已拒绝提权安装：{detail}"
+    ))
+}
+
+#[cfg(target_os = "macos")]
+fn verify_macos_driver_package_signature(package: &std::path::Path) -> Result<(), String> {
+    let output = std::process::Command::new("/usr/sbin/pkgutil")
+        .arg("--check-signature")
+        .arg(package)
+        .output()
+        .map_err(|error| format!("无法执行 pkgutil 校验安装包签名：{error}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    validate_pkgutil_signature_output(
+        &stdout,
+        &stderr,
+        output.status.success(),
+        cfg!(debug_assertions),
+    )
+}
+
 #[cfg(target_os = "macos")]
 fn find_macos_driver_package(
     action: &str,
@@ -218,14 +421,20 @@ fn find_macos_driver_package(
         _ => return Err("Unsupported driver action".into()),
     };
     let mut roots = vec![resource_dir.to_path_buf()];
-    if let Ok(current) = std::env::current_dir() {
-        roots.push(current.clone());
-        roots.push(current.join("src-tauri"));
-        if let Some(parent) = current.parent() {
-            roots.push(parent.to_path_buf());
+    #[cfg(debug_assertions)]
+    {
+        if let Ok(current) = std::env::current_dir() {
+            roots.push(current.clone());
+            roots.push(current.join("src-tauri"));
+            if let Some(parent) = current.parent() {
+                roots.push(parent.to_path_buf());
+            }
         }
     }
     for root in roots {
+        let Ok(canonical_root) = root.canonicalize() else {
+            continue;
+        };
         for candidate in [
             root.join(file_name),
             root.join("macos").join(file_name),
@@ -236,9 +445,12 @@ fn find_macos_driver_package(
                 .join(file_name),
         ] {
             if candidate.is_file() {
-                return candidate
+                let canonical = candidate
                     .canonicalize()
-                    .map_err(|error| format!("Cannot resolve the driver package: {error}"));
+                    .map_err(|error| format!("Cannot resolve the driver package: {error}"))?;
+                if canonical.starts_with(&canonical_root) {
+                    return Ok(canonical);
+                }
             }
         }
     }
@@ -253,6 +465,7 @@ fn run_macos_driver_action(
     resource_dir: &std::path::Path,
 ) -> Result<DriverActionResult, String> {
     let package = find_macos_driver_package(action, resource_dir)?;
+    verify_macos_driver_package_signature(&package)?;
     let log_path = macos_driver_log_path(action)?;
     let script = r#"on run argv
 set packagePath to item 1 of argv
@@ -306,6 +519,10 @@ pub(crate) fn run_driver_action(
         .map_err(|error| format!("Cannot initialize the driver log: {error}"))?;
 
     let helper = find_driver_helper(driver, action, resource_dir).map_err(|error| {
+        let _ = std::fs::write(&log_path, format!("ERROR: {error}\r\n"));
+        format!("{error}. Log: {}", log_path.display())
+    })?;
+    verify_windows_authenticode(&helper, false).map_err(|error| {
         let _ = std::fs::write(&log_path, format!("ERROR: {error}\r\n"));
         format!("{error}. Log: {}", log_path.display())
     })?;
@@ -745,5 +962,58 @@ pub(crate) async fn uninstall_bound_device_drivers(
     {
         let _ = app;
         Err("设备驱动卸载仅支持 Windows".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pkgutil_signature_validator_enforces_signed_packages_in_release() {
+        let signed = "Package \"MiRemoteV2ch-Install.pkg\":\n   Status: signed by a developer certificate issued by Apple for distribution\n";
+        assert!(validate_pkgutil_signature_output(signed, "", true, false).is_ok());
+
+        let unsigned = "Package \"MiRemoteV2ch-Install.pkg\":\n   Status: unsigned\n";
+        assert!(validate_pkgutil_signature_output(unsigned, "", false, false).is_err());
+        assert!(validate_pkgutil_signature_output(unsigned, "", false, true).is_ok());
+
+        let broken = "Package \"MiRemoteV2ch-Install.pkg\":\n   Status: invalid signature\n";
+        assert!(validate_pkgutil_signature_output(broken, "", false, true).is_err());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_authenticode_verifies_bundled_quarbor_installer_and_rejects_unsigned_when_required()
+    {
+        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let installer = crate::quarbor_installer::find(&repo_root).unwrap();
+        assert!(verify_windows_authenticode(&installer, true).is_ok());
+
+        let unsigned_file = std::env::temp_dir().join(format!(
+            "axonkey-unsigned-test-{}.exe",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::write(&unsigned_file, b"MZnot-a-signed-pe").unwrap();
+        assert!(verify_windows_authenticode(&unsigned_file, true).is_err());
+        let _ = std::fs::remove_file(&unsigned_file);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn find_driver_helper_rejects_unsupported_actions_and_locks_to_given_roots() {
+        assert!(find_driver_helper("input", "install", std::path::Path::new(".")).is_err());
+        assert!(find_driver_helper("unknown", "cleanup", std::path::Path::new(".")).is_err());
+
+        let root =
+            std::env::temp_dir().join(format!("axonkey-helper-root-{}", uuid::Uuid::new_v4()));
+        let scripts = root.join("scripts");
+        std::fs::create_dir_all(&scripts).unwrap();
+        let helper = scripts.join("uninstall-old-driver.exe");
+        std::fs::write(&helper, b"stub").unwrap();
+        let found =
+            find_driver_helper_in_roots("uninstall-old-driver.exe", &[root.clone()]).unwrap();
+        assert_eq!(found, helper.canonicalize().unwrap());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

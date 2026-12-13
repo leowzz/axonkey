@@ -11,11 +11,13 @@
 
 use std::{
     ffi::c_void,
+    io::Write,
     mem::size_of,
+    os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     ptr::{null, null_mut},
     sync::Mutex,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use windows::{
     core::{w, GUID},
@@ -493,13 +495,99 @@ fn execute_elevated_uninstall() -> Result<bool, String> {
     Ok(need_reboot != 0)
 }
 
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+fn resolve_trusted_bundled_inf() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("无法定位当前程序路径：{e}"))?;
+    let exe_dir = exe
+        .parent()
+        .ok_or_else(|| "无法解析程序安装目录。".to_string())?;
+    let inf = find_driver_inf(exe_dir)?;
+    validate_inf_within_allowed_roots(&inf, exe_dir)
+}
+
+fn validate_inf_within_allowed_roots(inf: &Path, exe_dir: &Path) -> Result<PathBuf, String> {
+    if crate::commands::driver::is_reparse_point(inf) {
+        return Err("拒绝加载符号链接驱动 INF 文件。".into());
+    }
+    let file_name = inf.file_name().and_then(|name| name.to_str()).unwrap_or("");
+    if !file_name.eq_ignore_ascii_case(DRIVER_INF_NAME) {
+        return Err("仅允许加载内置的 QuarborUniversalKeyboardDriver.inf。".into());
+    }
+    let canonical_inf = inf
+        .canonicalize()
+        .map_err(|e| format!("无法规范化驱动 INF 路径：{e}"))?;
+    let mut allowed_roots = Vec::new();
+    if let Ok(canon_exe_dir) = exe_dir.canonicalize() {
+        allowed_roots.push(canon_exe_dir);
+    }
+    #[cfg(debug_assertions)]
+    {
+        if let Ok(dev_root) = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .canonicalize()
+        {
+            allowed_roots.push(dev_root);
+        }
+    }
+    if !allowed_roots
+        .iter()
+        .any(|root| canonical_inf.starts_with(root))
+    {
+        return Err("拒绝从程序安装目录之外加载驱动 INF 文件。".into());
+    }
+    Ok(normalize_win32_path(canonical_inf))
+}
+
+fn validate_admin_output_path(path: &Path) -> Result<PathBuf, String> {
+    let temp_root = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|e| format!("无法解析临时目录：{e}"))?;
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "无效的输出文件名。".to_string())?;
+    if !file_name.starts_with("axonkey-mobile-vhid-")
+        || !file_name.ends_with(".json")
+        || file_name.contains("..")
+        || file_name.contains(['/', '\\', ':'])
+    {
+        return Err("输出文件名不符合安全约束。".into());
+    }
+    let parent = path
+        .parent()
+        .ok_or_else(|| "无效的输出文件父目录。".to_string())?;
+    if crate::commands::driver::is_reparse_point(parent) {
+        return Err("拒绝向符号链接临时目录写入输出。".into());
+    }
+    let canonical_parent = parent
+        .canonicalize()
+        .map_err(|e| format!("无法规范化输出目录：{e}"))?;
+    if !canonical_parent.starts_with(&temp_root) {
+        return Err("输出路径必须位于当前用户的临时目录内。".into());
+    }
+    Ok(canonical_parent.join(file_name))
+}
+
+fn write_new_secure_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|e| format!("无法安全创建结果文件：{e}"))?;
+    file.write_all(bytes)
+        .map_err(|e| format!("无法写入结果文件：{e}"))?;
+    Ok(())
+}
+
 /// Checks if the current process was launched as an uninstaller/elevated helper:
 /// 1. `--uninstall-mobile-vhid-if-present` (called by NSIS `uninstall.exe` before `--uninstall-all`):
 ///    exits `0` immediately without UAC if `AXONKEYMOBILE` does not exist; otherwise removes it
 ///    (self-elevating via UAC if needed) so `QuarborUniversalKeyboardDriverInstaller.exe --uninstall-all`
 ///    can purge all bindings and Driver Store packages cleanly.
-/// 2. `--axonkey-mobile-vhid-admin <install|uninstall> --inf <path> --output <path>`:
-///    executes the elevated SetupAPI / newdev action directly.
+/// 2. `--axonkey-mobile-vhid-admin <install|uninstall> --output <path>`:
+///    executes the elevated SetupAPI / newdev action directly using only the bundled INF.
 pub fn maybe_run_from_cli_args() -> Option<i32> {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == UNINSTALL_IF_PRESENT_CLI_FLAG) {
@@ -509,7 +597,10 @@ pub fn maybe_run_from_cli_args() -> Option<i32> {
         if let Ok(reboot) = execute_elevated_uninstall() {
             return Some(if reboot { 3010 } else { 0 });
         }
-        let log_path = std::env::temp_dir().join("axonkey-nsis-mobile-vhid-uninstall.log");
+        let log_path = std::env::temp_dir().join(format!(
+            "axonkey-nsis-mobile-vhid-uninstall-{}.log",
+            uuid::Uuid::new_v4()
+        ));
         let empty_res = PathBuf::new();
         return Some(match run_admin_action("uninstall", &empty_res, &log_path) {
             Ok(res) if res.reboot_required => 3010,
@@ -519,18 +610,11 @@ pub fn maybe_run_from_cli_args() -> Option<i32> {
     }
     let flag_pos = args.iter().position(|a| a == ADMIN_CLI_FLAG)?;
     let action = args.get(flag_pos + 1).cloned().unwrap_or_default();
-    let mut inf_path: Option<PathBuf> = None;
     let mut output_path: Option<PathBuf> = None;
 
     let mut idx = flag_pos + 2;
     while idx < args.len() {
         match args[idx].as_str() {
-            "--inf" => {
-                if let Some(val) = args.get(idx + 1) {
-                    inf_path = Some(PathBuf::from(val));
-                }
-                idx += 2;
-            }
             "--output" => {
                 if let Some(val) = args.get(idx + 1) {
                     output_path = Some(PathBuf::from(val));
@@ -542,8 +626,8 @@ pub fn maybe_run_from_cli_args() -> Option<i32> {
     }
 
     let reply = match action.as_str() {
-        "install" => match inf_path {
-            Some(ref inf) => match execute_elevated_install(inf) {
+        "install" => {
+            match resolve_trusted_bundled_inf().and_then(|inf| execute_elevated_install(&inf)) {
                 Ok((already_existed, reboot_required)) => AdminWorkerReply {
                     version: 1,
                     action,
@@ -564,18 +648,8 @@ pub fn maybe_run_from_cli_args() -> Option<i32> {
                     installed: probe_standalone_vhid_installed().unwrap_or(false),
                     message: err,
                 },
-            },
-            None => AdminWorkerReply {
-                version: 1,
-                action,
-                ok: false,
-                exit_code: 2,
-                reboot_required: false,
-                already_existed: false,
-                installed: false,
-                message: "缺少 --inf 参数".into(),
-            },
-        },
+            }
+        }
         "uninstall" => match execute_elevated_uninstall() {
             Ok(reboot_required) => AdminWorkerReply {
                 version: 1,
@@ -612,16 +686,48 @@ pub fn maybe_run_from_cli_args() -> Option<i32> {
 
     let code = reply.exit_code;
     if let Some(out) = output_path {
-        if let Ok(json) = serde_json::to_vec_pretty(&reply) {
-            let _ = std::fs::write(out, json);
+        if let Ok(validated_out) = validate_admin_output_path(&out) {
+            if let Ok(json) = serde_json::to_vec_pretty(&reply) {
+                let _ = write_new_secure_file(&validated_out, &json);
+            }
         }
     }
     Some(code)
 }
 
+/// Quotes a single argument following Windows `CommandLineToArgvW` rules:
+/// backslashes immediately before `"` are doubled plus one escaping backslash,
+/// and trailing backslashes before the closing `"` are doubled.
 fn quote_windows_arg(arg: &str) -> String {
-    let escaped = arg.replace('"', "\\\"");
-    format!("\"{escaped}\"")
+    let mut quoted = String::with_capacity(arg.len() + 2);
+    quoted.push('"');
+    let mut backslashes = 0usize;
+    for ch in arg.chars() {
+        match ch {
+            '\\' => {
+                backslashes += 1;
+            }
+            '"' => {
+                for _ in 0..(backslashes * 2 + 1) {
+                    quoted.push('\\');
+                }
+                quoted.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                for _ in 0..backslashes {
+                    quoted.push('\\');
+                }
+                backslashes = 0;
+                quoted.push(ch);
+            }
+        }
+    }
+    for _ in 0..(backslashes * 2) {
+        quoted.push('\\');
+    }
+    quoted.push('"');
+    quoted
 }
 
 pub(crate) fn run_admin_action(
@@ -641,20 +747,16 @@ pub(crate) fn run_admin_action(
         find_driver_inf(resource_dir).ok()
     };
 
-    let output_path = std::env::temp_dir().join(format!(
-        "axonkey-mobile-vhid-{}-{}.json",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|e| format!("无法生成临时结果文件：{e}"))?
-            .as_nanos()
-    ));
+    let temp_dir =
+        std::env::temp_dir().join(format!("axonkey-mobile-vhid-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&temp_dir).map_err(|e| format!("无法创建驱动结果临时目录：{e}"))?;
+    if crate::commands::driver::is_reparse_point(&temp_dir) {
+        let _ = std::fs::remove_dir(&temp_dir);
+        return Err("拒绝使用符号链接或重解析点临时目录。".into());
+    }
+    let output_path = temp_dir.join(format!("axonkey-mobile-vhid-{}.json", uuid::Uuid::new_v4()));
 
     let mut params = format!("{ADMIN_CLI_FLAG} {action}");
-    if let Some(ref inf) = inf_path {
-        params.push_str(" --inf ");
-        params.push_str(&quote_windows_arg(&inf.to_string_lossy()));
-    }
     params.push_str(" --output ");
     params.push_str(&quote_windows_arg(&output_path.to_string_lossy()));
 
@@ -700,8 +802,11 @@ pub(crate) fn run_admin_action(
             }
         }
 
-        let raw = std::fs::read(&output_path).unwrap_or_default();
-        let _ = std::fs::remove_file(&output_path);
+        let raw = if crate::commands::driver::is_reparse_point(&output_path) {
+            Vec::new()
+        } else {
+            std::fs::read(&output_path).unwrap_or_default()
+        };
 
         let log_body = format!(
             "Axonkey Mobile Virtual HID ({action})\r\nExecutable: {}\r\nINF: {:?}\r\nExitCode: {exit_code}\r\nOutput:\r\n{}\r\n",
@@ -709,7 +814,9 @@ pub(crate) fn run_admin_action(
             inf_path,
             String::from_utf8_lossy(&raw)
         );
-        let _ = std::fs::write(log_path, log_body);
+        if !crate::commands::driver::is_reparse_point(log_path) {
+            let _ = std::fs::write(log_path, log_body);
+        }
 
         if raw.is_empty() {
             return Err(format!(
@@ -724,6 +831,8 @@ pub(crate) fn run_admin_action(
         }
         Ok(reply)
     })();
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
 
     invalidate_probe_cache();
     crate::input_service::mobile_quarbor::resume();
@@ -802,5 +911,49 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn quote_windows_arg_follows_command_line_to_argv_backslash_rules() {
+        assert_eq!(
+            quote_windows_arg(r"C:\Temp\out.json"),
+            r#""C:\Temp\out.json""#
+        );
+        assert_eq!(quote_windows_arg(r"C:\Temp\dir\"), r#""C:\Temp\dir\\""#);
+        assert_eq!(quote_windows_arg(r#"a"b"#), r#""a\"b""#);
+        assert_eq!(quote_windows_arg(r#"a\"b"#), r#""a\\\"b""#);
+        assert_eq!(quote_windows_arg(r#"a\\"b\\"#), r#""a\\\\\"b\\\\""#);
+    }
+
+    #[test]
+    fn validates_admin_output_path_and_refuses_overwrite_with_create_new() {
+        let dir =
+            std::env::temp_dir().join(format!("axonkey-mobile-vhid-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let valid_out = dir.join("axonkey-mobile-vhid-result.json");
+        let resolved = validate_admin_output_path(&valid_out).unwrap();
+        assert!(write_new_secure_file(&resolved, br#"{"ok":true}"#).is_ok());
+        // Second write must fail because CREATE_NEW refuses existing targets.
+        assert!(write_new_secure_file(&resolved, br#"{"ok":false}"#).is_err());
+
+        // Reject wrong prefix/extension or outside temp dir.
+        assert!(validate_admin_output_path(&dir.join("evil.exe")).is_err());
+        assert!(
+            validate_admin_output_path(Path::new(r"C:\Windows\axonkey-mobile-vhid-x.json"))
+                .is_err()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_external_inf_outside_allowed_roots() {
+        let dir = std::env::temp_dir().join(format!("axonkey-fake-inf-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let fake_inf = dir.join(DRIVER_INF_NAME);
+        std::fs::write(&fake_inf, b"[Version]").unwrap();
+        let fake_exe_dir = dir.join("app");
+        std::fs::create_dir(&fake_exe_dir).unwrap();
+        assert!(validate_inf_within_allowed_roots(&fake_inf, &fake_exe_dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

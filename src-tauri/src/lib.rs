@@ -122,6 +122,10 @@ pub fn run() {
             input_service::text_output::initialize(app.handle().clone());
             clipboard_history::initialize(app.handle());
             let app_data_dir = app.path().app_data_dir().map_err(std::io::Error::other)?;
+            device_capture::set_state_dir(app_data_dir.clone());
+            device_capture::recover_unconfirmed_driver_attach(
+                app.path().resource_dir().ok().as_deref(),
+            );
             app.manage(app_storage::AppConfigStore::open(
                 app_data_dir.join("app-config.json"),
             ));
@@ -210,12 +214,23 @@ pub fn run() {
         .on_window_event(|window, event| {
             #[cfg(target_os = "macos")]
             if window.label() == "signal-monitor" && matches!(event, tauri::WindowEvent::Destroyed) {
-                window
-                    .state::<AudioServiceManager>()
-                    .stop_signal_monitor(None);
+                if let Some(audio) = window.try_state::<AudioServiceManager>() {
+                    audio.stop_signal_monitor(None);
+                    if let Some(manager) = window.try_state::<DeviceManager>() {
+                        for instance in manager.snapshot().store.instances {
+                            audio.stop_signal_monitor(Some(&instance.id));
+                        }
+                    }
+                }
             }
             if window.label() != MAIN_WINDOW_LABEL {
                 return;
+            }
+            if matches!(
+                event,
+                tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
+            ) {
+                commands::capture::cleanup_capture_on_main_window_close(window.app_handle());
             }
             if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
                 log::info!(
@@ -310,7 +325,8 @@ pub fn run() {
             commands::devices::remove_device_instance,
             commands::devices::reorder_device_instances,
             commands::devices::render_kivo_oled_preview,
-            commands::devices::write_mapping_file,
+            commands::devices::save_mapping_file,
+            commands::devices::export_legacy_to_downloads,
             backup_files::open_backup_location,
             cli_ipc::cli_executable_path,
             cli_ipc::cli_poll_requests,
@@ -320,6 +336,7 @@ pub fn run() {
             commands::capture::capture_list_candidates,
             commands::capture::capture_list_bound_drivers,
             commands::capture::capture_attach_driver,
+            commands::capture::capture_confirm_driver_attach,
             commands::capture::capture_detach_driver,
             commands::capture::capture_parse_draft_svg,
             commands::capture::capture_start_session,
@@ -404,7 +421,20 @@ mod tests {
             scanning: false,
         };
         let targets = super::audio_targets(&snapshot);
-        let expected = if cfg!(any(windows, target_os = "macos")) {
+        let expected = if cfg!(windows) {
+            vec![
+                "rc003",
+                "cmiotA15",
+                "xmBt29",
+                "rc313",
+                "gsR30d",
+                "obeRcuR5",
+                "tclRc802a",
+                "tclRc902n",
+                "tclRc902v",
+                "rmfTx800c",
+            ]
+        } else if cfg!(target_os = "macos") {
             vec![
                 "rc003",
                 "cmiotA15",

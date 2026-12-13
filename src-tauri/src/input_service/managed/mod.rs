@@ -23,9 +23,9 @@ use std::{
     ffi::{CStr, CString},
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{sync_channel, SyncSender},
-        Arc, Condvar, Mutex,
+        Arc, Condvar, Mutex, MutexGuard,
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -33,6 +33,12 @@ use std::{
 use tauri::Emitter;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use tauri::Manager;
+
+pub(super) fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 fn device_kind_matches(device: &Discovered, kind: &str) -> bool {
     if crate::devices::descriptor_registry::requires_information(kind) {
@@ -270,80 +276,95 @@ impl QuarborRegistry {
 
     #[cfg(not(test))]
     fn sync(&self, registrations: &BTreeMap<String, QuarborRegistration>) {
-        let Ok(mut channels) = self.channels.lock() else {
-            return;
-        };
-        if self.gate.load(Ordering::Acquire) {
-            return;
-        }
-        let stale = channels
-            .keys()
-            .filter(|id| !registrations.contains_key(*id))
-            .cloned()
-            .collect::<Vec<_>>();
-        for id in stale {
-            channels.remove(&id);
-        }
-        for (id, registration) in registrations {
-            if let Some((target, channel)) = channels.get(id) {
-                if target == &registration.target && channel.kind == registration.kind {
-                    channel.update_settings(registration.settings.clone());
-                    continue;
+        let mut removed = Vec::new();
+        {
+            let mut channels = lock_or_recover(&self.channels);
+            if self.gate.load(Ordering::Acquire) {
+                return;
+            }
+            let stale = channels
+                .keys()
+                .filter(|id| !registrations.contains_key(*id))
+                .cloned()
+                .collect::<Vec<_>>();
+            for id in stale {
+                if let Some((_, channel)) = channels.remove(&id) {
+                    removed.push(channel);
                 }
             }
-            channels.remove(id);
-            let event_emit = Arc::clone(&self.emit);
-            let instance_id = id.clone();
-            let pressed_keys = Mutex::new(HashSet::new());
-            let emit = Arc::new(move |button: String, pressed: bool| {
-                let mut keys = pressed_keys.lock().unwrap();
-                if pressed {
-                    keys.insert(button);
-                } else {
-                    keys.remove(&button);
+            for (id, registration) in registrations {
+                if let Some((target, channel)) = channels.get(id) {
+                    if target == &registration.target && channel.kind == registration.kind {
+                        channel.update_settings(registration.settings.clone());
+                        continue;
+                    }
                 }
-                let values = keys.iter().map(|key| (key.clone(), 1.0)).collect();
-                event_emit(InputEvent {
-                    instance_id: instance_id.clone(),
-                    values,
-                    pressed: keys.iter().cloned().collect(),
+                if let Some((_, channel)) = channels.remove(id) {
+                    removed.push(channel);
+                }
+                let event_emit = Arc::clone(&self.emit);
+                let instance_id = id.clone();
+                let pressed_keys = Mutex::new(HashSet::new());
+                let emit = Arc::new(move |button: String, pressed: bool| {
+                    let mut keys = lock_or_recover(&pressed_keys);
+                    if pressed {
+                        keys.insert(button);
+                    } else {
+                        keys.remove(&button);
+                    }
+                    let values = keys.iter().map(|key| (key.clone(), 1.0)).collect();
+                    event_emit(InputEvent {
+                        instance_id: instance_id.clone(),
+                        values,
+                        pressed: keys.iter().cloned().collect(),
+                    });
                 });
-            });
-            let input_emit = Arc::clone(&self.emit);
-            let input_instance = id.clone();
-            let input = Arc::new(move |values, pressed| {
-                input_emit(InputEvent {
-                    instance_id: input_instance.clone(),
-                    values,
-                    pressed,
+                let input_emit = Arc::clone(&self.emit);
+                let input_instance = id.clone();
+                let input = Arc::new(move |values, pressed| {
+                    input_emit(InputEvent {
+                        instance_id: input_instance.clone(),
+                        values,
+                        pressed,
+                    });
                 });
-            });
-            channels.insert(
-                id.clone(),
-                (
-                    registration.target.clone(),
-                    ManagedQuarborChannel::start(
-                        id.clone(),
+                channels.insert(
+                    id.clone(),
+                    (
                         registration.target.clone(),
-                        registration.kind.clone(),
-                        registration.settings.clone(),
-                        self.app.clone(),
-                        Arc::clone(&self.gate),
-                        emit,
-                        input,
+                        ManagedQuarborChannel::start(
+                            id.clone(),
+                            registration.target.clone(),
+                            registration.kind.clone(),
+                            registration.settings.clone(),
+                            self.app.clone(),
+                            Arc::clone(&self.gate),
+                            emit,
+                            input,
+                        ),
                     ),
-                ),
-            );
+                );
+            }
+        }
+        // Dropping a Quarbor channel joins its worker thread; offload teardown so the
+        // 8 ms managed HID loop never stalls waiting on synchronous thread joins.
+        if !removed.is_empty() {
+            if thread::Builder::new()
+                .name("Axonkey quarbor teardown".into())
+                .spawn(move || drop(removed))
+                .is_err()
+            {
+                // Fallback: dropped on thread spawn failure.
+            }
         }
     }
 
     fn pause(&self) {
         self.gate.store(true, Ordering::Release);
-        if let Ok(mut channels) = self.channels.lock() {
-            self.gate.store(true, Ordering::Release);
-            // Dropping a channel joins its worker and releases the driver handle.
-            channels.clear();
-        }
+        let mut channels = lock_or_recover(&self.channels);
+        self.gate.store(true, Ordering::Release);
+        // Dropping a channel joins its worker and releases the driver handle.
+        channels.clear();
     }
 
     fn resume(&self) {
@@ -352,10 +373,8 @@ impl QuarborRegistry {
 
     #[cfg_attr(test, allow(dead_code))]
     fn status(&self, id: &str) -> Option<super::InputServiceStatus> {
-        self.channels
-            .lock()
-            .ok()
-            .and_then(|channels| channels.get(id).map(|(_, channel)| channel.status()))
+        let channels = lock_or_recover(&self.channels);
+        channels.get(id).map(|(_, channel)| channel.status())
     }
 }
 
@@ -372,6 +391,9 @@ struct ScanSync {
 
 struct Shared {
     app: Mutex<Option<tauri::AppHandle>>,
+    /// Serializes store mutations and off-snapshot disk persistence.
+    /// Lock order: always acquire `store_write_lock` before `snapshot`.
+    store_write_lock: Mutex<()>,
     snapshot: Mutex<Snapshot>,
     preserved_unknown_instances: Mutex<Vec<Instance>>,
     battery_cache: Mutex<device_info::BatteryCache>,
@@ -381,6 +403,9 @@ struct Shared {
     stop: AtomicBool,
     enabled: AtomicBool,
     rescan_requested: AtomicBool,
+    pair_rescan_epoch: AtomicU64,
+    store_revision: AtomicU64,
+    discovered_revision: AtomicU64,
     scan_sync: Mutex<ScanSync>,
     scan_done: Condvar,
     emit: Arc<dyn Fn(InputEvent) + Send + Sync>,
@@ -391,7 +416,7 @@ struct Shared {
 }
 impl Shared {
     fn save_store(&self, store: &Store) -> Result<(), String> {
-        let preserved = self.preserved_unknown_instances.lock().unwrap();
+        let preserved = lock_or_recover(&self.preserved_unknown_instances).clone();
         persist_store(&self.path, store, &preserved)
     }
 }
@@ -488,11 +513,10 @@ fn persist_store(
         .extend(preserved_unknown_instances.iter().cloned());
     save(path, &combined)
 }
-fn reconcile_registered_instances(
-    store: &mut Store,
-    preserved: &mut Vec<Instance>,
-    path: &std::path::Path,
-) {
+fn compute_reconciled_instances(
+    store: &Store,
+    preserved: &[Instance],
+) -> Option<(Store, Vec<Instance>)> {
     let mut next_store = store.clone();
     let mut demoted = Vec::new();
     next_store.instances.retain(|instance| {
@@ -546,19 +570,10 @@ fn reconcile_registered_instances(
     next_preserved.extend(demoted);
 
     if !changed {
-        return;
+        return None;
     }
     next_store.revision += 1;
-    if path.exists() || path.with_extension("bak").exists() {
-        if let Err(error) = persist_store(path, &next_store, &next_preserved) {
-            log::warn!(
-                target: "axonkey::devices",
-                "保存恢复后的设备实例配置失败: {error}"
-            );
-        }
-    }
-    *preserved = next_preserved;
-    *store = next_store;
+    Some((next_store, next_preserved))
 }
 fn resolve_managed_profile_key<'a>(
     kind: &str,
@@ -823,31 +838,22 @@ impl DeviceManager {
                 true
             }
         });
-        #[cfg(all(target_os = "windows", not(test)))]
-        return Self::start_with_callbacks_and_app(path, emit, legacy_remote, Some(app));
-        #[cfg(any(not(target_os = "windows"), test))]
-        {
-            let manager = Self::start_with_callbacks(path, emit, legacy_remote);
-            *manager.shared.app.lock().unwrap() = Some(app);
-            manager
-        }
+        // Inject AppHandle before spawning worker threads on every platform so
+        // macOS A15Reader / device_info never observe a transient `None`.
+        Self::start_with_callbacks_and_app(path, emit, legacy_remote, Some(app))
     }
     #[cfg(test)]
     fn start_with_emitter(path: PathBuf, emit: Box<dyn Fn(InputEvent) + Send + Sync>) -> Self {
         Self::start_with_callbacks(path, emit, Box::new(|_| true))
     }
-    #[cfg_attr(all(windows, not(test)), allow(dead_code))]
+    #[cfg_attr(not(test), allow(dead_code))]
     fn start_with_callbacks(
         path: PathBuf,
         emit: Box<dyn Fn(InputEvent) + Send + Sync>,
         legacy_remote: Box<dyn Fn(bool) -> bool + Send + Sync>,
     ) -> Self {
-        #[cfg(all(windows, not(test)))]
-        return Self::start_with_callbacks_and_app(path, emit, legacy_remote, None);
-        #[cfg(any(not(windows), test))]
-        Self::start_with_shared(path, Arc::from(emit), legacy_remote)
+        Self::start_with_callbacks_and_app(path, emit, legacy_remote, None)
     }
-    #[cfg(all(windows, not(test)))]
     fn start_with_callbacks_and_app(
         path: PathBuf,
         emit: Box<dyn Fn(InputEvent) + Send + Sync>,
@@ -855,22 +861,32 @@ impl DeviceManager {
         app: Option<tauri::AppHandle>,
     ) -> Self {
         let emit: Arc<dyn Fn(InputEvent) + Send + Sync> = Arc::from(emit);
-        let quarbor = app.map(|app| Arc::new(QuarborRegistry::new(app, Arc::clone(&emit))));
-        Self::start_with_shared(path, emit, legacy_remote, quarbor)
+        #[cfg(all(windows, not(test)))]
+        {
+            let quarbor = app
+                .as_ref()
+                .map(|app| Arc::new(QuarborRegistry::new(app.clone(), Arc::clone(&emit))));
+            Self::start_with_shared(path, emit, legacy_remote, app, quarbor)
+        }
+        #[cfg(any(not(windows), test))]
+        Self::start_with_shared(path, emit, legacy_remote, app)
     }
     #[cfg(all(windows, not(test)))]
     fn start_with_shared(
         path: PathBuf,
         emit: Arc<dyn Fn(InputEvent) + Send + Sync>,
         legacy_remote: Box<dyn Fn(bool) -> bool + Send + Sync>,
+        app: Option<tauri::AppHandle>,
         quarbor: Option<Arc<QuarborRegistry>>,
     ) -> Self {
         let (store, preserved_unknown_instances, error) = match load_with_unknown(&path) {
             Ok(loaded) => (loaded.store, loaded.preserved_unknown_instances, None),
             Err(error) => (Store::default(), Vec::new(), Some(error)),
         };
+        let initial_revision = store.revision;
         let shared = Arc::new(Shared {
-            app: Mutex::new(quarbor.as_ref().map(|registry| registry.app.clone())),
+            app: Mutex::new(app),
+            store_write_lock: Mutex::new(()),
             preserved_unknown_instances: Mutex::new(preserved_unknown_instances),
             battery_cache: Mutex::new(device_info::BatteryCache::load(&path)),
             information_requests: Mutex::new(HashSet::new()),
@@ -887,6 +903,9 @@ impl DeviceManager {
             stop: AtomicBool::new(false),
             enabled: AtomicBool::new(false),
             rescan_requested: AtomicBool::new(false),
+            pair_rescan_epoch: AtomicU64::new(0),
+            store_revision: AtomicU64::new(initial_revision),
+            discovered_revision: AtomicU64::new(0),
             scan_sync: Mutex::new(ScanSync::default()),
             scan_done: Condvar::new(),
             emit,
@@ -901,13 +920,16 @@ impl DeviceManager {
         path: PathBuf,
         emit: Arc<dyn Fn(InputEvent) + Send + Sync>,
         legacy_remote: Box<dyn Fn(bool) -> bool + Send + Sync>,
+        app: Option<tauri::AppHandle>,
     ) -> Self {
         let (store, preserved_unknown_instances, error) = match load_with_unknown(&path) {
             Ok(loaded) => (loaded.store, loaded.preserved_unknown_instances, None),
             Err(error) => (Store::default(), Vec::new(), Some(error)),
         };
+        let initial_revision = store.revision;
         let shared = Arc::new(Shared {
-            app: Mutex::new(None),
+            app: Mutex::new(app),
+            store_write_lock: Mutex::new(()),
             preserved_unknown_instances: Mutex::new(preserved_unknown_instances),
             battery_cache: Mutex::new(device_info::BatteryCache::load(&path)),
             information_requests: Mutex::new(HashSet::new()),
@@ -924,6 +946,9 @@ impl DeviceManager {
             stop: AtomicBool::new(false),
             enabled: AtomicBool::new(false),
             rescan_requested: AtomicBool::new(false),
+            pair_rescan_epoch: AtomicU64::new(0),
+            store_revision: AtomicU64::new(initial_revision),
+            discovered_revision: AtomicU64::new(0),
             scan_sync: Mutex::new(ScanSync::default()),
             scan_done: Condvar::new(),
             emit,
@@ -944,7 +969,7 @@ impl DeviceManager {
         let worker = match worker {
             Ok(worker) => Some(worker),
             Err(error) => {
-                shared.snapshot.lock().unwrap().error = Some(error.to_string());
+                lock_or_recover(&shared.snapshot).error = Some(error.to_string());
                 None
             }
         };
@@ -955,7 +980,7 @@ impl DeviceManager {
     }
     pub fn snapshot(&self) -> Snapshot {
         let (_, app_id) = crate::foreground::context();
-        let mut snapshot = self.shared.snapshot.lock().unwrap().clone();
+        let mut snapshot = lock_or_recover(&self.shared.snapshot).clone();
         for instance in &snapshot.store.instances {
             let profile_id = effective_instance(instance, app_id.as_deref())
                 .active_profile_id
@@ -974,29 +999,53 @@ impl DeviceManager {
 
     fn schedule_descriptor_refresh(&self) -> u64 {
         {
-            let mut snapshot = self.shared.snapshot.lock().unwrap();
-            if snapshot.error.is_some() {
-                if let Ok(loaded) = load_with_unknown(&self.shared.path) {
-                    *self.shared.preserved_unknown_instances.lock().unwrap() =
-                        loaded.preserved_unknown_instances;
-                    snapshot.store = loaded.store;
-                    snapshot.error = None;
+            let _write_guard = lock_or_recover(&self.shared.store_write_lock);
+            let pending_reconcile = {
+                let mut snapshot = lock_or_recover(&self.shared.snapshot);
+                if snapshot.error.is_some() {
+                    if let Ok(loaded) = load_with_unknown(&self.shared.path) {
+                        *lock_or_recover(&self.shared.preserved_unknown_instances) =
+                            loaded.preserved_unknown_instances;
+                        self.shared
+                            .store_revision
+                            .store(loaded.store.revision, Ordering::Release);
+                        snapshot.store = loaded.store;
+                        snapshot.error = None;
+                    }
+                    snapshot.scanning = true;
+                    None
+                } else {
+                    let preserved = lock_or_recover(&self.shared.preserved_unknown_instances);
+                    let reconciled = compute_reconciled_instances(&snapshot.store, &preserved);
+                    snapshot.scanning = true;
+                    reconciled
                 }
-            } else {
-                let mut preserved = self.shared.preserved_unknown_instances.lock().unwrap();
-                reconcile_registered_instances(
-                    &mut snapshot.store,
-                    &mut preserved,
-                    &self.shared.path,
-                );
+            };
+            if let Some((next_store, next_preserved)) = pending_reconcile {
+                if self.shared.path.exists() || self.shared.path.with_extension("bak").exists() {
+                    if let Err(error) =
+                        persist_store(&self.shared.path, &next_store, &next_preserved)
+                    {
+                        log::warn!(
+                            target: "axonkey::devices",
+                            "保存恢复后的设备实例配置失败: {error}"
+                        );
+                    }
+                }
+                let mut snapshot = lock_or_recover(&self.shared.snapshot);
+                *lock_or_recover(&self.shared.preserved_unknown_instances) = next_preserved;
+                self.shared
+                    .store_revision
+                    .store(next_store.revision, Ordering::Release);
+                snapshot.store = next_store;
             }
-            snapshot.scanning = true;
         }
         let target = {
-            let mut sync = self.shared.scan_sync.lock().unwrap();
+            let mut sync = lock_or_recover(&self.shared.scan_sync);
             sync.requested = sync.requested.saturating_add(1);
             sync.requested
         };
+        self.shared.pair_rescan_epoch.fetch_add(1, Ordering::AcqRel);
         self.shared.rescan_requested.store(true, Ordering::Release);
         target
     }
@@ -1010,7 +1059,7 @@ impl DeviceManager {
     pub fn refresh_descriptors_and_wait(&self, timeout: Duration) -> Snapshot {
         let target = self.schedule_descriptor_refresh();
         if !timeout.is_zero() {
-            let guard = self.shared.scan_sync.lock().unwrap();
+            let guard = lock_or_recover(&self.shared.scan_sync);
             let _ = self
                 .shared
                 .scan_done
@@ -1036,18 +1085,14 @@ impl DeviceManager {
     ) -> Result<bool, String> {
         self.validate_recording_target(instance_id)?;
         let (reply, result) = sync_channel(1);
-        self.shared
-            .recording_requests
-            .lock()
-            .unwrap()
-            .push((instance_id.into(), request, reply));
+        lock_or_recover(&self.shared.recording_requests).push((instance_id.into(), request, reply));
         result
             .recv_timeout(Duration::from_secs(3))
             .map_err(|_| "录音控制未响应，请检查设备连接".to_string())?
     }
 
     fn validate_recording_target(&self, instance_id: &str) -> Result<(), String> {
-        let snapshot = self.shared.snapshot.lock().unwrap();
+        let snapshot = lock_or_recover(&self.shared.snapshot);
         let instance = snapshot
             .store
             .instances
@@ -1085,10 +1130,10 @@ impl DeviceManager {
     pub fn shutdown(&self) {
         self.shared.stop.store(true, Ordering::Release);
         {
-            let _guard = self.shared.scan_sync.lock().unwrap();
+            let _guard = lock_or_recover(&self.shared.scan_sync);
             self.shared.scan_done.notify_all();
         }
-        if let Some(worker) = self.worker.lock().unwrap().take() {
+        if let Some(worker) = lock_or_recover(&self.worker).take() {
             let _ = worker.join();
         }
         #[cfg(windows)]
@@ -1110,125 +1155,131 @@ impl DeviceManager {
     }
     /// Compare-and-swap prevents a stale editor from overwriting a hardware profile switch.
     pub fn put(&self, revision: u64, mut instance: Instance) -> Result<Snapshot, String> {
-        let mut snapshot = self.shared.snapshot.lock().unwrap();
-        if let Some(error) = &snapshot.error {
-            return Err(error.clone());
-        }
-        if revision != snapshot.store.revision {
-            return Err("配置已经变化，请重试本次修改".into());
-        }
-        let old = snapshot
-            .store
-            .instances
-            .iter()
-            .find(|i| i.id == instance.id);
-        if old.is_none()
-            && !instance.id.is_empty()
-            && self
-                .shared
-                .preserved_unknown_instances
-                .lock()
-                .unwrap()
+        let _write_guard = lock_or_recover(&self.shared.store_write_lock);
+        let (next, updated_id, updated_errors) = {
+            let snapshot = lock_or_recover(&self.shared.snapshot);
+            if let Some(error) = &snapshot.error {
+                return Err(error.clone());
+            }
+            if revision != snapshot.store.revision {
+                return Err("配置已经变化，请重试本次修改".into());
+            }
+            let old = snapshot
+                .store
+                .instances
                 .iter()
-                .any(|i| i.id == instance.id)
-        {
-            return Err("不能更改已有实例的设备支持包".into());
-        }
-        let requested_quarbor_target = instance
-            .quarbor_target
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        let old_binding = old.and_then(|i| i.binding.clone());
-        let old_quarbor_target = old.and_then(|i| i.quarbor_target.clone());
-        if let Some(old) = old {
-            if old.kind != instance.kind {
+                .find(|i| i.id == instance.id);
+            if old.is_none()
+                && !instance.id.is_empty()
+                && lock_or_recover(&self.shared.preserved_unknown_instances)
+                    .iter()
+                    .any(|i| i.id == instance.id)
+            {
                 return Err("不能更改已有实例的设备支持包".into());
             }
-            if old.binding == instance.binding {
-                instance.binding_quality = old.binding_quality.clone();
-                instance.binding_pairing_id = old.binding_pairing_id.clone();
-                instance.voice_target = old.voice_target.clone();
-                instance.quarbor_target = old.quarbor_target.clone();
-                if let (Some(binding), Some(requested)) =
-                    (&instance.binding, requested_quarbor_target.as_deref())
-                {
-                    if instance.quarbor_target.as_deref() != Some(requested) {
-                        if let Some(device) = snapshot.discovered.iter().find(|d| &d.id == binding)
-                        {
-                            if verified_quarbor_target_for_put(
-                                &instance.kind,
-                                device,
-                                old_binding.as_deref(),
-                                old_quarbor_target.as_deref(),
-                                requested,
-                            ) {
-                                instance.quarbor_target = Some(requested.to_string());
+            let requested_quarbor_target = instance
+                .quarbor_target
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let old_binding = old.and_then(|i| i.binding.clone());
+            let old_quarbor_target = old.and_then(|i| i.quarbor_target.clone());
+            if let Some(old) = old {
+                if old.kind != instance.kind {
+                    return Err("不能更改已有实例的设备支持包".into());
+                }
+                if old.binding == instance.binding {
+                    instance.binding_quality = old.binding_quality.clone();
+                    instance.binding_pairing_id = old.binding_pairing_id.clone();
+                    instance.voice_target = old.voice_target.clone();
+                    instance.quarbor_target = old.quarbor_target.clone();
+                    if let (Some(binding), Some(requested)) =
+                        (&instance.binding, requested_quarbor_target.as_deref())
+                    {
+                        if instance.quarbor_target.as_deref() != Some(requested) {
+                            if let Some(device) =
+                                snapshot.discovered.iter().find(|d| &d.id == binding)
+                            {
+                                if verified_quarbor_target_for_put(
+                                    &instance.kind,
+                                    device,
+                                    old_binding.as_deref(),
+                                    old_quarbor_target.as_deref(),
+                                    requested,
+                                ) {
+                                    instance.quarbor_target = Some(requested.to_string());
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-        if instance.binding != old_binding {
-            instance.quarbor_target = None;
-            if let Some(binding) = &instance.binding {
-                let device = snapshot
-                    .discovered
-                    .iter()
-                    .find(|d| &d.id == binding)
-                    .ok_or("设备已经离线，请重新扫描")?;
-                if device.identity_quality == "ambiguous" {
-                    return Err("设备标识冲突，不能确定目标实物".into());
-                }
-                instance.binding_quality = Some(device.identity_quality.clone());
-                instance.binding_pairing_id = device.pairing_id.clone();
-                instance.voice_target = device.bluetooth_address.clone();
-                if !device_kind_matches(device, &instance.kind) {
-                    return Err("设备与支持包不匹配".into());
-                }
-                if let Some(requested) = requested_quarbor_target.as_deref() {
-                    if verified_quarbor_target_for_put(
-                        &instance.kind,
-                        device,
-                        old_binding.as_deref(),
-                        old_quarbor_target.as_deref(),
-                        requested,
-                    ) {
-                        instance.quarbor_target = Some(requested.to_string());
+            if instance.binding != old_binding {
+                instance.quarbor_target = None;
+                if let Some(binding) = &instance.binding {
+                    let device = snapshot
+                        .discovered
+                        .iter()
+                        .find(|d| &d.id == binding)
+                        .ok_or("设备已经离线，请重新扫描")?;
+                    if device.identity_quality == "ambiguous" {
+                        return Err("设备标识冲突，不能确定目标实物".into());
+                    }
+                    instance.binding_quality = Some(device.identity_quality.clone());
+                    instance.binding_pairing_id = device.pairing_id.clone();
+                    instance.voice_target = device.bluetooth_address.clone();
+                    if !device_kind_matches(device, &instance.kind) {
+                        return Err("设备与支持包不匹配".into());
+                    }
+                    if let Some(requested) = requested_quarbor_target.as_deref() {
+                        if verified_quarbor_target_for_put(
+                            &instance.kind,
+                            device,
+                            old_binding.as_deref(),
+                            old_quarbor_target.as_deref(),
+                            requested,
+                        ) {
+                            instance.quarbor_target = Some(requested.to_string());
+                        }
                     }
                 }
             }
-        }
-        if instance.binding.is_none() {
-            instance.binding_quality = None;
-            instance.binding_pairing_id = None;
-            instance.voice_target = None;
-            instance.quarbor_target = None;
-        }
-        if instance.id.is_empty() {
-            instance.id = unique_id();
-        }
-        let mut next = snapshot.store.clone();
-        let index = if let Some((index, current)) = next
-            .instances
-            .iter_mut()
-            .enumerate()
-            .find(|(_, i)| i.id == instance.id)
-        {
-            *current = instance;
-            index
-        } else {
-            next.instances.push(instance);
-            next.instances.len() - 1
+            if instance.binding.is_none() {
+                instance.binding_quality = None;
+                instance.binding_pairing_id = None;
+                instance.voice_target = None;
+                instance.quarbor_target = None;
+            }
+            if instance.id.is_empty() {
+                instance.id = unique_id();
+            }
+            let mut next = snapshot.store.clone();
+            let index = if let Some((index, current)) = next
+                .instances
+                .iter_mut()
+                .enumerate()
+                .find(|(_, i)| i.id == instance.id)
+            {
+                *current = instance;
+                index
+            } else {
+                next.instances.push(instance);
+                next.instances.len() - 1
+            };
+            validate(&next)?;
+            normalize_instance(&mut next.instances[index]);
+            let updated_id = next.instances[index].id.clone();
+            let updated_errors = instance_mapping_errors(&next.instances[index]);
+            next.revision += 1;
+            (next, updated_id, updated_errors)
         };
-        validate(&next)?;
-        normalize_instance(&mut next.instances[index]);
-        let updated_id = next.instances[index].id.clone();
-        let updated_errors = instance_mapping_errors(&next.instances[index]);
-        next.revision += 1;
+        // Persist outside `snapshot` lock so 8 ms HID polling and UI readers never block on fsync.
         self.shared.save_store(&next)?;
+        let mut snapshot = lock_or_recover(&self.shared.snapshot);
+        self.shared
+            .store_revision
+            .store(next.revision, Ordering::Release);
         snapshot.store = next;
         if updated_errors.is_empty() {
             if let Some(status) = snapshot.runtime.get_mut(&updated_id) {
@@ -1248,99 +1299,132 @@ impl DeviceManager {
         instance_id: &str,
         target: &str,
     ) -> Result<Snapshot, String> {
-        let mut snapshot = self.shared.snapshot.lock().unwrap();
-        let mut next = snapshot.store.clone();
-        let instance = next
-            .instances
-            .iter_mut()
-            .find(|instance| instance.id == instance_id)
-            .ok_or("未找到要更新驱动状态的设备实例")?;
-        if crate::devices::descriptor_registry::descriptor_for_kind(&instance.kind).is_none()
-            || uses_vendor_usb_hid(&instance.kind)
-        {
-            return Err("此设备不支持 Quarbor 按键驱动".into());
-        }
-        if instance.quarbor_target.as_deref() != Some(target) {
+        let _write_guard = lock_or_recover(&self.shared.store_write_lock);
+        let next = {
+            let snapshot = lock_or_recover(&self.shared.snapshot);
+            let mut next = snapshot.store.clone();
+            let instance = next
+                .instances
+                .iter_mut()
+                .find(|instance| instance.id == instance_id)
+                .ok_or("未找到要更新驱动状态的设备实例")?;
+            if crate::devices::descriptor_registry::descriptor_for_kind(&instance.kind).is_none()
+                || uses_vendor_usb_hid(&instance.kind)
+            {
+                return Err("此设备不支持 Quarbor 按键驱动".into());
+            }
+            if instance.quarbor_target.as_deref() == Some(target) {
+                return Ok(snapshot.clone());
+            }
             instance.quarbor_target = Some(target.to_string());
             next.revision += 1;
             validate(&next)?;
-            self.shared.save_store(&next)?;
-            snapshot.store = next;
-        }
+            next
+        };
+        self.shared.save_store(&next)?;
+        let mut snapshot = lock_or_recover(&self.shared.snapshot);
+        self.shared
+            .store_revision
+            .store(next.revision, Ordering::Release);
+        snapshot.store = next;
         Ok(snapshot.clone())
     }
     pub fn unbind(&self, instance_id: &str) -> Result<Snapshot, String> {
-        let mut snapshot = self.shared.snapshot.lock().unwrap();
-        let mut next = snapshot.store.clone();
-        let instance = next
-            .instances
-            .iter_mut()
-            .find(|instance| instance.id == instance_id)
-            .ok_or("未找到要解除绑定的设备实例")?;
-        if instance.binding.is_none() {
-            return Ok(snapshot.clone());
-        }
-        instance.binding = None;
-        instance.binding_quality = None;
-        instance.binding_pairing_id = None;
-        instance.voice_target = None;
-        instance.quarbor_target = None;
-        instance.hide_driver_missing_reminder = None;
-        next.revision += 1;
-        validate(&next)?;
+        let _write_guard = lock_or_recover(&self.shared.store_write_lock);
+        let next = {
+            let snapshot = lock_or_recover(&self.shared.snapshot);
+            let mut next = snapshot.store.clone();
+            let instance = next
+                .instances
+                .iter_mut()
+                .find(|instance| instance.id == instance_id)
+                .ok_or("未找到要解除绑定的设备实例")?;
+            if instance.binding.is_none() {
+                return Ok(snapshot.clone());
+            }
+            instance.binding = None;
+            instance.binding_quality = None;
+            instance.binding_pairing_id = None;
+            instance.voice_target = None;
+            instance.quarbor_target = None;
+            instance.hide_driver_missing_reminder = None;
+            next.revision += 1;
+            validate(&next)?;
+            next
+        };
         self.shared.save_store(&next)?;
+        let mut snapshot = lock_or_recover(&self.shared.snapshot);
+        self.shared
+            .store_revision
+            .store(next.revision, Ordering::Release);
         snapshot.store = next;
         Ok(snapshot.clone())
     }
     pub fn remove(&self, revision: u64, id: &str) -> Result<Snapshot, String> {
-        let mut snapshot = self.shared.snapshot.lock().unwrap();
-        if snapshot.error.is_some() || revision != snapshot.store.revision {
-            return Err("配置已变化或无法读取，请刷新后重试".into());
-        }
-        let mut next = snapshot.store.clone();
-        next.instances.retain(|i| i.id != id);
-        let mut preserved = self.shared.preserved_unknown_instances.lock().unwrap();
-        let mut next_preserved = preserved.clone();
-        next_preserved.retain(|i| i.id != id);
-        next.revision += 1;
+        let _write_guard = lock_or_recover(&self.shared.store_write_lock);
+        let (next, next_preserved) = {
+            let snapshot = lock_or_recover(&self.shared.snapshot);
+            if snapshot.error.is_some() || revision != snapshot.store.revision {
+                return Err("配置已变化或无法读取，请刷新后重试".into());
+            }
+            let mut next = snapshot.store.clone();
+            next.instances.retain(|i| i.id != id);
+            let mut next_preserved =
+                lock_or_recover(&self.shared.preserved_unknown_instances).clone();
+            next_preserved.retain(|i| i.id != id);
+            next.revision += 1;
+            (next, next_preserved)
+        };
         persist_store(&self.shared.path, &next, &next_preserved)?;
-        *preserved = next_preserved;
+        let mut snapshot = lock_or_recover(&self.shared.snapshot);
+        *lock_or_recover(&self.shared.preserved_unknown_instances) = next_preserved;
+        self.shared
+            .store_revision
+            .store(next.revision, Ordering::Release);
         snapshot.store = next;
         Ok(snapshot.clone())
     }
     pub fn reorder(&self, revision: u64, ids: &[String]) -> Result<Snapshot, String> {
-        let mut snapshot = self.shared.snapshot.lock().unwrap();
-        if snapshot.error.is_some() || revision != snapshot.store.revision {
-            return Err("配置已变化或无法读取，请刷新后重试".into());
-        }
-        if ids.len() != snapshot.store.instances.len()
-            || ids.iter().collect::<HashSet<_>>().len() != ids.len()
-            || ids.iter().any(|id| {
-                !snapshot
-                    .store
-                    .instances
-                    .iter()
-                    .any(|instance| &instance.id == id)
-            })
-        {
-            return Err("设备顺序无效".into());
-        }
-        let instances = snapshot.store.instances.clone();
-        let mut next = snapshot.store.clone();
-        next.instances = ids
-            .iter()
-            .filter_map(|id| {
-                instances
-                    .iter()
-                    .find(|instance| &instance.id == id)
-                    .cloned()
-            })
-            .collect();
-        if next.instances == snapshot.store.instances {
-            return Ok(snapshot.clone());
-        }
-        next.revision += 1;
+        let _write_guard = lock_or_recover(&self.shared.store_write_lock);
+        let next = {
+            let snapshot = lock_or_recover(&self.shared.snapshot);
+            if snapshot.error.is_some() || revision != snapshot.store.revision {
+                return Err("配置已变化或无法读取，请刷新后重试".into());
+            }
+            if ids.len() != snapshot.store.instances.len()
+                || ids.iter().collect::<HashSet<_>>().len() != ids.len()
+                || ids.iter().any(|id| {
+                    !snapshot
+                        .store
+                        .instances
+                        .iter()
+                        .any(|instance| &instance.id == id)
+                })
+            {
+                return Err("设备顺序无效".into());
+            }
+            let instances = snapshot.store.instances.clone();
+            let mut next = snapshot.store.clone();
+            next.instances = ids
+                .iter()
+                .filter_map(|id| {
+                    instances
+                        .iter()
+                        .find(|instance| &instance.id == id)
+                        .cloned()
+                })
+                .collect();
+            if next.instances == snapshot.store.instances {
+                return Ok(snapshot.clone());
+            }
+            next.revision += 1;
+            next
+        };
         self.shared.save_store(&next)?;
+        let mut snapshot = lock_or_recover(&self.shared.snapshot);
+        self.shared
+            .store_revision
+            .store(next.revision, Ordering::Release);
         snapshot.store = next;
         Ok(snapshot.clone())
     }
@@ -1428,7 +1512,7 @@ impl Reader {
                 {
                     self.gestures = Gestures::default();
                     self.holds.release_instance(&instance.id);
-                    self.quick_mode.lock().unwrap().reset();
+                    lock_or_recover(&self.quick_mode).reset();
                     self.maps = settings.behaviors;
                     self.quick_profiles = settings.quick_profiles;
                 }
@@ -1441,7 +1525,7 @@ impl Reader {
                 {
                     self.gestures = Gestures::default();
                     self.holds.release_instance(&instance.id);
-                    self.quick_mode.lock().unwrap().reset();
+                    lock_or_recover(&self.quick_mode).reset();
                     self.maps = settings.behaviors;
                     self.quick_profiles = settings.quick_profiles;
                 }
@@ -1475,7 +1559,7 @@ impl Reader {
         } else {
             self.local_pressed.remove(key);
         }
-        let intercept = self.quick_mode.lock().unwrap().edge(key, down, now);
+        let intercept = lock_or_recover(&self.quick_mode).edge(key, down, now);
         match intercept {
             super::quick_mode::Intercept::PassThrough => {}
             super::quick_mode::Intercept::Swallow => return,
@@ -1541,7 +1625,7 @@ impl Reader {
             }
             self.holds.release_instance(&self.config.instance.id);
             let still_down = self.local_pressed.contains(&exec.input);
-            let mut mode = self.quick_mode.lock().unwrap();
+            let mut mode = lock_or_recover(&self.quick_mode);
             let entered = mode.enter_trigger(
                 &self.config.instance.id,
                 &self.config.instance.kind,
@@ -1598,7 +1682,7 @@ impl Drop for Reader {
     fn drop(&mut self) {
         self.config.cancel.store(true, Ordering::Release);
         self.holds.release_instance(&self.config.instance.id);
-        self.quick_mode.lock().unwrap().reset();
+        lock_or_recover(&self.quick_mode).reset();
         if let (Some(oled), InputReader::Hid(device)) = (self.oled.take(), &self.device) {
             oled.shutdown_and_release(device);
         }
@@ -1789,7 +1873,7 @@ fn open_device(
 ) -> Result<HidDevice, String> {
     // Serialize the process-global macOS open mode across managers and diagnostics.
     static OPEN: Mutex<()> = Mutex::new(());
-    let _open = OPEN.lock().unwrap();
+    let _open = lock_or_recover(&OPEN);
     #[cfg(target_os = "macos")]
     unsafe {
         unsafe extern "C" {
@@ -1903,43 +1987,60 @@ impl Drop for HidSession {
         }
     }
 }
-fn remember_pairing_ids(snapshot: &mut Snapshot, discovered: &[Discovered], shared: &Shared) {
-    if snapshot.error.is_some() {
-        return;
-    }
-    let mut next = snapshot.store.clone();
-    let mut changed = false;
-    for instance in &mut next.instances {
-        if instance.binding_pairing_id.is_none() {
-            if let Some(device) = discovered.iter().find(|d| {
-                Some(&d.id) == instance.binding.as_ref()
-                    && device_kind_matches(d, &instance.kind)
-                    && d.identity_quality != "ambiguous"
-                    && d.pairing_id.is_some()
-            }) {
-                instance.binding_pairing_id = device.pairing_id.clone();
-                changed = true;
+fn remember_pairing_ids(discovered: &[Discovered], shared: &Shared) {
+    let _write_guard = lock_or_recover(&shared.store_write_lock);
+    let next = {
+        let snapshot = lock_or_recover(&shared.snapshot);
+        if snapshot.error.is_some() {
+            return;
+        }
+        let mut next = snapshot.store.clone();
+        let mut changed = false;
+        for instance in &mut next.instances {
+            if instance.binding_pairing_id.is_none() {
+                if let Some(device) = discovered.iter().find(|d| {
+                    Some(&d.id) == instance.binding.as_ref()
+                        && device_kind_matches(d, &instance.kind)
+                        && d.identity_quality != "ambiguous"
+                        && d.pairing_id.is_some()
+                }) {
+                    instance.binding_pairing_id = device.pairing_id.clone();
+                    changed = true;
+                }
+            }
+            if instance.voice_target.is_none() {
+                if let Some(device) = discovered.iter().find(|d| {
+                    Some(&d.id) == instance.binding.as_ref()
+                        && device_kind_matches(d, &instance.kind)
+                        && d.identity_quality != "ambiguous"
+                        && d.bluetooth_address.is_some()
+                }) {
+                    instance.voice_target = device.bluetooth_address.clone();
+                    changed = true;
+                }
             }
         }
-        if instance.voice_target.is_none() {
-            if let Some(device) = discovered.iter().find(|d| {
-                Some(&d.id) == instance.binding.as_ref()
-                    && device_kind_matches(d, &instance.kind)
-                    && d.identity_quality != "ambiguous"
-                    && d.bluetooth_address.is_some()
-            }) {
-                instance.voice_target = device.bluetooth_address.clone();
-                changed = true;
-            }
+        if !changed {
+            return;
         }
-    }
-    if !changed {
-        return;
-    }
-    next.revision += 1;
+        next.revision += 1;
+        next
+    };
     match validate(&next).and_then(|_| shared.save_store(&next)) {
-        Ok(()) => snapshot.store = next,
-        Err(error) => snapshot.error = Some(error),
+        Ok(()) => {
+            let mut snapshot = lock_or_recover(&shared.snapshot);
+            shared
+                .store_revision
+                .store(next.revision, Ordering::Release);
+            snapshot.store = next;
+        }
+        Err(error) => {
+            // Runtime persistence failure is transient; log without poisoning snapshot.error.
+            log::warn!(
+                target: "axonkey::devices",
+                "Failed to persist backfilled pairing metadata (transient): {error}"
+            );
+        }
     }
 }
 
@@ -2249,12 +2350,227 @@ fn next_wait(
         .clamp(Duration::from_millis(1), cap)
 }
 
+struct DiscoveryScanOutcome {
+    paths: Option<HashMap<String, CString>>,
+    #[cfg(all(windows, not(test)))]
+    driver_devices: Option<Vec<crate::quarbor_installer::Device>>,
+}
+
+fn perform_discovery_scan(
+    api: &mut HidApi,
+    shared: &Shared,
+    sessions: &mut HashMap<String, String>,
+    paired_devices: &[paired::Device],
+    pairing_error: Option<&str>,
+) -> DiscoveryScanOutcome {
+    let scan_target_seq = lock_or_recover(&shared.scan_sync).requested;
+    #[cfg(all(windows, not(test)))]
+    let (driver_devices, driver_error) = match crate::windows_driver_devices::list_present() {
+        Ok(devices) => (Some(devices), None),
+        Err(error) => (None, Some(error)),
+    };
+    let result = api.refresh_devices();
+    let mut discovered = vec![];
+    let mut seen_paths = HashSet::new();
+    let mut next_paths = HashMap::new();
+    let mut seen_containers = HashSet::new();
+    let stored = lock_or_recover(&shared.snapshot).store.instances.clone();
+    let bindings: HashSet<String> = stored.iter().filter_map(|i| i.binding.clone()).collect();
+    let pairing_bindings: HashMap<String, String> = stored
+        .iter()
+        .filter_map(|i| Some((i.binding_pairing_id.clone()?, i.binding.clone()?)))
+        .collect();
+    let hid_ok = result.is_ok();
+    if hid_ok {
+        for info in api.device_list() {
+            let Some(kind) = supported(info) else {
+                continue;
+            };
+            let path = info.path().to_string_lossy().into_owned();
+            let address = paired::hid_address(info);
+            let container_key = physical_hid_container_key(kind, &path, address.as_deref());
+            if !seen_containers.insert(container_key.clone()) {
+                continue;
+            }
+            seen_paths.insert(container_key.clone());
+            let serial = info.serial_number().filter(|s| !s.trim().is_empty());
+            let pairing_id = address.as_ref().map(|address| {
+                paired::identity(
+                    kind,
+                    info.vendor_id(),
+                    info.product_id(),
+                    address,
+                    &HashSet::new(),
+                )
+            });
+            let legacy_id = serial.map(|serial| {
+                digest(&format!(
+                    "{kind}:{}:{}:{serial}",
+                    info.vendor_id(),
+                    info.product_id()
+                ))
+            });
+            let id = if let Some(id) = pairing_id.as_ref().and_then(|id| pairing_bindings.get(id)) {
+                id.clone()
+            } else if let Some(id) = legacy_id.as_ref().filter(|id| bindings.contains(*id)) {
+                id.clone()
+            } else if let Some(address) = &address {
+                paired::identity(
+                    kind,
+                    info.vendor_id(),
+                    info.product_id(),
+                    address,
+                    &bindings,
+                )
+            } else if let Some(id) = legacy_id {
+                id
+            } else {
+                sessions
+                    .entry(container_key)
+                    .or_insert_with(|| digest(&unique_id()))
+                    .clone()
+            };
+            next_paths.insert(id.clone(), info.path().to_owned());
+            discovered.push(Discovered {
+                id,
+                kind: kind.into(),
+                name: info.product_string().unwrap_or(kind).into(),
+                transport: format!("{:?}", info.bus_type()),
+                identity_quality: if serial.is_some() || address.is_some() {
+                    "serial"
+                } else {
+                    "session"
+                }
+                .into(),
+                vendor_id: info.vendor_id(),
+                product_id: info.product_id(),
+                connected: true,
+                paired: false,
+                device_info: Default::default(),
+                pairing_id,
+                bluetooth_address: address,
+                hid_instance_id: path
+                    .strip_prefix(r"\\?\")
+                    .and_then(|path| path.rsplit_once("#{").map(|(id, _)| id.replace('#', "\\"))),
+            });
+        }
+        sessions.retain(|path, _| seen_paths.contains(path));
+        // Duplicate serials are ambiguous. Do not choose one arbitrarily.
+        let mut counts = HashMap::new();
+        for d in &discovered {
+            *counts.entry(d.id.clone()).or_insert(0) += 1;
+        }
+        for d in &mut discovered {
+            if counts[&d.id] > 1 {
+                next_paths.remove(&d.id);
+                d.identity_quality = "ambiguous".into();
+            }
+        }
+        discovered.dedup_by(|a, b| a.id == b.id);
+        paired::merge(
+            &mut discovered,
+            paired_devices,
+            &bindings,
+            &pairing_bindings,
+        );
+        #[cfg(all(windows, not(test)))]
+        if let Some(ref devices) = driver_devices {
+            merge_driver_devices(&mut discovered, devices, &bindings, &pairing_bindings);
+        }
+    }
+    let discovered_for_pairing = if hid_ok {
+        let mut snapshot = lock_or_recover(&shared.snapshot);
+        snapshot.scanning = false;
+        snapshot.scan_error = result
+            .err()
+            .map(|e| e.to_string())
+            .or_else(|| pairing_error.map(str::to_owned));
+        #[cfg(all(windows, not(test)))]
+        if snapshot.scan_error.is_none() {
+            snapshot.scan_error = driver_error;
+        }
+        device_info::retain_readings(
+            &mut discovered,
+            &snapshot.discovered,
+            &lock_or_recover(&shared.battery_cache),
+        );
+        let cloned = discovered.clone();
+        snapshot.discovered = discovered;
+        shared.discovered_revision.fetch_add(1, Ordering::Release);
+        Some(cloned)
+    } else {
+        let mut snapshot = lock_or_recover(&shared.snapshot);
+        snapshot.scanning = false;
+        snapshot.scan_error = result
+            .err()
+            .map(|e| e.to_string())
+            .or_else(|| pairing_error.map(str::to_owned));
+        #[cfg(all(windows, not(test)))]
+        if snapshot.scan_error.is_none() {
+            snapshot.scan_error = driver_error;
+        }
+        None
+    };
+    if let Some(discovered) = discovered_for_pairing {
+        remember_pairing_ids(&discovered, shared);
+    }
+    {
+        let mut sync = lock_or_recover(&shared.scan_sync);
+        if sync.completed < scan_target_seq {
+            sync.completed = scan_target_seq;
+        }
+        shared.scan_done.notify_all();
+    }
+    DiscoveryScanOutcome {
+        paths: hid_ok.then_some(next_paths),
+        #[cfg(all(windows, not(test)))]
+        driver_devices,
+    }
+}
+
+fn spawn_pairing_scanner(
+    shared: Arc<Shared>,
+) -> std::sync::mpsc::Receiver<Result<Vec<paired::Device>, String>> {
+    let (pair_tx, pair_rx) = sync_channel(1);
+    thread::spawn(move || {
+        let mut seen_pair_epoch = shared.pair_rescan_epoch.load(Ordering::Acquire);
+        while !shared.stop.load(Ordering::Acquire) {
+            if pair_tx.send(paired::scan()).is_err() {
+                break;
+            }
+            for _ in 0..50 {
+                if shared.stop.load(Ordering::Acquire) {
+                    return;
+                }
+                let current_epoch = shared.pair_rescan_epoch.load(Ordering::Acquire);
+                if current_epoch != seen_pair_epoch {
+                    seen_pair_epoch = current_epoch;
+                    break;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+    });
+    pair_rx
+}
+
 fn run(shared: Arc<Shared>) {
     let _session = HidSession::acquire();
+    #[cfg(all(windows, not(test)))]
+    let api = match HidApi::new() {
+        Ok(api) => api,
+        Err(error) => {
+            let mut s = lock_or_recover(&shared.snapshot);
+            s.scan_error = Some(error.to_string());
+            s.scanning = false;
+            return;
+        }
+    };
+    #[cfg(not(all(windows, not(test))))]
     let mut api = match HidApi::new() {
         Ok(api) => api,
         Err(error) => {
-            let mut s = shared.snapshot.lock().unwrap();
+            let mut s = lock_or_recover(&shared.snapshot);
             s.scan_error = Some(error.to_string());
             s.scanning = false;
             return;
@@ -2266,6 +2582,9 @@ fn run(shared: Arc<Shared>) {
     let mut idle_labels: HashMap<String, (String, String)> = HashMap::new();
     let mut mapping_errors_cache = HashMap::new();
     let mut config_revision = (u64::MAX, u64::MAX);
+    let mut last_discovered_revision = u64::MAX;
+    let mut information_matches: HashSet<String> = HashSet::new();
+    let mut last_published_statuses: BTreeMap<String, RuntimeStatus> = BTreeMap::new();
     #[cfg(all(windows, not(test)))]
     let mut prev_enabled: Option<bool> = None;
     #[cfg(all(windows, not(test)))]
@@ -2273,246 +2592,170 @@ fn run(shared: Arc<Shared>) {
     #[cfg(all(windows, not(test)))]
     let mut driver_matches: BTreeMap<String, (Option<String>, bool)> = BTreeMap::new();
     let mut paths = HashMap::new();
+    #[cfg(not(all(windows, not(test))))]
     let mut sessions: HashMap<String, String> = HashMap::new();
     let start = Instant::now();
     let mut next_scan = Instant::now();
     let mut next_periodic = Instant::now();
     let mut voice_sessions = HashMap::<String, String>::new();
-    // OS Bluetooth inventory queries can be slow. Keep them off the HID read loop.
-    let (pair_tx, pair_rx) = sync_channel(1);
-    let pair_shared = shared.clone();
-    thread::spawn(move || {
-        while !pair_shared.stop.load(Ordering::Acquire) {
-            if pair_tx.send(paired::scan()).is_err() {
-                break;
-            }
-            for _ in 0..50 {
-                if pair_shared.stop.load(Ordering::Acquire) {
-                    return;
-                }
-                if pair_shared.rescan_requested.load(Ordering::Acquire) {
-                    break;
-                }
-                thread::sleep(Duration::from_millis(100));
-            }
-        }
-    });
-    let mut paired_devices = vec![];
-    let mut pairing_error = None;
-    while !shared.stop.load(Ordering::Acquire) {
-        if let Ok(result) = pair_rx.try_recv() {
-            match result {
-                Ok(devices) => {
-                    paired_devices = devices;
-                    pairing_error = None;
-                }
-                // A failed query is not evidence that the user unpaired every device.
-                Err(error) => pairing_error = Some(error),
-            }
-            next_scan = Instant::now();
-        }
-        let rescan = shared.rescan_requested.swap(false, Ordering::AcqRel);
-        let scanning = rescan || Instant::now() >= next_scan;
-        if scanning {
-            let scan_target_seq = shared.scan_sync.lock().unwrap().requested;
-            next_scan = Instant::now() + Duration::from_secs(2);
-            #[cfg(all(windows, not(test)))]
-            let driver_error = match crate::windows_driver_devices::list_present() {
-                Ok(devices) => {
-                    driver_devices = devices;
-                    None
-                }
-                Err(error) => Some(error),
-            };
-            let result = api.refresh_devices();
-            let mut discovered = vec![];
-            let mut seen_paths = HashSet::new();
-            let mut next_paths = HashMap::new();
-            let mut seen_containers = HashSet::new();
-            let stored = shared.snapshot.lock().unwrap().store.instances.clone();
-            let bindings: HashSet<String> =
-                stored.iter().filter_map(|i| i.binding.clone()).collect();
-            let pairing_bindings: HashMap<String, String> = stored
-                .iter()
-                .filter_map(|i| Some((i.binding_pairing_id.clone()?, i.binding.clone()?)))
-                .collect();
-            if result.is_ok() {
-                for info in api.device_list() {
-                    let Some(kind) = supported(info) else {
-                        continue;
-                    };
-                    let path = info.path().to_string_lossy().into_owned();
-                    let address = paired::hid_address(info);
-                    let container_key = physical_hid_container_key(kind, &path, address.as_deref());
-                    if !seen_containers.insert(container_key.clone()) {
-                        continue;
+
+    // On Windows, offload PnP + HID enumeration and pairing backfill to a dedicated
+    // scanner thread so the 8 ms HID polling loop never stalls on SetupDi or fsync.
+    #[cfg(all(windows, not(test)))]
+    let scan_rx = {
+        let (scan_tx, scan_rx) = sync_channel::<DiscoveryScanOutcome>(1);
+        let scanner_shared = shared.clone();
+        let _ = thread::Builder::new()
+            .name("Axonkey device scanner".into())
+            .spawn(move || {
+                let mut scan_api = match HidApi::new() {
+                    Ok(api) => api,
+                    Err(error) => {
+                        let mut s = lock_or_recover(&scanner_shared.snapshot);
+                        s.scan_error = Some(error.to_string());
+                        s.scanning = false;
+                        return;
                     }
-                    seen_paths.insert(container_key.clone());
-                    let serial = info.serial_number().filter(|s| !s.trim().is_empty());
-                    let pairing_id = address.as_ref().map(|address| {
-                        paired::identity(
-                            kind,
-                            info.vendor_id(),
-                            info.product_id(),
-                            address,
-                            &HashSet::new(),
-                        )
-                    });
-                    let legacy_id = serial.map(|serial| {
-                        digest(&format!(
-                            "{kind}:{}:{}:{serial}",
-                            info.vendor_id(),
-                            info.product_id()
-                        ))
-                    });
-                    let id = if let Some(id) =
-                        pairing_id.as_ref().and_then(|id| pairing_bindings.get(id))
-                    {
-                        id.clone()
-                    } else if let Some(id) = legacy_id.as_ref().filter(|id| bindings.contains(*id))
-                    {
-                        id.clone()
-                    } else if let Some(address) = &address {
-                        paired::identity(
-                            kind,
-                            info.vendor_id(),
-                            info.product_id(),
-                            address,
-                            &bindings,
-                        )
-                    } else if let Some(id) = legacy_id {
-                        id
-                    } else {
-                        sessions
-                            .entry(container_key)
-                            .or_insert_with(|| digest(&unique_id()))
-                            .clone()
-                    };
-                    next_paths.insert(id.clone(), info.path().to_owned());
-                    discovered.push(Discovered {
-                        id,
-                        kind: kind.into(),
-                        name: info.product_string().unwrap_or(kind).into(),
-                        transport: format!("{:?}", info.bus_type()),
-                        identity_quality: if serial.is_some() || address.is_some() {
-                            "serial"
-                        } else {
-                            "session"
+                };
+                let pair_rx = spawn_pairing_scanner(scanner_shared.clone());
+                let mut paired_devices = vec![];
+                let mut pairing_error = None;
+                let mut sessions = HashMap::new();
+                let mut next_due = Instant::now();
+                while !scanner_shared.stop.load(Ordering::Acquire) {
+                    if let Ok(result) = pair_rx.try_recv() {
+                        match result {
+                            Ok(devices) => {
+                                paired_devices = devices;
+                                pairing_error = None;
+                            }
+                            Err(error) => pairing_error = Some(error),
                         }
-                        .into(),
-                        vendor_id: info.vendor_id(),
-                        product_id: info.product_id(),
-                        connected: true,
-                        paired: false,
-                        device_info: Default::default(),
-                        pairing_id,
-                        bluetooth_address: address,
-                        hid_instance_id: path.strip_prefix(r"\\?\").and_then(|path| {
-                            path.rsplit_once("#{").map(|(id, _)| id.replace('#', "\\"))
-                        }),
-                    });
-                }
-                sessions.retain(|path, _| seen_paths.contains(path));
-                // Duplicate serials are ambiguous. Do not choose one arbitrarily.
-                let mut counts = HashMap::new();
-                for d in &discovered {
-                    *counts.entry(d.id.clone()).or_insert(0) += 1;
-                }
-                for d in &mut discovered {
-                    if counts[&d.id] > 1 {
-                        next_paths.remove(&d.id);
-                        d.identity_quality = "ambiguous".into();
+                        next_due = Instant::now();
+                    }
+                    let rescan = scanner_shared
+                        .rescan_requested
+                        .swap(false, Ordering::AcqRel);
+                    if rescan || Instant::now() >= next_due {
+                        next_due = Instant::now() + Duration::from_secs(2);
+                        let outcome = perform_discovery_scan(
+                            &mut scan_api,
+                            &scanner_shared,
+                            &mut sessions,
+                            &paired_devices,
+                            pairing_error.as_deref(),
+                        );
+                        if scan_tx.send(outcome).is_err() {
+                            break;
+                        }
+                    } else {
+                        thread::sleep(Duration::from_millis(25));
                     }
                 }
-                discovered.dedup_by(|a, b| a.id == b.id);
-                paired::merge(
-                    &mut discovered,
-                    &paired_devices,
-                    &bindings,
-                    &pairing_bindings,
-                );
-                #[cfg(all(windows, not(test)))]
-                merge_driver_devices(
-                    &mut discovered,
-                    &driver_devices,
-                    &bindings,
-                    &pairing_bindings,
-                );
-                paths = next_paths;
-            }
-            let mut snapshot = shared.snapshot.lock().unwrap();
-            snapshot.scanning = false;
-            let hid_ok = result.is_ok();
-            snapshot.scan_error = result
-                .err()
-                .map(|e| e.to_string())
-                .or_else(|| pairing_error.clone());
-            #[cfg(all(windows, not(test)))]
-            if snapshot.scan_error.is_none() {
-                snapshot.scan_error = driver_error;
-            }
-            if hid_ok {
-                device_info::retain_readings(
-                    &mut discovered,
-                    &snapshot.discovered,
-                    &shared.battery_cache.lock().unwrap(),
-                );
-                remember_pairing_ids(&mut snapshot, &discovered, &shared);
-                snapshot.discovered = discovered;
-            }
-            drop(snapshot);
-            {
-                let mut sync = shared.scan_sync.lock().unwrap();
-                if sync.completed < scan_target_seq {
-                    sync.completed = scan_target_seq;
+            });
+        scan_rx
+    };
+    #[cfg(not(all(windows, not(test))))]
+    let pair_rx = spawn_pairing_scanner(shared.clone());
+    #[cfg(not(all(windows, not(test))))]
+    let mut paired_devices = vec![];
+    #[cfg(not(all(windows, not(test))))]
+    let mut pairing_error = None;
+
+    while !shared.stop.load(Ordering::Acquire) {
+        #[cfg(all(windows, not(test)))]
+        let scanning = {
+            let mut updated = false;
+            while let Ok(outcome) = scan_rx.try_recv() {
+                if let Some(next_paths) = outcome.paths {
+                    paths = next_paths;
                 }
-                shared.scan_done.notify_all();
+                if let Some(devices) = outcome.driver_devices {
+                    driver_devices = devices;
+                }
+                updated = true;
             }
-        }
+            if updated {
+                next_scan = Instant::now() + Duration::from_secs(2);
+            }
+            updated
+        };
+        #[cfg(not(all(windows, not(test))))]
+        let scanning = {
+            if let Ok(result) = pair_rx.try_recv() {
+                match result {
+                    Ok(devices) => {
+                        paired_devices = devices;
+                        pairing_error = None;
+                    }
+                    // A failed query is not evidence that the user unpaired every device.
+                    Err(error) => pairing_error = Some(error),
+                }
+                next_scan = Instant::now();
+            }
+            let rescan = shared.rescan_requested.swap(false, Ordering::AcqRel);
+            let due = rescan || Instant::now() >= next_scan;
+            if due {
+                next_scan = Instant::now() + Duration::from_secs(2);
+                let outcome = perform_discovery_scan(
+                    &mut api,
+                    &shared,
+                    &mut sessions,
+                    &paired_devices,
+                    pairing_error.as_deref(),
+                );
+                if let Some(next_paths) = outcome.paths {
+                    paths = next_paths;
+                }
+            }
+            due
+        };
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         let mut audio_targets = None;
-        #[cfg(all(windows, not(test)))]
         let mut config_changed = false;
         {
             let (generation, app_id) = crate::foreground::context();
-            let snapshot = shared.snapshot.lock().unwrap();
-            if config_revision != (snapshot.store.revision, generation) {
-                config_revision = (snapshot.store.revision, generation);
-                #[cfg(all(windows, not(test)))]
-                {
+            let store_rev = shared.store_revision.load(Ordering::Acquire);
+            if config_revision != (store_rev, generation) || scanning {
+                let snapshot = lock_or_recover(&shared.snapshot);
+                if config_revision != (snapshot.store.revision, generation) {
+                    config_revision = (snapshot.store.revision, generation);
+                    shared
+                        .store_revision
+                        .store(snapshot.store.revision, Ordering::Release);
                     config_changed = true;
+                    idle_labels.clear();
+                    mapping_errors_cache.clear();
+                    configs = snapshot
+                        .store
+                        .instances
+                        .iter()
+                        .map(|instance| {
+                            let effective =
+                                effective_instance(instance, app_id.as_deref()).into_owned();
+                            idle_labels.insert(
+                                effective.id.clone(),
+                                oled_idle_lines(instance, &effective, app_id.as_deref()),
+                            );
+                            mapping_errors_cache
+                                .insert(effective.id.clone(), instance_mapping_errors(&effective));
+                            effective
+                        })
+                        .collect();
+                    #[cfg(any(target_os = "macos", target_os = "windows"))]
+                    {
+                        audio_targets = Some(crate::audio_targets(&snapshot));
+                    }
                 }
-                idle_labels.clear();
-                mapping_errors_cache.clear();
-                configs = snapshot
-                    .store
-                    .instances
-                    .iter()
-                    .map(|instance| {
-                        let effective =
-                            effective_instance(instance, app_id.as_deref()).into_owned();
-                        idle_labels.insert(
-                            effective.id.clone(),
-                            oled_idle_lines(instance, &effective, app_id.as_deref()),
-                        );
-                        mapping_errors_cache
-                            .insert(effective.id.clone(), instance_mapping_errors(&effective));
-                        effective
-                    })
-                    .collect();
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
-                {
+                if scanning && audio_targets.is_none() {
                     audio_targets = Some(crate::audio_targets(&snapshot));
                 }
-            }
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
-            if scanning && audio_targets.is_none() {
-                audio_targets = Some(crate::audio_targets(&snapshot));
             }
         }
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         if let Some(targets) = audio_targets {
-            let app = shared.app.lock().unwrap().clone();
+            let app = lock_or_recover(&shared.app).clone();
             if let Some(audio) = app
                 .as_ref()
                 .and_then(|app| app.try_state::<crate::audio_service::AudioServiceManager>())
@@ -2531,7 +2774,7 @@ fn run(shared: Arc<Shared>) {
         #[cfg(all(windows, not(test)))]
         if (config_changed || scanning || enabled_changed) && shared.quarbor.is_some() {
             driver_matches.clear();
-            let snapshot = shared.snapshot.lock().unwrap();
+            let snapshot = lock_or_recover(&shared.snapshot);
             for instance in &configs {
                 if crate::devices::descriptor_registry::descriptor_for_kind(&instance.kind)
                     .is_none()
@@ -2572,9 +2815,11 @@ fn run(shared: Arc<Shared>) {
                 registry.sync(&registrations);
             }
         }
-        let information_matches: HashSet<_> = {
-            let snapshot = shared.snapshot.lock().unwrap();
-            configs
+        let discovered_rev = shared.discovered_revision.load(Ordering::Acquire);
+        if config_changed || scanning || discovered_rev != last_discovered_revision {
+            last_discovered_revision = discovered_rev;
+            let snapshot = lock_or_recover(&shared.snapshot);
+            information_matches = configs
                 .iter()
                 .filter(|instance| {
                     !crate::devices::descriptor_registry::requires_information(&instance.kind)
@@ -2584,8 +2829,8 @@ fn run(shared: Arc<Shared>) {
                         })
                 })
                 .map(|instance| instance.id.clone())
-                .collect()
-        };
+                .collect();
+        }
         readers.retain(|id, reader| {
             let keep = enabled
                 && information_matches.contains(id)
@@ -2801,7 +3046,7 @@ fn run(shared: Arc<Shared>) {
                 status.state = "exclusive".into();
                 let now = start.elapsed().as_millis() as u64;
                 let mut sequence = Vec::new();
-                if let Some(quick_execs) = reader.quick_mode.lock().unwrap().tick(now) {
+                if let Some(quick_execs) = lock_or_recover(&reader.quick_mode).tick(now) {
                     sequence.extend(quick_execs);
                 }
                 sequence.extend(reader.gestures.tick(now, &reader.maps));
@@ -2892,14 +3137,15 @@ fn run(shared: Arc<Shared>) {
             }
             statuses.insert(instance.id.clone(), status);
         }
-        for (id, request, reply) in std::mem::take(&mut *shared.recording_requests.lock().unwrap())
+        for (id, request, reply) in
+            std::mem::take(&mut *lock_or_recover(&shared.recording_requests))
         {
             #[cfg(all(windows, not(test)))]
             {
                 let channels = shared
                     .quarbor
                     .as_ref()
-                    .map(|registry| registry.channels.lock().unwrap());
+                    .map(|registry| lock_or_recover(&registry.channels));
                 if let Some((_, channel)) = channels.as_ref().and_then(|channels| channels.get(&id))
                 {
                     match request {
@@ -2947,7 +3193,7 @@ fn run(shared: Arc<Shared>) {
                 ) && enabled
                     && instance.enabled
                 {
-                    let app = shared.app.lock().unwrap();
+                    let app = lock_or_recover(&shared.app);
                     active = app
                         .as_ref()
                         .and_then(|app| {
@@ -2967,7 +3213,7 @@ fn run(shared: Arc<Shared>) {
             if !configs.iter().any(|instance| {
                 instance.kind == "rc003" && instance.enabled && instance.binding.is_some()
             }) {
-                let app = shared.app.lock().unwrap();
+                let app = lock_or_recover(&shared.app);
                 if app
                     .as_ref()
                     .and_then(|app| app.try_state::<crate::audio_service::AudioServiceManager>())
@@ -2978,8 +3224,25 @@ fn run(shared: Arc<Shared>) {
             }
             sync_voice_sessions(&mut voice_sessions, recording);
         }
-        {
-            let mut snapshot = shared.snapshot.lock().unwrap();
+        let runtime_state_changed = statuses.len() != last_published_statuses.len()
+            || statuses.iter().any(|(id, status)| {
+                last_published_statuses.get(id).is_none_or(|prev| {
+                    prev.state != status.state
+                        || prev.error != status.error
+                        || prev.driver_installed != status.driver_installed
+                        || prev.driver_state != status.driver_state
+                        || prev.recording != status.recording
+                        || prev.mapping_errors != status.mapping_errors
+                })
+            });
+        let reports_changed = periodic_due
+            && statuses.iter().any(|(id, status)| {
+                last_published_statuses
+                    .get(id)
+                    .is_none_or(|prev| prev.reports != status.reports)
+            });
+        if runtime_state_changed || reports_changed || scanning {
+            let mut snapshot = lock_or_recover(&shared.snapshot);
             for (id, status) in &statuses {
                 if snapshot.runtime.get(id).is_none_or(|previous| {
                     previous.state != status.state || previous.error != status.error
@@ -2991,6 +3254,7 @@ fn run(shared: Arc<Shared>) {
                     }
                 }
             }
+            last_published_statuses = statuses.clone();
             snapshot.runtime = statuses;
         }
         if periodic_due {
@@ -3070,7 +3334,7 @@ fn sync_voice_sessions(previous: &mut HashMap<String, String>, current: HashMap<
 fn notify_rc902_voice_key_edge(shared: &Shared, instance_id: &str, pressed: bool) {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
-        let app = shared.app.lock().unwrap();
+        let app = lock_or_recover(&shared.app);
         if let Some(audio) = app
             .as_ref()
             .and_then(|app| app.try_state::<crate::audio_service::AudioServiceManager>())
@@ -3143,7 +3407,7 @@ fn spawn_action_worker(
                         NativeBehavior::QuickOverlay { profile_id, .. } => {
                             shared.holds.release_instance(&id);
                             let profiles = instance_quick_profiles(&config.instance);
-                            let _ = quick_mode.lock().unwrap().enter_with_profiles(
+                            let _ = lock_or_recover(&quick_mode).enter_with_profiles(
                                 &id,
                                 &config.instance.kind,
                                 &config.instance.name,
@@ -3156,7 +3420,7 @@ fn spawn_action_worker(
                         }
                         NativeBehavior::ClipboardOverlay { action, .. } => {
                             shared.holds.release_instance(&id);
-                            let _ = quick_mode.lock().unwrap().enter_clipboard(
+                            let _ = lock_or_recover(&quick_mode).enter_clipboard(
                                 &id,
                                 &config.instance.kind,
                                 &config.instance.name,
@@ -3167,12 +3431,16 @@ fn spawn_action_worker(
                             break;
                         }
                         _ => {
-                            let _output = hold::output_lock();
+                            // Only hold the global output lock for key/mouse synthesis actions;
+                            // slow I/O actions (Paste, TypeText, OpenApp, RunCommand, HttpRequest, etc.)
+                            // must never block other HID devices.
+                            let needs_lock = behavior_needs_output_lock(&behavior);
+                            let _output = needs_lock.then(hold::output_lock);
                             if !is_current() {
                                 break;
                             }
                             #[cfg(target_os = "macos")]
-                            if super::InputService::accessibility_granted() {
+                            if !needs_lock || super::InputService::accessibility_granted() {
                                 super::macos::execute_behaviors(&[behavior]);
                             }
                             #[cfg(windows)]
@@ -3186,15 +3454,23 @@ fn spawn_action_worker(
     tx
 }
 
+fn behavior_needs_output_lock(behavior: &NativeBehavior) -> bool {
+    matches!(
+        behavior,
+        NativeBehavior::Key { .. }
+            | NativeBehavior::Shortcut { .. }
+            | NativeBehavior::Mouse { .. }
+            | NativeBehavior::Wheel { .. }
+            | NativeBehavior::CursorMove { .. }
+    )
+}
+
 fn actions_current(shared: &Shared, expected: &Instance, cancel: &AtomicBool) -> bool {
     let (_, app_id) = crate::foreground::context();
     !cancel.load(Ordering::Acquire)
         && !shared.stop.load(Ordering::Acquire)
         && shared.enabled.load(Ordering::Acquire)
-        && shared
-            .snapshot
-            .lock()
-            .unwrap()
+        && lock_or_recover(&shared.snapshot)
             .store
             .instances
             .iter()
@@ -3208,7 +3484,7 @@ fn switch_profile(shared: &Shared, id: &str, direction: ProfileDirection, wrap: 
         return;
     };
     shared.holds.release_instance(id);
-    if let Some(app) = shared.app.lock().unwrap().as_ref() {
+    if let Some(app) = lock_or_recover(&shared.app).as_ref() {
         if let Err(error) = crate::profile_switch_overlay::show(app, device, from, to) {
             log::warn!(target: "axonkey::profile_overlay", "Cannot show device profile notification: {error}");
         }
@@ -3232,76 +3508,87 @@ fn save_profile_switch_for_app(
     wrap: bool,
     app_id: Option<&str>,
 ) -> Option<(String, String, String)> {
-    let mut snapshot = shared.snapshot.lock().unwrap();
-    let mut next = snapshot.store.clone();
-    let Some(instance) = next.instances.iter_mut().find(|i| i.id == id) else {
-        return None;
-    };
-    let effective = effective_instance(instance, app_id);
-    let regular_indices: Vec<usize> = instance
-        .profiles
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, p)| (!p.quick).then_some(idx))
-        .collect();
-    if regular_indices.len() < 2 {
-        return None;
-    }
-    let pos = regular_indices
-        .iter()
-        .position(|&idx| instance.profiles[idx].id == effective.active_profile_id)
-        .unwrap_or(0);
-    let next_pos = match direction {
-        ProfileDirection::Next => {
-            if pos + 1 < regular_indices.len() {
-                pos + 1
-            } else if wrap {
-                0
-            } else {
-                pos
-            }
+    let _write_guard = lock_or_recover(&shared.store_write_lock);
+    let (next, names) = {
+        let snapshot = lock_or_recover(&shared.snapshot);
+        let mut next = snapshot.store.clone();
+        let instance = next.instances.iter_mut().find(|i| i.id == id)?;
+        let effective = effective_instance(instance, app_id);
+        let regular_indices: Vec<usize> = instance
+            .profiles
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, p)| (!p.quick).then_some(idx))
+            .collect();
+        if regular_indices.len() < 2 {
+            return None;
         }
-        ProfileDirection::Previous => {
-            if pos > 0 {
-                pos - 1
-            } else if wrap {
-                regular_indices.len() - 1
-            } else {
-                pos
+        let pos = regular_indices
+            .iter()
+            .position(|&idx| instance.profiles[idx].id == effective.active_profile_id)
+            .unwrap_or(0);
+        let next_pos = match direction {
+            ProfileDirection::Next => {
+                if pos + 1 < regular_indices.len() {
+                    pos + 1
+                } else if wrap {
+                    0
+                } else {
+                    pos
+                }
             }
+            ProfileDirection::Previous => {
+                if pos > 0 {
+                    pos - 1
+                } else if wrap {
+                    regular_indices.len() - 1
+                } else {
+                    pos
+                }
+            }
+        };
+        if next_pos == pos {
+            return None;
         }
+        let current = regular_indices[pos];
+        let target = regular_indices[next_pos];
+        let app_binding = application_binding(instance, app_id);
+        let names = (
+            app_binding
+                .map(|index| {
+                    format!(
+                        "{} 的设备配置 · {}",
+                        instance.application_profiles[index].application.name, instance.name
+                    )
+                })
+                .unwrap_or_else(|| instance.name.clone()),
+            instance.profiles[current].name.clone(),
+            instance.profiles[target].name.clone(),
+        );
+        if let Some(index) = app_binding {
+            instance.application_profiles[index].profile_id = instance.profiles[target].id.clone();
+        } else {
+            instance.active_profile_id = instance.profiles[target].id.clone();
+        }
+        next.revision += 1;
+        (next, names)
     };
-    if next_pos == pos {
-        return None;
-    }
-    let current = regular_indices[pos];
-    let target = regular_indices[next_pos];
-    let app_binding = application_binding(instance, app_id);
-    let names = (
-        app_binding
-            .map(|index| {
-                format!(
-                    "{} 的设备配置 · {}",
-                    instance.application_profiles[index].application.name, instance.name
-                )
-            })
-            .unwrap_or_else(|| instance.name.clone()),
-        instance.profiles[current].name.clone(),
-        instance.profiles[target].name.clone(),
-    );
-    if let Some(index) = app_binding {
-        instance.application_profiles[index].profile_id = instance.profiles[target].id.clone();
-    } else {
-        instance.active_profile_id = instance.profiles[target].id.clone();
-    }
-    next.revision += 1;
+    // Persist outside `snapshot` lock and treat transient save failure as non-fatal
+    // (never poison `snapshot.error`, which is reserved for startup config corruption).
     match shared.save_store(&next) {
         Ok(()) => {
+            let mut snapshot = lock_or_recover(&shared.snapshot);
+            shared
+                .store_revision
+                .store(next.revision, Ordering::Release);
             snapshot.store = next;
             Some(names)
         }
         Err(error) => {
-            snapshot.error = Some(error);
+            log::warn!(
+                target: "axonkey::devices",
+                "Failed to persist profile switch for {id} (transient): {error}"
+            );
             None
         }
     }
@@ -3821,6 +4108,7 @@ mod tests {
         DeviceManager {
             shared: Arc::new(Shared {
                 app: Mutex::new(None),
+                store_write_lock: Mutex::new(()),
                 preserved_unknown_instances: Mutex::new(Vec::new()),
                 battery_cache: Mutex::default(),
                 information_requests: Mutex::new(HashSet::new()),
@@ -3840,6 +4128,9 @@ mod tests {
                 stop: AtomicBool::new(false),
                 enabled: AtomicBool::new(true),
                 rescan_requested: AtomicBool::new(false),
+                pair_rescan_epoch: AtomicU64::new(0),
+                store_revision: AtomicU64::new(0),
+                discovered_revision: AtomicU64::new(0),
                 scan_sync: Mutex::new(ScanSync::default()),
                 scan_done: Condvar::new(),
                 emit: Arc::new(|_| {}),
@@ -4716,8 +5007,14 @@ mod tests {
             shared.snapshot.lock().unwrap().store.instances[0].active_profile_id,
             "default"
         );
-        assert!(shared.snapshot.lock().unwrap().error.is_some());
+        // Transient runtime save failure must NOT permanently poison snapshot.error.
+        assert!(shared.snapshot.lock().unwrap().error.is_none());
         std::fs::remove_dir(temp).unwrap();
+        // Once the transient disk blocker is gone, subsequent saves succeed immediately.
+        assert_eq!(
+            save_profile_switch(shared, "one", ProfileDirection::Next, false),
+            Some(("one".into(), "默认".into(), "游戏".into()))
+        );
         let _ = std::fs::remove_file(&shared.path);
         let _ = std::fs::remove_file(shared.path.with_extension("bak"));
     }
@@ -4878,18 +5175,18 @@ mod tests {
             bluetooth_address: Some("AA:BB:CC:DD:EE:01".into()),
             hid_instance_id: None,
         }];
-        let mut snapshot = manager.shared.snapshot.lock().unwrap();
-        let original = snapshot.store.instances[0].clone();
-        remember_pairing_ids(&mut snapshot, &online, &manager.shared);
+        let original = manager.shared.snapshot.lock().unwrap().store.instances[0].clone();
+        remember_pairing_ids(&online, &manager.shared);
         let restored = load(&manager.shared.path).unwrap();
         let saved = &restored.instances[0];
         assert_eq!(saved.id, original.id);
         assert_eq!(saved.binding, original.binding);
         assert!(saved.profiles == original.profiles);
         assert_eq!(saved.binding_pairing_id.as_ref(), Some(&canonical));
-        remember_pairing_ids(&mut snapshot, &online, &manager.shared);
+        remember_pairing_ids(&online, &manager.shared);
         assert_eq!(
-            snapshot.store.revision, restored.revision,
+            manager.shared.snapshot.lock().unwrap().store.revision,
+            restored.revision,
             "metadata is persisted only once"
         );
         let mut offline = vec![];

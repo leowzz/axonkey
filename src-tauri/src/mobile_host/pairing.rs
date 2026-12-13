@@ -2,12 +2,21 @@ use super::protocol::PairingOfferQr;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 const DEFAULT_OFFER_TTL_SECS: u64 = 120;
+const MAX_OFFER_FAILED_ATTEMPTS: u32 = 5;
+const PAIR_RATE_WINDOW: Duration = Duration::from_secs(10);
+const PAIR_MAX_FAILS_PER_IP: u32 = 3;
+const PAIR_GLOBAL_WINDOW: Duration = Duration::from_secs(1);
+const PAIR_MAX_FAILS_GLOBAL: u32 = 10;
+const MAX_TRACKED_PAIR_IPS: usize = 256;
+const AUTH_FAILED_MESSAGE: &str = "设备鉴权失败，请检查配对状态或重新配对";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,12 +68,15 @@ impl From<&PairedPeerRecord> for PairedPeerSummary {
 struct ActiveOffer {
     token_sha256: String,
     expires_at: Instant,
+    failed_attempts: u32,
 }
 
 pub struct PairingStore {
     path: PathBuf,
     peers: Vec<PairedPeerRecord>,
     active_offer: Option<ActiveOffer>,
+    fail_by_ip: HashMap<IpAddr, (Instant, u32)>,
+    fail_global: Option<(Instant, u32)>,
 }
 
 impl PairingStore {
@@ -81,7 +93,22 @@ impl PairingStore {
             path,
             peers,
             active_offer: None,
+            fail_by_ip: HashMap::new(),
+            fail_global: None,
         })
+    }
+
+    pub fn has_active_offer(&self) -> bool {
+        self.active_offer
+            .as_ref()
+            .is_some_and(|offer| Instant::now() <= offer.expires_at)
+    }
+
+    pub fn active_offer_expiry(&self) -> Option<Instant> {
+        self.active_offer
+            .as_ref()
+            .filter(|offer| Instant::now() <= offer.expires_at)
+            .map(|offer| offer.expires_at)
     }
 
     pub fn create_offer(
@@ -97,6 +124,7 @@ impl PairingStore {
         self.active_offer = Some(ActiveOffer {
             token_sha256: sha256_hex(&token),
             expires_at,
+            failed_attempts: 0,
         });
         PairingOfferQr {
             v: 1,
@@ -109,10 +137,100 @@ impl PairingStore {
         }
     }
 
-    /// Atomically consumes the active one-time pairing token and issues long-term peer credentials.
-    pub fn consume_offer(
+    fn is_pair_throttled(&mut self, peer_ip: Option<IpAddr>, now: Instant) -> bool {
+        if let Some((window_start, count)) = self.fail_global {
+            if now.duration_since(window_start) < PAIR_GLOBAL_WINDOW {
+                if count >= PAIR_MAX_FAILS_GLOBAL {
+                    return true;
+                }
+            } else {
+                self.fail_global = None;
+            }
+        }
+        if let Some(ip) = peer_ip {
+            if let Some(&(window_start, count)) = self.fail_by_ip.get(&ip) {
+                if now.duration_since(window_start) < PAIR_RATE_WINDOW {
+                    if count >= PAIR_MAX_FAILS_PER_IP {
+                        return true;
+                    }
+                } else {
+                    self.fail_by_ip.remove(&ip);
+                }
+            }
+        }
+        false
+    }
+
+    fn record_pair_failure(&mut self, peer_ip: Option<IpAddr>, now: Instant) {
+        self.fail_global = match self.fail_global {
+            Some((start, count)) if now.duration_since(start) < PAIR_GLOBAL_WINDOW => {
+                Some((start, count.saturating_add(1)))
+            }
+            _ => Some((now, 1)),
+        };
+        if let Some(ip) = peer_ip {
+            if self.fail_by_ip.len() >= MAX_TRACKED_PAIR_IPS {
+                self.fail_by_ip
+                    .retain(|_, (start, _)| now.duration_since(*start) < PAIR_RATE_WINDOW);
+            }
+            if self.fail_by_ip.len() < MAX_TRACKED_PAIR_IPS || self.fail_by_ip.contains_key(&ip) {
+                let entry = self.fail_by_ip.entry(ip).or_insert((now, 0));
+                if now.duration_since(entry.0) >= PAIR_RATE_WINDOW {
+                    *entry = (now, 1);
+                } else {
+                    entry.1 = entry.1.saturating_add(1);
+                }
+            }
+        }
+    }
+
+    /// Constant-time validates the active pairing token with per-IP/global throttling and a
+    /// bounded failure budget, without immediately destroying the offer on a single bad token.
+    pub fn verify_offer_token(
         &mut self,
         pair_token: &str,
+        peer_ip: Option<IpAddr>,
+    ) -> Result<(), String> {
+        let now = Instant::now();
+        if self.active_offer.is_none() {
+            return Err("当前没有有效的配对请求".to_owned());
+        }
+        if self
+            .active_offer
+            .as_ref()
+            .is_some_and(|offer| now > offer.expires_at)
+        {
+            self.active_offer = None;
+            return Err("配对二维码已过期，请在桌面端重新生成".to_owned());
+        }
+        if self.is_pair_throttled(peer_ip, now) {
+            return Err("配对尝试过于频繁，请稍后重试".to_owned());
+        }
+
+        let provided_hash = sha256_hex(pair_token.trim());
+        let matched = self.active_offer.as_ref().is_some_and(|offer| {
+            constant_time_eq(provided_hash.as_bytes(), offer.token_sha256.as_bytes())
+        });
+        if !matched {
+            self.record_pair_failure(peer_ip, now);
+            let exhausted = if let Some(offer) = self.active_offer.as_mut() {
+                offer.failed_attempts = offer.failed_attempts.saturating_add(1);
+                offer.failed_attempts >= MAX_OFFER_FAILED_ATTEMPTS
+            } else {
+                false
+            };
+            if exhausted {
+                self.active_offer = None;
+                return Err("配对凭据错误次数过多，二维码已失效，请重新生成".to_owned());
+            }
+            return Err("配对凭据无效，请重新扫码".to_owned());
+        }
+        Ok(())
+    }
+
+    /// Consumes a previously verified active offer and issues long-term peer credentials.
+    pub fn finalize_verified_offer(
+        &mut self,
         device_name: &str,
     ) -> Result<(String, String), String> {
         let offer = self
@@ -121,11 +239,6 @@ impl PairingStore {
             .ok_or_else(|| "当前没有有效的配对请求".to_owned())?;
         if Instant::now() > offer.expires_at {
             return Err("配对二维码已过期，请在桌面端重新生成".to_owned());
-        }
-        let provided_hash = sha256_hex(pair_token.trim());
-        if !constant_time_eq(provided_hash.as_bytes(), offer.token_sha256.as_bytes()) {
-            // Restore offer? No — single-shot consumption prevents online brute-force.
-            return Err("配对凭据无效，请重新扫码".to_owned());
         }
 
         let peer_id = Uuid::new_v4().to_string();
@@ -145,6 +258,25 @@ impl PairingStore {
         Ok((peer_id, peer_token))
     }
 
+    /// Atomically verifies and consumes the active one-time pairing token.
+    pub fn consume_offer(
+        &mut self,
+        pair_token: &str,
+        device_name: &str,
+    ) -> Result<(String, String), String> {
+        self.consume_offer_with_peer(pair_token, device_name, None)
+    }
+
+    pub fn consume_offer_with_peer(
+        &mut self,
+        pair_token: &str,
+        device_name: &str,
+        peer_ip: Option<IpAddr>,
+    ) -> Result<(String, String), String> {
+        self.verify_offer_token(pair_token, peer_ip)?;
+        self.finalize_verified_offer(device_name)
+    }
+
     pub fn authenticate(
         &mut self,
         peer_id: &str,
@@ -153,10 +285,12 @@ impl PairingStore {
     ) -> Result<PairedPeerSummary, String> {
         let candidate_hash = sha256_hex(peer_token);
         let Some(record) = self.peers.iter_mut().find(|p| p.peer_id == peer_id) else {
-            return Err("未知设备，请重新配对".to_owned());
+            // Perform dummy constant-time comparison and return unified error to prevent Peer ID enumeration.
+            let _ = constant_time_eq(candidate_hash.as_bytes(), &[0u8; 64]);
+            return Err(AUTH_FAILED_MESSAGE.to_owned());
         };
         if !constant_time_eq(candidate_hash.as_bytes(), record.token_sha256.as_bytes()) {
-            return Err("设备凭据校验失败".to_owned());
+            return Err(AUTH_FAILED_MESSAGE.to_owned());
         }
         record.last_seen_ms = now_unix_ms();
         let clean_name = sanitize_device_name(device_name);
@@ -217,16 +351,9 @@ impl PairingStore {
     }
 
     fn save(&self) -> Result<(), String> {
-        if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed to create peers parent dir: {e}"))?;
-        }
-        let tmp = self.path.with_extension("json.tmp");
         let data = serde_json::to_vec_pretty(&self.peers)
             .map_err(|e| format!("Failed to serialize peers: {e}"))?;
-        fs::write(&tmp, data).map_err(|e| format!("Failed to write peers tmp: {e}"))?;
-        fs::rename(&tmp, &self.path).map_err(|e| format!("Failed to commit peers file: {e}"))?;
-        Ok(())
+        super::tls::write_atomic_private(&self.path, &data)
     }
 }
 
@@ -313,6 +440,57 @@ mod tests {
         assert!(store
             .authenticate(&peer_id, &peer_token, "Pixel 9")
             .is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bad_token_does_not_immediately_destroy_offer_and_throttles_per_ip_until_budget_exhausted() {
+        use std::net::Ipv4Addr;
+
+        let dir = std::env::temp_dir().join(format!("axonkey-pair-dos-{}", Uuid::new_v4()));
+        let mut store = PairingStore::load(dir.join("peers.json")).unwrap();
+        let offer = store.create_offer("host-1", "PC", vec!["127.0.0.1:9000".into()], "CA");
+
+        // A single bad IP hitting wrong tokens is throttled after 3 failures and cannot DoS the offer.
+        let attacker = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 99));
+        for _ in 0..PAIR_MAX_FAILS_PER_IP {
+            assert!(store
+                .consume_offer_with_peer("wrong-token", "Attacker", Some(attacker))
+                .is_err());
+        }
+        let throttled = store.consume_offer_with_peer("wrong-token", "Attacker", Some(attacker));
+        assert!(throttled.unwrap_err().contains("频繁"));
+        assert!(store.has_active_offer());
+
+        // Legitimate device from another IP can still pair with the real token!
+        let legit = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10));
+        let (peer_id, peer_token) = store
+            .consume_offer_with_peer(&offer.pair_token, "Pixel 9", Some(legit))
+            .expect("valid token still works");
+        assert!(!store.has_active_offer());
+
+        // Authentication errors for unknown peer vs wrong token are identical (no peer ID oracle).
+        let err_unknown = store
+            .authenticate("non-existent-peer", &peer_token, "Phone")
+            .unwrap_err();
+        let err_wrong_tok = store
+            .authenticate(&peer_id, "wrong-token", "Phone")
+            .unwrap_err();
+        assert_eq!(err_unknown, err_wrong_tok);
+
+        // Fresh offer is invalidated after MAX_OFFER_FAILED_ATTEMPTS across distinct sources.
+        let offer2 = store.create_offer("host-1", "PC", vec!["127.0.0.1:9000".into()], "CA");
+        for i in 0..MAX_OFFER_FAILED_ATTEMPTS {
+            let ip = IpAddr::V4(Ipv4Addr::new(10, 0, 0, (i + 1) as u8));
+            assert!(store
+                .consume_offer_with_peer("bad", "Probe", Some(ip))
+                .is_err());
+        }
+        assert!(!store.has_active_offer());
+        assert!(store
+            .consume_offer_with_peer(&offer2.pair_token, "LatePhone", Some(legit))
+            .is_err());
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

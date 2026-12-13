@@ -95,6 +95,35 @@ fn enabled(actions: &[NativeBehavior]) -> bool {
     actions.iter().any(NativeBehavior::enabled)
 }
 
+fn is_long_press_repeatable(actions: &[NativeBehavior]) -> bool {
+    let mut has_action = false;
+    for action in actions.iter().filter(|action| action.enabled()) {
+        match action {
+            NativeBehavior::Key { .. }
+            | NativeBehavior::Shortcut { .. }
+            | NativeBehavior::Mouse { .. }
+            | NativeBehavior::Wheel { .. }
+            | NativeBehavior::CursorMove { .. } => {
+                has_action = true;
+            }
+            NativeBehavior::Delay { .. } => {}
+            NativeBehavior::RunCommand { .. }
+            | NativeBehavior::OpenApp { .. }
+            | NativeBehavior::OpenPath { .. }
+            | NativeBehavior::OpenWebsite { .. }
+            | NativeBehavior::HttpRequest { .. }
+            | NativeBehavior::TypeText { .. }
+            | NativeBehavior::CopyText { .. }
+            | NativeBehavior::Paste { .. }
+            | NativeBehavior::SwitchProfile { .. }
+            | NativeBehavior::QuickOverlay { .. }
+            | NativeBehavior::ClipboardOverlay { .. }
+            | NativeBehavior::Disabled { .. } => return false,
+        }
+    }
+    has_action
+}
+
 fn queued_actions<K>(queue: &[(Instant, Output<K>)]) -> usize {
     queue
         .iter()
@@ -560,8 +589,7 @@ impl<K: RemoteKey> RemoteActions<K> {
                             press.next_repeat = now + Duration::from_millis(350);
                         }
                     } else if press.long_fired
-                        && super::quick_mode::find_overlay_trigger(&press.triggers.long_press)
-                            .is_none()
+                        && is_long_press_repeatable(&press.triggers.long_press)
                         && now >= press.next_repeat
                     {
                         schedule(
@@ -1301,5 +1329,32 @@ mod tests {
         assert!(outputs(&mut actions, now + Duration::from_millis(380)).is_empty());
 
         crate::clipboard_history::clear();
+    }
+
+    #[test]
+    fn long_press_does_not_repeat_external_launch_command_or_http_actions() {
+        for behavior in [
+            json!({"type": "runCommand", "command": "echo hi"}),
+            json!({"type": "openApp", "path": "C:\\Example.exe"}),
+            json!({"type": "openPath", "path": "C:\\Docs\\a.txt"}),
+            json!({"type": "httpRequest", "method": "POST", "url": "https://example.com/hook"}),
+        ] {
+            let config = settings(json!({ "longPress": [behavior] }));
+            let now = Instant::now();
+            let mut actions = RemoteActions::default();
+            actions.edge("up", true, &config, now);
+            assert!(outputs(&mut actions, now + Duration::from_millis(599)).is_empty());
+            assert_eq!(
+                outputs(&mut actions, now + Duration::from_millis(600)).len(),
+                1
+            );
+            for offset in [950, 1050, 1150, 1500] {
+                assert!(
+                    outputs(&mut actions, now + Duration::from_millis(offset)).is_empty(),
+                    "side-effect action must not repeat at +{offset}ms"
+                );
+            }
+            actions.edge("up", false, &config, now + Duration::from_millis(1600));
+        }
     }
 }

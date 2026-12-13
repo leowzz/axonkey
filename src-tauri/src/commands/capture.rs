@@ -1,3 +1,4 @@
+use crate::commands::devices::{ensure_path_extension, sanitize_filename_with_extension};
 #[cfg(target_os = "windows")]
 use crate::commands::driver::driver_log_path;
 use crate::device_capture;
@@ -34,6 +35,54 @@ fn resume_managed_pipes_after_capture(app: &tauri::AppHandle) {
     }
     #[cfg(not(target_os = "windows"))]
     let _ = app;
+}
+
+/// RAII guard that pauses managed HID/Quarbor pipes while a capture operation
+/// starts or runs and guarantees resumption on any error, panic, or `JoinError`
+/// unless explicitly disarmed after a live session takes over.
+struct CapturePipePauseGuard {
+    app: tauri::AppHandle,
+    disarmed: bool,
+}
+
+impl CapturePipePauseGuard {
+    fn new(app: &tauri::AppHandle) -> Self {
+        pause_managed_pipes_for_capture(app);
+        Self {
+            app: app.clone(),
+            disarmed: false,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.disarmed = true;
+    }
+}
+
+impl Drop for CapturePipePauseGuard {
+    fn drop(&mut self) {
+        if !self.disarmed {
+            resume_managed_pipes_after_capture(&self.app);
+        }
+    }
+}
+
+pub(crate) fn cleanup_capture_on_main_window_close(app: &tauri::AppHandle) {
+    let was_active =
+        device_capture::is_workbench_active() || device_capture::session_status().active;
+    device_capture::set_workbench_active(false);
+    if !was_active {
+        return;
+    }
+    log::info!(
+        target: "axonkey::capture",
+        "Main window closed while capture workbench/session was active; stopping capture and resuming managed pipes"
+    );
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = tauri::async_runtime::spawn_blocking(device_capture::stop_session).await;
+        resume_managed_pipes_after_capture(&app_handle);
+    });
 }
 
 #[tauri::command]
@@ -77,7 +126,7 @@ pub(crate) async fn capture_attach_driver(
     instance_id: String,
     allow_caution: Option<bool>,
 ) -> Result<device_capture::CaptureDriverActionResult, String> {
-    pause_managed_pipes_for_capture(&app);
+    let _guard = CapturePipePauseGuard::new(&app);
     #[cfg(target_os = "windows")]
     let app_for_task = app.clone();
     let task_result = tauri::async_runtime::spawn_blocking(move || {
@@ -100,8 +149,14 @@ pub(crate) async fn capture_attach_driver(
         )
     })
     .await;
-    resume_managed_pipes_after_capture(&app);
     task_result.map_err(|error| format!("挂载拦截驱动任务异常：{error}"))?
+}
+
+#[tauri::command]
+pub(crate) fn capture_confirm_driver_attach(instance_id: Option<String>) -> Result<bool, String> {
+    Ok(device_capture::confirm_driver_attach(
+        instance_id.as_deref(),
+    ))
 }
 
 #[tauri::command]
@@ -109,7 +164,7 @@ pub(crate) async fn capture_detach_driver(
     app: tauri::AppHandle,
     instance_id: String,
 ) -> Result<device_capture::CaptureDriverActionResult, String> {
-    pause_managed_pipes_for_capture(&app);
+    let _guard = CapturePipePauseGuard::new(&app);
     #[cfg(target_os = "windows")]
     let app_for_task = app.clone();
     let task_result = tauri::async_runtime::spawn_blocking(move || {
@@ -126,7 +181,6 @@ pub(crate) async fn capture_detach_driver(
         device_capture::detach_driver(&instance_id, resource_dir.as_deref(), log_path.as_deref())
     })
     .await;
-    resume_managed_pipes_after_capture(&app);
     task_result.map_err(|error| format!("恢复系统驱动任务异常：{error}"))?
 }
 
@@ -146,9 +200,13 @@ pub(crate) async fn capture_start_session(
 ) -> Result<device_capture::CaptureSessionStatus, String> {
     use tauri::Emitter;
 
-    pause_managed_pipes_for_capture(&app);
+    let mut guard = CapturePipePauseGuard::new(&app);
     let app_for_events = app.clone();
+    let instance_for_confirm = instance_id.clone();
     let sink = std::sync::Arc::new(move |event: device_capture::CaptureEvent| {
+        if matches!(&event, device_capture::CaptureEvent::KeyCaptured { .. }) {
+            let _ = device_capture::confirm_driver_attach(Some(&instance_for_confirm));
+        }
         let disconnected = matches!(
             &event,
             device_capture::CaptureEvent::Status {
@@ -161,7 +219,7 @@ pub(crate) async fn capture_start_session(
             resume_managed_pipes_after_capture(&app_for_events);
         }
     });
-    let task_result = tauri::async_runtime::spawn_blocking(move || {
+    let status = tauri::async_runtime::spawn_blocking(move || {
         device_capture::start_session(
             target_id,
             instance_id,
@@ -170,12 +228,10 @@ pub(crate) async fn capture_start_session(
         )
     })
     .await
-    .map_err(|error| format!("启动输入采集任务异常：{error}"))?;
+    .map_err(|error| format!("启动输入采集任务异常：{error}"))??;
 
-    if task_result.is_err() {
-        resume_managed_pipes_after_capture(&app);
-    }
-    task_result
+    guard.disarm();
+    Ok(status)
 }
 
 #[tauri::command]
@@ -214,17 +270,102 @@ pub(crate) fn capture_compile_svg(
     )
 }
 
+fn validate_capture_export_payload(
+    svg_content: &str,
+    markdown_content: Option<&str>,
+) -> Result<(), String> {
+    if svg_content.len() > device_capture::MAX_CAPTURE_EXPORT_BYTES {
+        return Err("SVG 导出内容过大（超过 4 MB 限制）。".into());
+    }
+    if let Some(md) = markdown_content {
+        if md.len() > device_capture::MAX_CAPTURE_EXPORT_BYTES {
+            return Err("Markdown 摘要内容过大（超过 4 MB 限制）。".into());
+        }
+    }
+    device_capture::compiler::validate_compiled_svg(svg_content)
+}
+
 #[tauri::command]
-pub(crate) fn capture_save_export(
-    svg_path: String,
+pub(crate) async fn capture_save_export(
+    window: tauri::WebviewWindow,
+    default_svg_filename: String,
     svg_content: String,
-    markdown_path: Option<String>,
+    default_markdown_filename: Option<String>,
     markdown_content: Option<String>,
-) -> Result<bool, String> {
-    device_capture::save_export(
-        &svg_path,
-        &svg_content,
-        markdown_path.as_deref(),
-        markdown_content.as_deref(),
-    )
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    validate_capture_export_payload(&svg_content, markdown_content.as_deref())?;
+    let safe_svg_name =
+        sanitize_filename_with_extension(&default_svg_filename, "svg", "device-descriptor");
+    let safe_md_name = default_markdown_filename
+        .map(|name| sanitize_filename_with_extension(&name, "md", "device-capture-summary"));
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(selected) = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_file_name(&safe_svg_name)
+            .add_filter("SVG", &["svg"])
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let svg_path = ensure_path_extension(
+            selected
+                .into_path()
+                .map_err(|error| format!("无法使用所选保存位置：{error}"))?,
+            "svg",
+        );
+        device_capture::save_export_with_sibling_markdown(
+            &svg_path,
+            &svg_content,
+            safe_md_name.as_deref(),
+            markdown_content.as_deref(),
+        )?;
+        Ok(Some(svg_path.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|error| format!("保存采集导出任务异常：{error}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_oversized_or_invalid_capture_export_payloads() {
+        let oversized = "x".repeat(device_capture::MAX_CAPTURE_EXPORT_BYTES + 1);
+        assert!(validate_capture_export_payload(&oversized, None).is_err());
+        assert!(validate_capture_export_payload("<svg/>", Some(&oversized)).is_err());
+        assert!(validate_capture_export_payload("<svg><script/></svg>", None).is_err());
+    }
+
+    #[test]
+    fn save_export_with_sibling_markdown_confines_markdown_to_svg_directory() {
+        let dir = std::env::temp_dir().join(format!(
+            "axonkey-capture-export-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let valid_svg = include_str!("../../../public/device-descriptors/tcl-rc902n.svg");
+        let svg_path = dir.join("custom-remote.svg");
+
+        device_capture::save_export_with_sibling_markdown(
+            &svg_path,
+            valid_svg,
+            Some(r"..\..\escape.exe"),
+            Some("# Summary"),
+        )
+        .unwrap();
+
+        assert!(svg_path.is_file());
+        let expected_md = dir.join("escape.exe.md");
+        assert!(expected_md.is_file());
+        assert_eq!(std::fs::read_to_string(&expected_md).unwrap(), "# Summary");
+        assert!(!dir.parent().unwrap().join("escape.exe").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

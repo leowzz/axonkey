@@ -3,7 +3,182 @@ use super::{
     CaptureSafetyTier,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    LazyLock, Mutex, OnceLock,
+};
+
+const CAUTION_ATTACH_CONFIRM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+const PENDING_ATTACH_MARKER_FILENAME: &str = "axonkey-capture-pending-attach.json";
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PendingAttachMarker {
+    instance_id: String,
+    attached_at_ms: u64,
+    #[serde(default)]
+    resource_dir: Option<String>,
+}
+
+struct PendingAttachWatchdog {
+    token: u64,
+    instance_id: String,
+}
+
+static STATE_DIR: OnceLock<PathBuf> = OnceLock::new();
+static WATCHDOG_TOKEN: AtomicU64 = AtomicU64::new(1);
+static ACTIVE_WATCHDOG: LazyLock<Mutex<Option<PendingAttachWatchdog>>> =
+    LazyLock::new(|| Mutex::new(None));
+
+pub(crate) fn set_state_dir(dir: PathBuf) {
+    let _ = STATE_DIR.set(dir);
+}
+
+fn pending_attach_marker_path() -> PathBuf {
+    STATE_DIR
+        .get()
+        .cloned()
+        .unwrap_or_else(std::env::temp_dir)
+        .join(PENDING_ATTACH_MARKER_FILENAME)
+}
+
+fn write_pending_attach_marker(marker_path: &Path, instance_id: &str, resource_dir: Option<&Path>) {
+    if let Some(parent) = marker_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let marker = PendingAttachMarker {
+        instance_id: instance_id.to_string(),
+        attached_at_ms: crate::now_ms(),
+        resource_dir: resource_dir.map(|p| p.to_string_lossy().into_owned()),
+    };
+    if let Ok(json) = serde_json::to_vec(&marker) {
+        let _ = std::fs::write(marker_path, json);
+    }
+}
+
+fn read_pending_attach_marker(marker_path: &Path) -> Option<PendingAttachMarker> {
+    let bytes = std::fs::read(marker_path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn clear_pending_attach_marker(marker_path: &Path) {
+    let _ = std::fs::remove_file(marker_path);
+}
+
+#[cfg(target_os = "windows")]
+fn arm_caution_attach_watchdog(
+    instance_id: String,
+    resource_dir: Option<PathBuf>,
+    log_path: Option<PathBuf>,
+) {
+    let marker_path = pending_attach_marker_path();
+    write_pending_attach_marker(&marker_path, &instance_id, resource_dir.as_deref());
+    let token = WATCHDOG_TOKEN.fetch_add(1, Ordering::AcqRel);
+    {
+        let mut guard = ACTIVE_WATCHDOG.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(PendingAttachWatchdog {
+            token,
+            instance_id: instance_id.clone(),
+        });
+    }
+    let _ = std::thread::Builder::new()
+        .name("Axonkey Capture Attach Watchdog".into())
+        .spawn(move || {
+            std::thread::sleep(CAUTION_ATTACH_CONFIRM_TIMEOUT);
+            let should_rollback = {
+                let mut guard = ACTIVE_WATCHDOG.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.as_ref().is_some_and(|w| {
+                    w.token == token && w.instance_id.eq_ignore_ascii_case(&instance_id)
+                }) {
+                    *guard = None;
+                    true
+                } else {
+                    false
+                }
+            };
+            if should_rollback {
+                log::warn!(
+                    target: "axonkey::capture",
+                    "Caution device driver attach for {} was not confirmed within {}s; rolling back automatically",
+                    instance_id,
+                    CAUTION_ATTACH_CONFIRM_TIMEOUT.as_secs()
+                );
+                let _ = super::session::stop_global_session();
+                match detach_driver(&instance_id, resource_dir.as_deref(), log_path.as_deref()) {
+                    Ok(_) => clear_pending_attach_marker(&marker_path),
+                    Err(error) => {
+                        log::error!(
+                            target: "axonkey::capture",
+                            "Automatic rollback detach failed for {}: {error}",
+                            instance_id
+                        );
+                    }
+                }
+            }
+        });
+}
+
+pub(crate) fn confirm_driver_attach(instance_id: Option<&str>) -> bool {
+    let marker_path = pending_attach_marker_path();
+    let cleared_memory = {
+        let mut guard = ACTIVE_WATCHDOG.lock().unwrap_or_else(|e| e.into_inner());
+        let matches = guard.as_ref().is_some_and(|w| {
+            instance_id.is_none_or(|id| w.instance_id.eq_ignore_ascii_case(id.trim()))
+        });
+        if matches {
+            *guard = None;
+            true
+        } else {
+            false
+        }
+    };
+    let cleared_disk = match read_pending_attach_marker(&marker_path) {
+        Some(marker)
+            if instance_id.is_none_or(|id| marker.instance_id.eq_ignore_ascii_case(id.trim())) =>
+        {
+            clear_pending_attach_marker(&marker_path);
+            true
+        }
+        _ => false,
+    };
+    cleared_memory || cleared_disk
+}
+
+pub(crate) fn recover_unconfirmed_driver_attach(resource_dir: Option<&Path>) {
+    let marker_path = pending_attach_marker_path();
+    let Some(marker) = read_pending_attach_marker(&marker_path) else {
+        return;
+    };
+    clear_pending_attach_marker(&marker_path);
+    #[cfg(target_os = "windows")]
+    {
+        let res_dir = resource_dir
+            .map(Path::to_path_buf)
+            .or_else(|| marker.resource_dir.map(PathBuf::from));
+        let instance_id = marker.instance_id;
+        log::warn!(
+            target: "axonkey::capture",
+            "Detected unconfirmed Caution driver attach marker for {} after previous crash/restart; rolling back",
+            instance_id
+        );
+        let _ = std::thread::Builder::new()
+            .name("Axonkey Capture Crash Rollback".into())
+            .spawn(move || {
+                if let Err(error) = detach_driver(&instance_id, res_dir.as_deref(), None) {
+                    log::error!(
+                        target: "axonkey::capture",
+                        "Failed to roll back unconfirmed driver attach for {}: {error}",
+                        instance_id
+                    );
+                }
+            });
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (resource_dir, marker);
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RawCandidateNode {
@@ -762,14 +937,23 @@ mod windows_impl {
         let target_id = matched
             .map(|c| c.instance_id.clone())
             .unwrap_or_else(|| instance_id.to_string());
+        let is_caution_tier = matched.is_some_and(|c| c.safety_tier == CaptureSafetyTier::Caution);
         let currently_bound = matched.is_some_and(|c| c.bound_to_quarbor);
-        run_installer_action(
+        let result = run_installer_action(
             "install",
             &target_id,
             currently_bound,
             resource_dir,
             log_path,
-        )
+        )?;
+        if is_caution_tier && !currently_bound && result.ok && result.bound_to_quarbor {
+            arm_caution_attach_watchdog(
+                target_id,
+                resource_dir.map(Path::to_path_buf),
+                log_path.map(Path::to_path_buf),
+            );
+        }
+        Ok(result)
     }
 
     pub(super) fn detach_driver(
@@ -785,13 +969,17 @@ mod windows_impl {
             .map(|d| d.instance_id.clone())
             .unwrap_or_else(|| instance_id.to_string());
         let currently_bound = matched.is_some_and(|d| d.bound);
-        run_installer_action(
+        let result = run_installer_action(
             "uninstall",
             &target_id,
             currently_bound,
             resource_dir,
             log_path,
-        )
+        )?;
+        if result.ok && !result.bound_to_quarbor {
+            confirm_driver_attach(Some(&target_id));
+        }
+        Ok(result)
     }
 
     fn run_installer_action(
@@ -1772,5 +1960,26 @@ mod tests {
         assert!(ids.contains(
             &r"BTHLEDEVICE\{00001812-0000-1000-8000-00805F9B34FB}_DEV_VID&01005D_PID&0001\sleep"
         ));
+    }
+
+    #[test]
+    fn persists_and_clears_caution_pending_attach_marker() {
+        let dir =
+            std::env::temp_dir().join(format!("axonkey-caution-marker-{}", uuid::Uuid::new_v4()));
+        let marker_path = dir.join(PENDING_ATTACH_MARKER_FILENAME);
+        write_pending_attach_marker(
+            &marker_path,
+            r"HID\VID_1189&PID_8890\7&1234&0&0000",
+            Some(&dir),
+        );
+        let read = read_pending_attach_marker(&marker_path).expect("marker persisted");
+        assert_eq!(read.instance_id, r"HID\VID_1189&PID_8890\7&1234&0&0000");
+        assert_eq!(
+            read.resource_dir.as_deref(),
+            Some(dir.to_string_lossy().as_ref())
+        );
+        clear_pending_attach_marker(&marker_path);
+        assert!(read_pending_attach_marker(&marker_path).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

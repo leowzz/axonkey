@@ -1,30 +1,61 @@
+use std::sync::atomic::{AtomicIsize, Ordering};
 use windows::Win32::{
     Foundation::{LPARAM, LRESULT, WPARAM},
     System::LibraryLoader::GetModuleHandleW,
     UI::WindowsAndMessaging::{
-        CallNextHookEx, SetWindowsHookExW, KBDLLHOOKSTRUCT, LLKHF_INJECTED, WH_KEYBOARD_LL,
-        WM_KEYDOWN, WM_SYSKEYDOWN,
+        CallNextHookEx, SetWindowsHookExW, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT,
+        LLKHF_INJECTED, WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN,
     },
 };
 
-pub(super) fn initialize_escape_listener() {
-    // The overlay never takes keyboard focus; listen on Tauri's main message loop.
+static ESCAPE_HOOK: AtomicIsize = AtomicIsize::new(0);
+
+pub(super) fn install_escape_listener() {
+    if ESCAPE_HOOK.load(Ordering::Acquire) != 0 {
+        return;
+    }
+    // The overlay never takes keyboard focus; listen on Tauri's main message loop
+    // ONLY while the overlay is open.
     let result = unsafe {
         GetModuleHandleW(None).and_then(|module| {
             SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_keyboard), Some(module.into()), 0)
         })
     };
-    if let Err(error) = result {
-        log::warn!(target: "axonkey::quick_overlay", "Cannot listen for Escape: {error}");
+    match result {
+        Ok(hook) => {
+            let raw = hook.0 as isize;
+            if ESCAPE_HOOK
+                .compare_exchange(0, raw, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+            {
+                unsafe {
+                    let _ = UnhookWindowsHookEx(hook);
+                }
+            }
+        }
+        Err(error) => {
+            log::warn!(target: "axonkey::quick_overlay", "Cannot listen for Escape: {error}");
+        }
+    }
+}
+
+pub(super) fn uninstall_escape_listener() {
+    let raw = ESCAPE_HOOK.swap(0, Ordering::AcqRel);
+    if raw != 0 {
+        unsafe {
+            let _ = UnhookWindowsHookEx(HHOOK(raw as *mut std::ffi::c_void));
+        }
     }
 }
 
 unsafe extern "system" fn on_keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 {
-        let event = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
-        if is_physical_escape_press(wparam.0 as u32, event) {
-            super::dismiss_on_escape();
-        }
+    if code >= 0 && lparam.0 != 0 {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let event = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+            if is_physical_escape_press(wparam.0 as u32, event) {
+                super::dismiss_on_escape();
+            }
+        }));
     }
     CallNextHookEx(None, code, wparam, lparam)
 }
@@ -55,5 +86,11 @@ mod tests {
             };
             assert_eq!(is_physical_escape_press(message, &event), expected);
         }
+    }
+
+    #[test]
+    fn uninstall_escape_listener_is_idempotent_when_no_hook_installed() {
+        uninstall_escape_listener();
+        assert_eq!(ESCAPE_HOOK.load(Ordering::Acquire), 0);
     }
 }

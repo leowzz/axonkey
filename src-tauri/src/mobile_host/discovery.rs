@@ -1,10 +1,136 @@
 use super::tls;
 use serde::{Deserialize, Serialize};
-use std::net::SocketAddr;
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
 use tokio::sync::watch;
 
 const MAX_DISCOVERY_PACKET_BYTES: usize = 2048;
+const ADDR_CACHE_TTL: Duration = Duration::from_secs(10);
+const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(1);
+const MAX_REPLIES_PER_IP_PER_SEC: u32 = 2;
+const MAX_PACKETS_PER_IP_PER_SEC: u32 = 6;
+const MAX_TRACKED_IPS: usize = 1024;
+
+#[derive(Clone, Copy, Debug)]
+struct DiscoveryGate {
+    mobile_enabled: bool,
+    pairing_until: Option<Instant>,
+}
+
+impl DiscoveryGate {
+    fn allows(&self, now: Instant) -> bool {
+        self.mobile_enabled || self.pairing_until.is_some_and(|until| now <= until)
+    }
+}
+
+static HOST_GATES: LazyLock<Mutex<HashMap<String, DiscoveryGate>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub(crate) fn update_host_gate(
+    host_id: &str,
+    mobile_enabled: bool,
+    pairing_until: Option<Instant>,
+) {
+    let mut gates = HOST_GATES.lock().unwrap_or_else(|e| e.into_inner());
+    gates.insert(
+        host_id.to_owned(),
+        DiscoveryGate {
+            mobile_enabled,
+            pairing_until,
+        },
+    );
+}
+
+pub(crate) fn set_pairing_until(host_id: &str, pairing_until: Option<Instant>) {
+    let mut gates = HOST_GATES.lock().unwrap_or_else(|e| e.into_inner());
+    gates
+        .entry(host_id.to_owned())
+        .and_modify(|gate| gate.pairing_until = pairing_until)
+        .or_insert(DiscoveryGate {
+            mobile_enabled: false,
+            pairing_until,
+        });
+}
+
+pub(crate) fn clear_host_gate(host_id: &str) {
+    let mut gates = HOST_GATES.lock().unwrap_or_else(|e| e.into_inner());
+    gates.remove(host_id);
+}
+
+fn is_host_discoverable(host_id: &str, now: Instant) -> bool {
+    let gates = HOST_GATES.lock().unwrap_or_else(|e| e.into_inner());
+    match gates.get(host_id) {
+        Some(gate) => gate.allows(now),
+        // Standalone responder (e.g. unit tests without WSS host snapshot) stays discoverable.
+        None => true,
+    }
+}
+
+struct CachedAddrs {
+    refreshed_at: Instant,
+    addrs: Vec<String>,
+}
+
+struct IpWindow {
+    started_at: Instant,
+    packets: u32,
+    replies: u32,
+}
+
+#[derive(Default)]
+struct IpRateLimiter {
+    entries: HashMap<IpAddr, IpWindow>,
+}
+
+impl IpRateLimiter {
+    fn allow_packet(&mut self, ip: IpAddr, now: Instant) -> bool {
+        if self.entries.len() >= MAX_TRACKED_IPS && !self.entries.contains_key(&ip) {
+            self.entries
+                .retain(|_, w| now.duration_since(w.started_at) < RATE_LIMIT_WINDOW);
+            if self.entries.len() >= MAX_TRACKED_IPS {
+                return false;
+            }
+        }
+        let window = self.entries.entry(ip).or_insert(IpWindow {
+            started_at: now,
+            packets: 0,
+            replies: 0,
+        });
+        if now.duration_since(window.started_at) >= RATE_LIMIT_WINDOW {
+            *window = IpWindow {
+                started_at: now,
+                packets: 1,
+                replies: 0,
+            };
+            return true;
+        }
+        if window.packets >= MAX_PACKETS_PER_IP_PER_SEC {
+            return false;
+        }
+        window.packets += 1;
+        true
+    }
+
+    fn allow_reply(&mut self, ip: IpAddr, now: Instant) -> bool {
+        let Some(window) = self.entries.get_mut(&ip) else {
+            return false;
+        };
+        if now.duration_since(window.started_at) >= RATE_LIMIT_WINDOW {
+            window.started_at = now;
+            window.packets = 1;
+            window.replies = 1;
+            return true;
+        }
+        if window.replies >= MAX_REPLIES_PER_IP_PER_SEC {
+            return false;
+        }
+        window.replies += 1;
+        true
+    }
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -81,6 +207,8 @@ pub async fn run_udp_discovery_responder(
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
     let mut buf = [0u8; MAX_DISCOVERY_PACKET_BYTES];
+    let mut addr_cache: Option<CachedAddrs> = None;
+    let mut rate_limiter = IpRateLimiter::default();
     loop {
         if *shutdown_rx.borrow() {
             break;
@@ -95,9 +223,30 @@ pub async fn run_udp_discovery_responder(
                 let Ok((len, peer)): Result<(usize, SocketAddr), _> = recv_res else {
                     continue;
                 };
-                let addrs = compute_announce_addrs(wss_port);
+                let now = Instant::now();
+                if !is_host_discoverable(&host_id, now) {
+                    continue;
+                }
+                if !rate_limiter.allow_packet(peer.ip(), now) {
+                    continue;
+                }
+                let addrs = match addr_cache.as_ref() {
+                    Some(cached) if now.duration_since(cached.refreshed_at) < ADDR_CACHE_TTL => {
+                        cached.addrs.clone()
+                    }
+                    _ => {
+                        let fresh = compute_announce_addrs(wss_port);
+                        addr_cache = Some(CachedAddrs {
+                            refreshed_at: now,
+                            addrs: fresh.clone(),
+                        });
+                        fresh
+                    }
+                };
                 if let Some(payload) = build_announce_reply(&buf[..len], &host_id, &host_name, wss_port, addrs) {
-                    let _ = socket.send_to(&payload, peer).await;
+                    if rate_limiter.allow_reply(peer.ip(), now) {
+                        let _ = socket.send_to(&payload, peer).await;
+                    }
                 }
             }
         }
@@ -176,6 +325,64 @@ mod tests {
             let announce2: AnnounceResponse = serde_json::from_slice(&recv_buf[..n2]).unwrap();
             assert_eq!(announce2.host_id, "host-abc-123");
 
+            let _ = shutdown_tx.send(true);
+            let _ = task.await;
+        });
+    }
+
+    #[test]
+    fn udp_discovery_enforces_host_gate_and_per_ip_rate_limit() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let host_id = format!("host-gated-{}", uuid::Uuid::new_v4());
+            update_host_gate(&host_id, false, None);
+
+            let server_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let server_addr = server_sock.local_addr().unwrap();
+            let (shutdown_tx, shutdown_rx) = watch::channel(false);
+
+            let task = tokio::spawn(run_udp_discovery_responder(
+                server_sock,
+                host_id.clone(),
+                "StudioPC".into(),
+                54322,
+                shutdown_rx,
+            ));
+
+            let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let probe = br#"{"type":"axonkey.discover","v":1,"hostId":null}"#;
+            let mut recv_buf = [0u8; 2048];
+
+            // 1. Mobile disabled and not pairing -> must silently drop discovery probe.
+            client.send_to(probe, server_addr).await.unwrap();
+            assert!(
+                tokio::time::timeout(Duration::from_millis(120), client.recv_from(&mut recv_buf))
+                    .await
+                    .is_err(),
+                "discovery must not respond when mobile is disabled and not pairing"
+            );
+
+            // 2. Active pairing window opens discovery -> allows up to 2 replies/sec per IP, drops 3rd.
+            set_pairing_until(&host_id, Some(Instant::now() + Duration::from_secs(30)));
+            for _ in 0..2 {
+                client.send_to(probe, server_addr).await.unwrap();
+                let (n, _) =
+                    tokio::time::timeout(Duration::from_secs(1), client.recv_from(&mut recv_buf))
+                        .await
+                        .expect("expected reply under rate limit")
+                        .unwrap();
+                let announce: AnnounceResponse = serde_json::from_slice(&recv_buf[..n]).unwrap();
+                assert_eq!(announce.host_id, host_id);
+            }
+            client.send_to(probe, server_addr).await.unwrap();
+            assert!(
+                tokio::time::timeout(Duration::from_millis(120), client.recv_from(&mut recv_buf))
+                    .await
+                    .is_err(),
+                "3rd discovery reply within 1 second for same IP must be rate-limited"
+            );
+
+            clear_host_gate(&host_id);
             let _ = shutdown_tx.send(true);
             let _ = task.await;
         });

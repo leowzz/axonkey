@@ -387,8 +387,15 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
     }
 
     pub fn create_pairing_offer(&mut self, addrs: Vec<String>) -> super::protocol::PairingOfferQr {
-        self.pairing
-            .create_offer(&self.host_id, &self.host_name, addrs, &self.ca_cert_der_b64)
+        let offer =
+            self.pairing
+                .create_offer(&self.host_id, &self.host_name, addrs, &self.ca_cert_der_b64);
+        super::discovery::set_pairing_until(&self.host_id, self.pairing.active_offer_expiry());
+        offer
+    }
+
+    pub fn active_pairing_expiry(&self) -> Option<Instant> {
+        self.pairing.active_offer_expiry()
     }
 
     pub fn list_peers(&self) -> Vec<PairedPeerSummary> {
@@ -603,6 +610,29 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
         device_name: &str,
         handshake: &ClientVersionHandshake,
     ) -> ServerMessage {
+        self.handle_pair_request_from_peer(pair_token, device_name, handshake, None)
+    }
+
+    pub fn handle_pair_request_from_peer(
+        &mut self,
+        pair_token: &str,
+        device_name: &str,
+        handshake: &ClientVersionHandshake,
+        peer_ip: Option<std::net::IpAddr>,
+    ) -> ServerMessage {
+        // Constant-time verify pair_token FIRST so unauthenticated callers cannot pollute
+        // `rejected_version_notice` or trigger desktop upgrade banners.
+        if let Err(err) = self.pairing.verify_offer_token(pair_token, peer_ip) {
+            super::discovery::set_pairing_until(&self.host_id, self.pairing.active_offer_expiry());
+            return ServerMessage::PairResult {
+                ok: false,
+                peer_id: None,
+                peer_token: None,
+                error: Some(err),
+                version_notice: None,
+            };
+        }
+
         let next_occ = self.rejection_seq + 1;
         if let Some(notice) = evaluate_current_client_handshake(device_name, handshake, next_occ) {
             if notice.severity == VersionCompatSeverity::Hard {
@@ -617,7 +647,8 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                 };
             }
         }
-        match self.pairing.consume_offer(pair_token, device_name) {
+
+        let result = match self.pairing.finalize_verified_offer(device_name) {
             Ok((peer_id, peer_token)) => ServerMessage::PairResult {
                 ok: true,
                 peer_id: Some(peer_id),
@@ -632,7 +663,9 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                 error: Some(err),
                 version_notice: None,
             },
-        }
+        };
+        super::discovery::set_pairing_until(&self.host_id, self.pairing.active_offer_expiry());
+        result
     }
 
     /// Authenticates a paired peer, serially revokes any previous session, and activates a new session.
@@ -2607,6 +2640,106 @@ mod tests {
         assert_eq!(coord.deck_state().0, 3);
         assert!(deck_rx.try_recv().is_err());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unauthenticated_pair_request_cannot_pollute_version_notice_and_auth_errors_are_uniform() {
+        let dir = std::env::temp_dir().join(format!("axonkey-sec-sess-{}", Uuid::new_v4()));
+        let pairing = PairingStore::load(dir.join("peers.json")).unwrap();
+        let deck = DeckStore::load(dir.join("mobile-deck.json")).unwrap();
+        let input = Arc::new(MobileInputController::new(MockBackend::default()));
+
+        let mut coord = MobileCoordinator::new(
+            "host-sec".into(),
+            "TestPC".into(),
+            "CA".into(),
+            pairing,
+            deck,
+            input,
+        );
+        let offer = coord.create_pairing_offer(vec!["127.0.0.1:9999".into()]);
+
+        // Unauthenticated attacker sends incompatible future protocol API -> must NOT set version_notice.
+        let future_hs = ClientVersionHandshake {
+            client_version: Some("9.9.9".into()),
+            protocol_api: Some(99),
+            min_required_host_api: Some(99),
+            min_recommended_host_version: Some("9.9.0".into()),
+        };
+        let bad_reply = coord.handle_pair_request_with_handshake(
+            "wrong-pair-token",
+            "SpoofedDevice",
+            &future_hs,
+        );
+        assert!(matches!(
+            bad_reply,
+            ServerMessage::PairResult {
+                ok: false,
+                version_notice: None,
+                ..
+            }
+        ));
+        assert!(
+            coord.version_notice().is_none(),
+            "unauthenticated pair attempt must not pollute desktop version_notice"
+        );
+
+        // Authenticated caller with real pair_token triggers hard version notice as expected.
+        let hard_reply =
+            coord.handle_pair_request_with_handshake(&offer.pair_token, "RealPhone", &future_hs);
+        assert!(matches!(
+            hard_reply,
+            ServerMessage::PairResult {
+                ok: false,
+                version_notice: Some(_),
+                ..
+            }
+        ));
+        assert!(coord.version_notice().is_some());
+
+        // Offer was not consumed by the hard version rejection; compatible retry succeeds.
+        let ok_reply = coord.handle_pair_request(&offer.pair_token, "RealPhone");
+        let (peer_id, peer_token) = match ok_reply {
+            ServerMessage::PairResult {
+                ok: true,
+                peer_id: Some(id),
+                peer_token: Some(tok),
+                ..
+            } => (id, tok),
+            other => panic!("expected successful pair, got {other:?}"),
+        };
+
+        // Unified auth error code + message for unknown peer ID vs wrong token.
+        let (tx1, _rx1) = mpsc::channel(4);
+        let err_unknown = coord
+            .claim_control("unknown-peer-id", &peer_token, "Probe", tx1, Instant::now())
+            .unwrap_err();
+        let (tx2, _rx2) = mpsc::channel(4);
+        let err_wrong_tok = coord
+            .claim_control(&peer_id, "wrong-token", "Probe", tx2, Instant::now())
+            .unwrap_err();
+        match (err_unknown, err_wrong_tok) {
+            (
+                ServerMessage::Error {
+                    code: c1,
+                    message: m1,
+                    ..
+                },
+                ServerMessage::Error {
+                    code: c2,
+                    message: m2,
+                    ..
+                },
+            ) => {
+                assert_eq!(c1, "auth_failed");
+                assert_eq!(c1, c2);
+                assert_eq!(m1, m2);
+            }
+            other => panic!("expected unified ServerMessage::Error, got {other:?}"),
+        }
+
+        super::super::discovery::clear_host_gate("host-sec");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

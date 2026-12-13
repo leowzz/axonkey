@@ -113,10 +113,14 @@ impl SessionState {
 
 pub fn initialize(app: &tauri::AppHandle) {
     let _ = APP.set(app.clone());
-    #[cfg(windows)]
-    windows_escape::initialize_escape_listener();
     // Create the overlay WebView lazily on first trigger instead of keeping a hidden
-    // WebView2 process tree alive at startup.
+    // WebView2 process tree alive at startup. The Windows WH_KEYBOARD_LL Escape hook
+    // is also installed on demand when the overlay opens and uninstalled on close/exit.
+}
+
+pub(crate) fn shutdown() {
+    #[cfg(windows)]
+    windows_escape::uninstall_escape_listener();
 }
 
 fn ensure_overlay_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, String> {
@@ -259,6 +263,8 @@ pub(crate) fn open_session(mut input: QuickOverlaySession) -> u64 {
                 }
             };
             let _ = handle.emit_to(LABEL, EVENT, Some(payload));
+            #[cfg(windows)]
+            windows_escape::install_escape_listener();
             // Present immediately on the cursor's screen so macOS WebKit never throttles
             // a hidden/off-Space WebView before `reveal_quick_overlay` can fire.
             present_window_on_cursor_monitor(&window, width, height, true);
@@ -347,6 +353,8 @@ fn hide_window_if_idle(epoch: u64) {
         if STATE.lock().ok().is_some_and(|s| s.current.is_some()) {
             return;
         }
+        #[cfg(windows)]
+        windows_escape::uninstall_escape_listener();
         let _ = handle.emit_to(LABEL, EVENT, Option::<QuickOverlaySession>::None);
         let Some(window) = handle.get_webview_window(LABEL) else {
             return;
@@ -396,6 +404,13 @@ fn hide_window_if_idle(epoch: u64) {
                     target: "axonkey::quick_overlay",
                     "Destroying idle quick overlay window to reclaim WebView memory"
                 );
+                #[cfg(target_os = "macos")]
+                if let Ok(ns_win) = window.ns_window() {
+                    unsafe extern "C" {
+                        fn axonkey_release_quick_overlay_window(window_ptr: *mut std::ffi::c_void);
+                    }
+                    unsafe { axonkey_release_quick_overlay_window(ns_win) };
+                }
                 let _ = window.destroy();
             }
         });

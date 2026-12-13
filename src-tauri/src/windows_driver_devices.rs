@@ -15,6 +15,9 @@ const KEYBOARD_CLASS: GUID = GUID::from_u128(0x4d36e96b_e325_11ce_bfc1_08002be10
 const MOUSE_CLASS: GUID = GUID::from_u128(0x4d36e96f_e325_11ce_bfc1_08002be10318);
 const BINDINGS: &str = r"SOFTWARE\Quarbor\UniversalKeyboard\Bindings";
 
+const MAX_PNP_PARENT_HOPS: usize = 32;
+const MAX_BUFFER_RETRIES: usize = 3;
+
 struct DeviceSet(HDEVINFO);
 impl Drop for DeviceSet {
     fn drop(&mut self) {
@@ -37,8 +40,16 @@ fn enumerate(flags: SETUP_DI_GET_CLASS_DEVS_FLAGS) -> Result<Vec<Device>, String
         unsafe { SetupDiGetClassDevsW(None, PCWSTR::null(), None, flags) }
             .map_err(|e| format!("无法枚举 Windows 设备：{e}"))?,
     );
-    let recovery =
-        active_recovery_bindings().map_err(|e| format!("无法读取 Quarbor 恢复记录：{e}"))?;
+    let recovery = match active_recovery_bindings() {
+        Ok(map) => map,
+        Err(error) => {
+            log::warn!(
+                target: "axonkey::driver",
+                "Cannot read Quarbor recovery bindings registry; continuing with empty recovery set: {error}"
+            );
+            HashSet::new()
+        }
+    };
     let root = std::env::var_os("SystemRoot").ok_or("无法定位 Windows INF 目录。")?;
     let inf_dir = Path::new(&root).join("INF");
     let mut packages = HashMap::new();
@@ -51,36 +62,87 @@ fn enumerate(flags: SETUP_DI_GET_CLASS_DEVS_FLAGS) -> Result<Vec<Device>, String
         match unsafe { SetupDiEnumDeviceInfo(set.0, index, &mut info) } {
             Ok(()) => {}
             Err(e) if e.code() == ERROR_NO_MORE_ITEMS.to_hresult() => break,
-            Err(e) => return Err(format!("无法读取 Windows 设备列表：{e}")),
+            Err(e) => {
+                log::warn!(
+                    target: "axonkey::driver",
+                    "Skipping PnP device at index {index} due to SetupDiEnumDeviceInfo error: {e}"
+                );
+                continue;
+            }
         }
-        let instance_id = instance_id(&set, &info)?;
+        let instance_id = match instance_id(&set, &info) {
+            Ok(id) if !id.is_empty() => id,
+            Ok(_) => continue,
+            Err(error) => {
+                log::warn!(
+                    target: "axonkey::driver",
+                    "Skipping PnP device at index {index}: {error}"
+                );
+                continue;
+            }
+        };
         if !is_input_node(&instance_id, info.ClassGuid) {
             continue;
         }
-        let driver_key = property(&set, &info, SPDRP_DRIVER)?;
-        let (inf, section) = driver_binding(&driver_key)
-            .map_err(|e| format!("无法读取设备驱动 {instance_id}：{e}"))?;
+        let driver_key = match property(&set, &info, SPDRP_DRIVER) {
+            Ok(key) => key,
+            Err(error) => {
+                log::warn!(
+                    target: "axonkey::driver",
+                    "Cannot read SPDRP_DRIVER for {instance_id}: {error}"
+                );
+                String::new()
+            }
+        };
+        let (inf, section) = match driver_binding(&driver_key) {
+            Ok(binding) => binding,
+            Err(error) => {
+                log::warn!(
+                    target: "axonkey::driver",
+                    "Cannot read driver registry key for {instance_id}: {error}"
+                );
+                (String::new(), String::new())
+            }
+        };
         let bound = if inf.is_empty() {
             false
         } else if let Some(bound) = packages.get(&inf) {
             *bound
         } else {
-            let bytes = std::fs::read(inf_dir.join(&inf))
-                .map_err(|e| format!("无法读取已绑定驱动包 {inf}：{e}"))?;
-            let bound = universal_package(&bytes);
+            let bound = match std::fs::read(inf_dir.join(&inf)) {
+                Ok(bytes) => universal_package(&bytes),
+                Err(error) => {
+                    log::warn!(
+                        target: "axonkey::driver",
+                        "Cannot read INF package {inf} for {instance_id}; treating as unbound: {error}"
+                    );
+                    false
+                }
+            };
             packages.insert(inf.clone(), bound);
             bound
         };
-        let mut name = property(&set, &info, SPDRP_FRIENDLYNAME)?;
+        let mut name = property(&set, &info, SPDRP_FRIENDLYNAME).unwrap_or_default();
         if name.is_empty() {
-            name = property(&set, &info, SPDRP_DEVICEDESC)?;
+            name = property(&set, &info, SPDRP_DEVICEDESC).unwrap_or_default();
         }
+        let hardware_id = property(&set, &info, SPDRP_HARDWAREID).unwrap_or_default();
+        let is_present = match present(&set, &info) {
+            Ok(value) => value,
+            Err(error) => {
+                log::warn!(
+                    target: "axonkey::driver",
+                    "Cannot read presence flag for {instance_id}: {error}"
+                );
+                false
+            }
+        };
         devices.push(Device {
             bluetooth_address: bluetooth_parent_address(info.DevInst),
             recovery_active: recovery.contains(&instance_id.to_ascii_uppercase()),
             instance_id,
-            hardware_id: property(&set, &info, SPDRP_HARDWAREID)?,
-            present: present(&set, &info)?,
+            hardware_id,
+            present: is_present,
             bound,
             name,
             inf,
@@ -96,22 +158,45 @@ fn enumerate(flags: SETUP_DI_GET_CLASS_DEVS_FLAGS) -> Result<Vec<Device>, String
     Ok(devices)
 }
 
-fn bluetooth_parent_address(mut node: u32) -> Option<String> {
-    loop {
-        let mut id = [0u16; 512];
-        if unsafe { CM_Get_Device_IDW(node, &mut id, 0) } != CR_SUCCESS {
+fn walk_parent_chain<F>(start: u32, max_hops: usize, mut inspect_and_parent: F) -> Option<String>
+where
+    F: FnMut(u32) -> (Option<String>, Option<u32>),
+{
+    let mut node = start;
+    let mut visited = HashSet::with_capacity(max_hops.min(32));
+    for _ in 0..max_hops {
+        if node == 0 || !visited.insert(node) {
             return None;
+        }
+        let (found_address, parent) = inspect_and_parent(node);
+        if found_address.is_some() {
+            return found_address;
+        }
+        let next = parent?;
+        if next == 0 || next == node {
+            return None;
+        }
+        node = next;
+    }
+    None
+}
+
+fn bluetooth_parent_address(node: u32) -> Option<String> {
+    walk_parent_chain(node, MAX_PNP_PARENT_HOPS, |current| {
+        let mut id = [0u16; 512];
+        if unsafe { CM_Get_Device_IDW(current, &mut id, 0) } != CR_SUCCESS {
+            return (None, None);
         }
         let id = String::from_utf16_lossy(&id);
         if let Some(address) = classic_bluetooth_address(id.trim_end_matches('\0')) {
-            return Some(address);
+            return (Some(address), None);
         }
         let mut parent = 0;
-        if unsafe { CM_Get_Parent(&mut parent, node, 0) } != CR_SUCCESS {
-            return None;
+        if unsafe { CM_Get_Parent(&mut parent, current, 0) } != CR_SUCCESS {
+            return (None, None);
         }
-        node = parent;
-    }
+        (None, Some(parent))
+    })
 }
 
 fn classic_bluetooth_address(id: &str) -> Option<String> {
@@ -142,14 +227,30 @@ fn is_input_node(id: &str, class: GUID) -> bool {
 }
 
 fn instance_id(set: &DeviceSet, info: &SP_DEVINFO_DATA) -> Result<String, String> {
-    let mut size = 0;
-    let _ = unsafe { SetupDiGetDeviceInstanceIdW(set.0, info, None, Some(&mut size)) };
-    let mut buffer = vec![0; size as usize];
-    unsafe { SetupDiGetDeviceInstanceIdW(set.0, info, Some(&mut buffer), None) }
-        .map_err(|e| format!("无法读取设备实例 ID：{e}"))?;
-    Ok(String::from_utf16_lossy(&buffer)
-        .trim_end_matches('\0')
-        .into())
+    let mut size = 0u32;
+    for _ in 0..MAX_BUFFER_RETRIES {
+        match unsafe { SetupDiGetDeviceInstanceIdW(set.0, info, None, Some(&mut size)) } {
+            Ok(()) => {}
+            Err(e) if e.code() == ERROR_INSUFFICIENT_BUFFER.to_hresult() => {}
+            Err(e) => return Err(format!("无法读取设备实例 ID：{e}")),
+        }
+        if size == 0 {
+            return Err("无法读取设备实例 ID：返回空缓冲区长度".into());
+        }
+        let mut buffer = vec![0u16; size as usize];
+        match unsafe {
+            SetupDiGetDeviceInstanceIdW(set.0, info, Some(&mut buffer), Some(&mut size))
+        } {
+            Ok(()) => {
+                return Ok(String::from_utf16_lossy(&buffer)
+                    .trim_end_matches('\0')
+                    .into());
+            }
+            Err(e) if e.code() == ERROR_INSUFFICIENT_BUFFER.to_hresult() => continue,
+            Err(e) => return Err(format!("无法读取设备实例 ID：{e}")),
+        }
+    }
+    Err("无法读取设备实例 ID：缓冲区大小持续变化".into())
 }
 
 fn property(
@@ -157,29 +258,48 @@ fn property(
     info: &SP_DEVINFO_DATA,
     key: SETUP_DI_REGISTRY_PROPERTY,
 ) -> Result<String, String> {
-    let mut size = 0;
-    match unsafe {
-        SetupDiGetDeviceRegistryPropertyW(set.0, info, key, None, None, Some(&mut size))
-    } {
-        Err(e) if e.code() == ERROR_INVALID_DATA.to_hresult() => return Ok(String::new()),
-        Err(e) if e.code() != ERROR_INSUFFICIENT_BUFFER.to_hresult() => {
-            return Err(format!("无法读取设备属性：{e}"))
+    let mut size = 0u32;
+    for _ in 0..MAX_BUFFER_RETRIES {
+        match unsafe {
+            SetupDiGetDeviceRegistryPropertyW(set.0, info, key, None, None, Some(&mut size))
+        } {
+            Ok(()) => {}
+            Err(e) if e.code() == ERROR_INVALID_DATA.to_hresult() => return Ok(String::new()),
+            Err(e) if e.code() == ERROR_INSUFFICIENT_BUFFER.to_hresult() => {}
+            Err(e) => return Err(format!("无法读取设备属性：{e}")),
         }
-        _ => {}
+        if size == 0 {
+            return Ok(String::new());
+        }
+        let mut bytes = vec![0u8; size as usize];
+        match unsafe {
+            SetupDiGetDeviceRegistryPropertyW(
+                set.0,
+                info,
+                key,
+                None,
+                Some(&mut bytes),
+                Some(&mut size),
+            )
+        } {
+            Ok(()) => {
+                let units: Vec<_> = bytes
+                    .chunks_exact(2)
+                    .map(|b| u16::from_le_bytes([b[0], b[1]]))
+                    .collect();
+                // HardwareID is REG_MULTI_SZ; expose its first (most specific) ID, as --list did.
+                return Ok(String::from_utf16_lossy(&units)
+                    .split('\0')
+                    .next()
+                    .unwrap_or_default()
+                    .into());
+            }
+            Err(e) if e.code() == ERROR_INVALID_DATA.to_hresult() => return Ok(String::new()),
+            Err(e) if e.code() == ERROR_INSUFFICIENT_BUFFER.to_hresult() => continue,
+            Err(e) => return Err(format!("无法读取设备属性：{e}")),
+        }
     }
-    let mut bytes = vec![0; size as usize];
-    unsafe { SetupDiGetDeviceRegistryPropertyW(set.0, info, key, None, Some(&mut bytes), None) }
-        .map_err(|e| format!("无法读取设备属性：{e}"))?;
-    let units: Vec<_> = bytes
-        .chunks_exact(2)
-        .map(|b| u16::from_le_bytes([b[0], b[1]]))
-        .collect();
-    // HardwareID is REG_MULTI_SZ; expose its first (most specific) ID, as --list did.
-    Ok(String::from_utf16_lossy(&units)
-        .split('\0')
-        .next()
-        .unwrap_or_default()
-        .into())
+    Err("无法读取设备属性：缓冲区大小持续变化".into())
 }
 
 fn present(set: &DeviceSet, info: &SP_DEVINFO_DATA) -> Result<bool, String> {
@@ -229,13 +349,35 @@ fn active_recovery_bindings() -> std::io::Result<HashSet<String>> {
         Err(e) => return Err(e),
     };
     let mut active = HashSet::new();
-    for name in root.enum_keys() {
-        let key = root.open_subkey(name?)?;
-        let valid: u32 = optional_value(&key, "Valid")?;
-        let enabled: u32 = optional_value(&key, "Active")?;
+    for name_res in root.enum_keys() {
+        let name = match name_res {
+            Ok(name) => name,
+            Err(error) => {
+                log::warn!(
+                    target: "axonkey::driver",
+                    "Skipping unreadable Quarbor binding registry entry: {error}"
+                );
+                continue;
+            }
+        };
+        let key = match root.open_subkey(&name) {
+            Ok(key) => key,
+            Err(error) => {
+                log::warn!(
+                    target: "axonkey::driver",
+                    "Skipping Quarbor binding subkey {name}: {error}"
+                );
+                continue;
+            }
+        };
+        let valid: u32 = optional_value(&key, "Valid").unwrap_or(0);
+        let enabled: u32 = optional_value(&key, "Active").unwrap_or(0);
         if valid != 0 && enabled != 0 {
-            let id: String = key.get_value("InstanceId")?;
-            active.insert(id.to_ascii_uppercase());
+            if let Ok(id) = key.get_value::<String, _>("InstanceId") {
+                if !id.trim().is_empty() {
+                    active.insert(id.to_ascii_uppercase());
+                }
+            }
         }
     }
     Ok(active)
@@ -351,6 +493,55 @@ mod tests {
             classic_bluetooth_address(r"BTHENUM\DEV_invalid\instance"),
             None
         );
+    }
+
+    #[test]
+    fn walk_parent_chain_stops_on_self_loops_cycles_zero_and_hop_limit() {
+        // Self-loop: node 7 -> parent 7
+        let mut calls = 0;
+        let res = walk_parent_chain(7, MAX_PNP_PARENT_HOPS, |n| {
+            calls += 1;
+            (None, Some(n))
+        });
+        assert_eq!(res, None);
+        assert_eq!(calls, 1);
+
+        // 2-cycle: 10 -> 20 -> 10
+        let mut cycle_calls = 0;
+        let res = walk_parent_chain(10, MAX_PNP_PARENT_HOPS, |n| {
+            cycle_calls += 1;
+            (None, Some(if n == 10 { 20 } else { 10 }))
+        });
+        assert_eq!(res, None);
+        assert_eq!(cycle_calls, 2);
+
+        // Zero parent terminates immediately
+        let mut zero_calls = 0;
+        let res = walk_parent_chain(5, MAX_PNP_PARENT_HOPS, |_| {
+            zero_calls += 1;
+            (None, Some(0))
+        });
+        assert_eq!(res, None);
+        assert_eq!(zero_calls, 1);
+
+        // Deep chain bounded at MAX_PNP_PARENT_HOPS
+        let mut hop_calls = 0;
+        let res = walk_parent_chain(1, MAX_PNP_PARENT_HOPS, |n| {
+            hop_calls += 1;
+            (None, Some(n + 1))
+        });
+        assert_eq!(res, None);
+        assert_eq!(hop_calls, MAX_PNP_PARENT_HOPS);
+
+        // Succeeds when ancestor matches within hop limit
+        let found = walk_parent_chain(1, MAX_PNP_PARENT_HOPS, |n| {
+            if n == 4 {
+                (Some("98B6E7D1E25C".into()), None)
+            } else {
+                (None, Some(n + 1))
+            }
+        });
+        assert_eq!(found.as_deref(), Some("98B6E7D1E25C"));
     }
 
     #[test]
