@@ -31,11 +31,11 @@ function main() {
   }
   if (command === 'check') {
     const envFile = optionValue(args, '--env-file')
-    const expectedTag = args.find((arg, index) => arg !== '--env-file' && args[index - 1] !== '--env-file')
-    if (args.filter((arg) => arg !== '--env-file' && arg !== envFile).length > 1) {
+    const positional = args.filter((arg, index) => arg !== '--env-file' && args[index - 1] !== '--env-file')
+    if (positional.length > 1) {
       throw new Error('Usage: repo-version.mjs check [vX.Y.Z] [--env-file PATH]')
     }
-    checkVersions(expectedTag, undefined, envFile ?? '.env')
+    checkVersions(positional[0], undefined, envFile ?? '.env')
     return
   }
   throw new Error('Usage: repo-version.mjs <get|set|check>')

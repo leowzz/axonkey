@@ -1249,7 +1249,7 @@ test('managed device workspace renders undo/redo header actions, handles shortcu
     onToast: message => toasts.push(message),
   })
 
-  act(() => { view = Renderer.create(render(), { createNodeMock: node => node.type === 'dialog' ? { showModal() {}, close() {} } : null }) })
+  await act(async () => { view = Renderer.create(render(), { createNodeMock: node => node.type === 'dialog' ? { showModal() {}, close() {} } : null }) })
   try {
     const undoBtn = () => view.root.findByProps({ 'aria-label': '撤销行为更改' })
     const redoBtn = () => view.root.findByProps({ 'aria-label': '重做行为更改' })
@@ -1693,7 +1693,7 @@ test('Kivo K18 Lite workspace delegates responsive lanes to the workflow and edi
       batteryLevel: null,
     })
 
-  act(() => {
+  await act(async () => {
     view = Renderer.create(render())
   })
   try {

@@ -21,8 +21,6 @@ function loadComponent(name) {
   return module.exports
 }
 export const { HomeDashboard } = loadComponent('HomeDashboard')
-export const { AppBottomBar } = loadComponent('AppBottomBar')
-export const { AppSettingsPanel } = loadComponent('AppSettingsPanel')
 export const base = {
   nativeRuntime: true,
   microphoneDriverAbnormal: false,

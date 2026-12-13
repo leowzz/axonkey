@@ -19,13 +19,26 @@ test('launch actions survive storage and mapping transfers in sequence', () => {
   }
 })
 
-test('application paths accept spaces, unicode, shortcuts and macOS bundles', () => {
-  for (const path of ['C:\\Program Files\\Tool.exe', 'C:\\应用\\Tool.COM', 'C:\\Users\\leo\\Desktop\\Tool.lnk', '\\\\server\\share\\Tool.exe', '/Applications/工具.app']) {
+test('application paths accept spaces, unicode, shortcuts and macOS bundles, and reject UNC or device prefixes', () => {
+  for (const path of ['C:\\Program Files\\Tool.exe', 'C:\\应用\\Tool.COM', 'C:\\Users\\leo\\Desktop\\Tool.lnk', '/Applications/工具.app']) {
     assert.equal(normalizeApplicationPath(path), path)
     assert.equal(normalizeBehavior({ type: 'openApp', path }).path, path)
   }
   assert.equal(normalizeApplicationPath(' "C:\\Apps\\Tool.exe" '), 'C:\\Apps\\Tool.exe')
-  for (const path of ['', 'Tool.exe', 'C:Tool.exe', 'https://example.com/Tool.exe', 'C:\\Apps\\Tool.exe\0', 'C:\\Apps\\File.txt', 10]) {
+  for (const path of [
+    '',
+    'Tool.exe',
+    'C:Tool.exe',
+    'https://example.com/Tool.exe',
+    'C:\\Apps\\Tool.exe\0',
+    'C:\\Apps\\File.txt',
+    '\\\\server\\share\\Tool.exe',
+    '//server/share/app.exe',
+    '\\\\?\\C:\\foo.exe',
+    '\\\\.\\pipe\\x',
+    10,
+  ]) {
+    assert.equal(normalizeApplicationPath(path), null)
     assert.equal(normalizeBehavior({ type: 'openApp', path }), null)
   }
 })

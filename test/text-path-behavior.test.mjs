@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createBehavior, createEmptyBehaviorMap, createMappingExport, normalizeBehavior, normalizeFilePath, parseMappingImport, parseSequenceImport, parseStoredBehaviors, serializeSequence } from '../src/behaviorModel.ts'
+import { createBehavior, createEmptyBehaviorMap, createMappingExport, isCommunityShareableBehavior, normalizeBehavior, normalizeFilePath, parseMappingImport, parseSequenceImport, parseStoredBehaviors, serializeSequence } from '../src/behaviorModel.ts'
 import { behaviorsToWorkflow, insertedWorkflowSteps, workflowToBehaviors } from '../src/components/workflowBehaviorBridge.ts'
 import { workflowBehaviorProperties, workflowStepBehavior } from '../src/components/workflowStepEditing.ts'
 import { createDataBackup, parseDataBackup } from '../src/dataBackup.ts'
@@ -43,12 +43,37 @@ test('new actions retain distinct JSON types through storage, workflow, sequence
   assert.equal(parseSequenceImport('axonkey/2\ntype "text"\nfuture action\nend'), null)
 })
 
-test('file paths accept platform absolute paths and preserve shell characters as literal text', () => {
-  for (const path of ['/Users/name/资料 & notes.txt', 'C:\\资料\\a.txt', '\\\\server\\share\\folder']) {
+test('file paths accept local absolute documents, reject UNC/device prefixes and executable extensions', () => {
+  for (const path of ['/Users/name/资料 & notes.txt', 'C:\\资料\\a.txt', 'C:\\文档\\README.md', '/Users/name/manual.pdf']) {
     assert.equal(normalizeFilePath(` "${path}" `), path)
     assert.equal(normalizeBehavior({ type: 'openPath', path }).path, path)
   }
-  for (const path of ['', 'relative.txt', 'C:relative.txt', 'https://example.com', 'file:///tmp/a', '/tmp/a\0', 42]) {
+  for (const path of [
+    '',
+    'relative.txt',
+    'C:relative.txt',
+    'https://example.com',
+    'file:///tmp/a',
+    '/tmp/a\0',
+    '\\\\server\\share\\folder',
+    '//server/share/folder',
+    '\\\\?\\C:\\docs\\notes.txt',
+    '\\\\.\\pipe\\x',
+    'C:\\Tools\\run.exe',
+    'C:\\Tools\\run.bat',
+    'C:\\Tools\\run.cmd',
+    'C:\\Tools\\run.ps1',
+    'C:\\Tools\\run.lnk',
+    'C:\\Tools\\run.vbs',
+    'C:\\Tools\\run.js',
+    'C:\\Tools\\run.hta',
+    'C:\\Tools\\run.scr',
+    'C:\\Tools\\run.msi',
+    'C:\\Tools\\run.cpl',
+    'C:\\Tools\\run.exe.',
+    42,
+  ]) {
+    assert.equal(normalizeFilePath(path), null)
     assert.equal(normalizeBehavior({ type: 'openPath', path }), null)
   }
   assert.equal(normalizeBehavior({ type: 'typeText', text: 42 }), null)
@@ -131,8 +156,12 @@ test('cloud upload and restore preserve new actions in legacy profiles, device i
   assert.deepEqual(withoutIds(parseSequenceImport(restored.backup.savedSequences[0].sequence)), withoutIds(sequence()))
 })
 
-test('sharing and downloading a sequence preserve new action types, contents, order and disabled state', async () => {
-  const saved = { id: 'new-actions', name: '新行为', sequence: serializeSequence(sequence()) }
+test('sharing and downloading a shareable sequence preserve typeText and delay contents, order and disabled state', async () => {
+  const shareable = [
+    createBehavior({ type: 'typeText', text: '中文🙂\n"quoted"\t', id: 'typing' }),
+    createBehavior({ type: 'delay', ms: 30, enabled: false, id: 'wait' }),
+  ]
+  const saved = { id: 'new-actions', name: '新行为', sequence: serializeSequence(shareable) }
   let submission
   const client = new RelayClient(async (method, path, body) => {
     assert.equal(method, 'POST')
@@ -143,11 +172,60 @@ test('sharing and downloading a sequence preserve new action types, contents, or
   await submitSequence(client, saved, 'windows', '  备注  ', false)
   assert.equal(submission.source_sequence_key, saved.id)
   assert.equal(submission.submission_note, '备注')
-  assert.deepEqual(withoutIds(submission.snapshot.content.behaviors), withoutIds(sequence()))
+  assert.deepEqual(withoutIds(submission.snapshot.content.behaviors), withoutIds(shareable))
   const page = parseLibraryPage({ items: [{ ...submission.snapshot, id: 'shared', version_id: 'v1', source: 'community' }] }, 'windows', [])
   assert.equal(page.skipped, 0)
   assert.equal(page.steps.length, 1)
-  assert.deepEqual(withoutIds(parseSequenceImport(page.steps[0].properties.sequence)), withoutIds(sequence()))
+  assert.deepEqual(withoutIds(parseSequenceImport(page.steps[0].properties.sequence)), withoutIds(shareable))
+})
+
+test('community sharing and library downloads block sequences containing openPath or openApp', async () => {
+  assert.equal(isCommunityShareableBehavior({ type: 'typeText' }), true)
+  assert.equal(isCommunityShareableBehavior({ type: 'delay' }), true)
+  assert.equal(isCommunityShareableBehavior({ type: 'openPath' }), false)
+  assert.equal(isCommunityShareableBehavior({ type: 'openApp' }), false)
+
+  let called = false
+  const client = new RelayClient(async () => {
+    called = true
+    return { status: 200, body: { id: 'should-not-submit' } }
+  }, session, () => {})
+
+  const openPathSeq = [
+    createBehavior({ type: 'typeText', text: 'hello', id: 'typing' }),
+    createBehavior({ type: 'openPath', path: 'C:\\文档\\test.txt', id: 'path' }),
+  ]
+  const openAppSeq = [
+    createBehavior({ type: 'delay', ms: 50, id: 'wait' }),
+    createBehavior({ type: 'openApp', path: 'C:\\Apps\\Tool.exe', id: 'app' }),
+  ]
+
+  for (const [id, behaviors] of [['with-open-path', openPathSeq], ['with-open-app', openAppSeq]]) {
+    assert.throws(
+      () => submitSequence(client, { id, name: '受限序列', sequence: serializeSequence(behaviors) }, 'windows', '', false),
+      /不可公开分享到社区/,
+    )
+    const page = parseLibraryPage(
+      {
+        items: [
+          {
+            id,
+            version_id: 'v1',
+            title: '受限序列',
+            source: 'community',
+            content_schema_version: 1,
+            platforms: ['windows'],
+            content: { kind: 'sequence', behaviors },
+          },
+        ],
+      },
+      'windows',
+      [],
+    )
+    assert.equal(page.steps.length, 0)
+    assert.equal(page.skipped, 1)
+  }
+  assert.equal(called, false)
 })
 
 test('cloud sequences with unknown actions are skipped whole', () => {

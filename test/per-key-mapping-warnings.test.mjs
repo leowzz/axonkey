@@ -32,6 +32,8 @@ function compile(file, stubs = {}, globals = {}) {
     if (id === './DeviceInfoPanel') return compile('src/devices/integration/DeviceInfoPanel.tsx', stubs, globals)
     if (id === './useVoiceAmplitude') return compile('src/devices/integration/useVoiceAmplitude.ts', stubs, globals)
     if (id === './useInstanceMappingState') return compile('src/devices/integration/useInstanceMappingState.ts', stubs, globals)
+    if (id === '../../components/AppErrorBoundary') return compile('src/components/AppErrorBoundary.tsx', stubs, globals)
+    if (id === '../runtimeLogging') return { logError() {}, logWarn() {}, logInfo() {} }
     if (id === 'react') return React
     if (id === 'react/jsx-runtime') return require('react/jsx-runtime')
     if (id === 'lucide-react') return require('lucide-react')
@@ -292,7 +294,7 @@ test('InstanceWorkspace isolates per-key warnings, renders valid steps safely, a
     })
 
   let view
-  act(() => {
+  await act(async () => {
     view = Renderer.create(renderWorkspace())
   })
 

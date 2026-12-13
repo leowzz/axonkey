@@ -31,10 +31,12 @@ async function setup({ saveResult = '/backup.json', exportError, restoreError, o
       if (name === '../devices/index.ts') return { devices }
       if (name === './SettingsHelp') return { SettingsHelp: props => React.createElement('help', props) }
       if (name === '../runtimeLogging') return { logError() {} }
-      if (name === '@tauri-apps/plugin-dialog') return { save: async options => { calls.push({ type: 'save', options }); return typeof saveResult === 'function' ? saveResult() : saveResult } }
       if (name === '@tauri-apps/api/core') return { invoke: async (command, args) => {
         calls.push({ type: 'invoke', command, args })
-        if (exportError) throw new Error(exportError)
+        if (command === 'save_mapping_file') {
+          if (exportError) throw new Error(exportError)
+          return typeof saveResult === 'function' ? saveResult() : saveResult
+        }
         if (command === 'open_backup_location' && openError) throw new Error(openError)
       } }
       return require(name)
@@ -64,10 +66,11 @@ test('native backup export proposes a timestamped filename and writes a complete
   const app = await setup()
   try {
     await app.click('导出备份')
-    assert.equal(app.calls[0].options.defaultPath, 'axonkey-backup-20261022-180203.json')
-    assert.equal(app.calls[1].command, 'write_mapping_file')
-    assert.equal(app.calls[1].args.path, '/backup.json')
-    assert.equal(model.parseDataBackup(app.calls[1].args.content).profiles.length, 6)
+    assert.equal(app.calls.length, 1)
+    assert.equal(app.calls[0].command, 'save_mapping_file')
+    assert.equal(app.calls[0].args.defaultFilename, 'axonkey-backup-20261022-180203.json')
+    assert.equal(app.calls[0].args.filterName, 'Axonkey 数据备份')
+    assert.equal(model.parseDataBackup(app.calls[0].args.content).profiles.length, 6)
     assert.ok(app.content().includes('已导出 backup.json'))
     assert.ok(app.button('打开文件'))
     assert.ok(app.button('打开目录'))
@@ -79,6 +82,7 @@ test('cancelling export writes nothing and a failed file write reports failure w
   try {
     await canceled.click('导出备份')
     assert.equal(canceled.calls.length, 1)
+    assert.equal(canceled.calls[0].command, 'save_mapping_file')
     assert.ok(!canceled.content().includes('已导出'))
     assert.equal(canceled.button('打开文件'), undefined)
     assert.equal(canceled.button('打开目录'), undefined)

@@ -1000,3 +1000,158 @@ test('console-added minimal button-only device supports cloud snapshot and resto
     resetRuntimeSupportPackages()
   }
 })
+
+test('uploadCloud skips localCustom devices missing from cloud models while syncing built-in devices and settings', async () => {
+  const server = cloudServer({ models: [{ id: 'model-rc003', code: 'rc003' }] })
+  let memory = {}
+  const mixedSnapshot = {
+    source,
+    documents: [
+      { key: 'custom-pad-1', kind: 'custom.pad', localCustom: true, config: { name: 'My Custom Pad' } },
+      { key: 'local-rc003', kind: 'rc003', config: { name: 'Built-in Remote' } },
+    ],
+    settings: { enabled: true },
+  }
+  const result = await uploadCloud(server.client, mixedSnapshot, memory, value => {
+    memory = value
+  })
+  assert.deepEqual(result, {
+    uploadedDocuments: 1,
+    skippedCustomDevices: 1,
+    skippedCustomKinds: ['custom.pad'],
+  })
+  assert.deepEqual(
+    server.writes.map(write => write.path),
+    ['/v2/device-configs', '/v2/app-settings/axonkey'],
+  )
+  assert.equal(server.writes[0].body.instance_key, 'local-rc003')
+  assert.equal(memory['rc003/local-rc003'].revision, 1)
+  assert.equal(memory['custom.pad/custom-pad-1'], undefined)
+  assert.equal(memory.settings.revision, 1)
+})
+
+test('createCloudSnapshot strips sensitive HTTP headers from device profiles and saved behaviors', () => {
+  const backup = createDataBackup(sampleData(), '1.9.21')
+  const mixedHttp = createBehavior({
+    type: 'httpRequest',
+    id: 'http-mixed',
+    method: 'POST',
+    url: 'https://api.example.com/hook',
+    headers: {
+      Authorization: 'Bearer secret-token',
+      'X-API-Key': 'api-key-123',
+      Cookie: 'sid=secret-cookie',
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: '{"ok":true}',
+  })
+  const allSensitiveHttp = createBehavior({
+    type: 'httpRequest',
+    id: 'http-only-secret',
+    method: 'GET',
+    url: 'https://api.example.com/me',
+    headers: {
+      Authorization: 'Bearer secret-only',
+      'X-Custom-Token': 'tok-456',
+    },
+  })
+  backup.savedBehaviors.push({ id: 'saved-http', name: 'Webhook', behaviors: [mixedHttp, allSensitiveHttp] })
+  const instance = {
+    id: 'remote-http',
+    kind: 'rc003',
+    name: 'HTTP 遥控器',
+    binding: null,
+    enabled: true,
+    activeProfileId: 'default',
+    profiles: [
+      {
+        id: 'default',
+        name: '默认配置',
+        behaviors: {
+          power: { click: [mixedHttp, allSensitiveHttp], doubleClick: [], longPress: [] },
+        },
+      },
+    ],
+  }
+
+  const snap = createCloudSnapshot(backup, [instance])
+  const docBehaviors = snap.documents.find(doc => doc.key === 'remote-http').config.profiles[0].behaviors.power.click
+  assert.deepEqual(docBehaviors[0].headers, {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  })
+  assert.equal('headers' in docBehaviors[1], false)
+
+  const savedHttp = snap.settings.savedBehaviors.find(item => item.id === 'saved-http').behaviors
+  assert.deepEqual(savedHttp[0].headers, {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  })
+  assert.equal('headers' in savedHttp[1], false)
+  assert.ok(!JSON.stringify(snap).includes('secret-token'))
+  assert.ok(!JSON.stringify(snap).includes('api-key-123'))
+  assert.ok(!JSON.stringify(snap).includes('secret-cookie'))
+  assert.ok(!JSON.stringify(snap).includes('secret-only'))
+  assert.ok(!JSON.stringify(snap).includes('tok-456'))
+})
+
+test('RelayClient sessionEpoch blocks concurrent refresh from resurrecting a logged-out session without TypeError', async () => {
+  let saved = session()
+  let resolveLogout
+  let resolveRefresh
+  let refreshStarted
+  const refreshInFlight = new Promise(resolve => {
+    refreshStarted = resolve
+  })
+  let refreshCount = 0
+
+  const client = new RelayClient(
+    async (_method, path) => {
+      if (path === '/auth/logout') {
+        return new Promise(resolve => {
+          resolveLogout = resolve
+        })
+      }
+      if (path === '/auth/refresh') {
+        refreshCount += 1
+        refreshStarted()
+        return new Promise(resolve => {
+          resolveRefresh = resolve
+        })
+      }
+      return { status: 401, body: { code: 'access_token_expired', detail: 'expired' } }
+    },
+    saved,
+    value => {
+      saved = value ? structuredClone(value) : null
+    },
+  )
+
+  const logoutPromise = client.logout()
+  const req1 = client.request('GET', '/one')
+  const req2 = client.request('GET', '/two')
+
+  await refreshInFlight
+  assert.equal(refreshCount, 1)
+
+  resolveLogout({ status: 200, body: {} })
+  await logoutPromise
+  assert.equal(client.session, null)
+  assert.equal(saved, null)
+
+  resolveRefresh({
+    status: 200,
+    body: { ...session(), access_token: 'resurrected-access', refresh_token: 'resurrected-refresh' },
+  })
+
+  const [r1, r2] = await Promise.allSettled([req1, req2])
+  for (const outcome of [r1, r2]) {
+    assert.equal(outcome.status, 'rejected')
+    assert.ok(outcome.reason instanceof RelayError)
+    assert.equal(outcome.reason.code, 'login_required')
+    assert.ok(!(outcome.reason instanceof TypeError))
+  }
+  assert.equal(client.session, null)
+  assert.equal(saved, null)
+})

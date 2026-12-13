@@ -78,6 +78,8 @@ jobs:
 
       - name: Build macOS audio resources
         if: runner.os == 'macOS'
+        env:
+          MACOS_ARCH: universal
         run: ./scripts/build-macos-audio-package.sh
 
       - name: Compile release without packaging

@@ -319,6 +319,7 @@ test('workspace edits the explicitly selected app while paused and does not foll
     '../../deviceInputSelection': { getStoredDeviceInput: () => 'voice', storeDeviceInput() {} },
     '../../profileNavigation': require('../src/profileNavigation.ts'),
     '../../components/ApplicationProfileToolbar': { ApplicationProfileToolbar: props => React.createElement('app-toolbar', props) },
+    '../../components/AppErrorBoundary': { AppErrorBoundary: ({ children }) => children },
     '../../useForegroundApplications': { useForegroundApplications: () => foreground },
     './applicationProfiles': { setApplicationProfile },
     './instanceProfiles': { addInstanceProfile, deleteInstanceProfile, ...require('../src/devices/integration/instanceProfiles.ts') },

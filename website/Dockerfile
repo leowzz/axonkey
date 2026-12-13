@@ -2,9 +2,13 @@
 FROM --platform=$BUILDPLATFORM node:22.23.4-alpine AS build
 WORKDIR /app
 
-# Reuse the repository lockfile, including the Vite version used locally.
-COPY package.json package-lock.json ./
-RUN npm ci --engine-strict --no-audit --no-fund
+# Install only website dependencies instead of the full desktop app node_modules.
+COPY website/package*.json ./website/
+RUN if [ -f website/package-lock.json ]; then \
+      npm --prefix website ci --engine-strict --no-audit --no-fund; \
+    else \
+      npm --prefix website install --engine-strict --no-audit --no-fund --no-package-lock; \
+    fi
 COPY website/ ./website/
 COPY docs/images/ ./docs/images/
 RUN npm --prefix website run build

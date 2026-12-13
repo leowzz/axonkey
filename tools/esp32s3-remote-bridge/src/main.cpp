@@ -6,7 +6,13 @@
 
 namespace {
 
-const NimBLEAddress remoteAddress("0c:f3:ce:78:65:6b", BLE_ADDR_PUBLIC);
+// Override with your remote's BLE MAC address via build flags, e.g.:
+// -DTARGET_REMOTE_MAC='"aa:bb:cc:dd:ee:ff"'
+#ifndef TARGET_REMOTE_MAC
+#define TARGET_REMOTE_MAC "00:00:00:00:00:00"
+#endif
+
+const NimBLEAddress remoteAddress(TARGET_REMOTE_MAC, BLE_ADDR_PUBLIC);
 constexpr uint8_t reportSizes[] = {8, 4, 2};
 
 // The first three collections from YYYKQ's HID Report Map. Its private reports

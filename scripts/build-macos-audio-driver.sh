@@ -18,7 +18,14 @@ SIGNING_IDENTITY="${APPLE_SIGNING_IDENTITY:--}"
 DEFINITIONS='$GCC_PREPROCESSOR_DEFINITIONS kDriver_Name=\"MiRemoteV\" kPlugIn_BundleID=\"com.hd838a.MiRemoteV2ch\" kNumber_Of_Channels=2'
 
 case "$ARCHITECTURE" in
-  arm64|x86_64) ;;
+  arm64|x86_64)
+    XCODE_ARCHS="$ARCHITECTURE"
+    EXPECTED_ARCHS=("$ARCHITECTURE")
+    ;;
+  universal|"arm64 x86_64"|"x86_64 arm64")
+    XCODE_ARCHS="arm64 x86_64"
+    EXPECTED_ARCHS=(arm64 x86_64)
+    ;;
   *) print -u2 "Unsupported macOS architecture: $ARCHITECTURE"; exit 1 ;;
 esac
 case "$WORK_ROOT" in
@@ -85,7 +92,7 @@ xcodebuild \
   -target BlackHole \
   -configuration Release \
   -sdk macosx \
-  ARCHS="$ARCHITECTURE" \
+  ARCHS="$XCODE_ARCHS" \
   ONLY_ACTIVE_ARCH=NO \
   MACOSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" \
   CODE_SIGNING_ALLOWED=NO \
@@ -106,6 +113,10 @@ fi
 
 test "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$OUTPUT/Contents/Info.plist")" = \
   "com.hd838a.MiRemoteV2ch"
-test "$(/usr/bin/lipo -archs "$OUTPUT/Contents/MacOS/MiRemoteV2ch")" = "$ARCHITECTURE"
+actual_archs=($(/usr/bin/lipo -archs "$OUTPUT/Contents/MacOS/MiRemoteV2ch"))
+if [[ "${(j: :)${(o)actual_archs}}" != "${(j: :)${(o)EXPECTED_ARCHS}}" ]]; then
+  print -u2 "Unexpected driver architectures: ${(j: :)actual_archs} (expected: ${(j: :)EXPECTED_ARCHS})"
+  exit 1
+fi
 /usr/bin/codesign --verify --deep --strict "$OUTPUT"
 print "Built $OUTPUT"

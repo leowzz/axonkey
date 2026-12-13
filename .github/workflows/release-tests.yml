@@ -15,10 +15,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test-release:
-    name: Run release test suite
+  lint-and-typecheck:
+    name: Type-check and format check
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out commit
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Set up pinned Rust toolchain
+        run: rustup toolchain install --no-self-update
+      - name: Install dependencies
+        run: npm ci
+      - name: Type-check frontend
+        run: npm run typecheck
+      - name: Check formatting
+        run: npm run format:check
+
+  test-js:
+    name: JS & native tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-15]
     steps:
       - name: Check out commit
         uses: actions/checkout@v7
@@ -31,5 +58,141 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Run release tests
+      - name: Run full JS test suite
         run: npm run test:release
+
+  test-rust:
+    name: Rust tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-15]
+    steps:
+      - name: Check out commit
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Linux Tauri system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libudev-dev \
+            patchelf
+      - name: Set up pinned Rust toolchain
+        shell: bash
+        run: rustup toolchain install --no-self-update
+      - name: Cache Rust build dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          shared-key: ci-test-${{ runner.os }}-${{ runner.arch }}
+      - name: Ensure frontendDist directory exists for tauri_build
+        shell: bash
+        run: mkdir -p web-dist
+      - name: Run Rust test suite
+        shell: bash
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+  detect-tool-changes:
+    name: Detect firmware and tool changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      ch552: ${{ steps.changes.outputs.ch552 }}
+      rp2040: ${{ steps.changes.outputs.rp2040 }}
+      python_monitor: ${{ steps.changes.outputs.python_monitor }}
+      uninstall_helper: ${{ steps.changes.outputs.uninstall_helper }}
+    steps:
+      - name: Check out commit
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify changed tool paths
+        id: changes
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "ch552=true" >> "$GITHUB_OUTPUT"
+            echo "rp2040=true" >> "$GITHUB_OUTPUT"
+            echo "python_monitor=true" >> "$GITHUB_OUTPUT"
+            echo "uninstall_helper=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "$EVENT_NAME" == "pull_request" && -n "$PR_BASE_SHA" ]]; then
+            changed_files="$(git diff --name-only "$PR_BASE_SHA...$HEAD_SHA")"
+          elif [[ -n "$PUSH_BEFORE_SHA" && "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+            changed_files="$(git diff --name-only "$PUSH_BEFORE_SHA..$HEAD_SHA")"
+          else
+            changed_files=""
+          fi
+
+          has_match() {
+            grep -Eq "$1" <<< "$changed_files" && echo "true" || echo "false"
+          }
+
+          echo "ch552=$(has_match '^(tools/ch552-g17touch/|\.github/workflows/release-tests\.yml$)')" >> "$GITHUB_OUTPUT"
+          echo "rp2040=$(has_match '^(tools/rp2040-k18/|\.github/workflows/release-tests\.yml$)')" >> "$GITHUB_OUTPUT"
+          echo "python_monitor=$(has_match '^(scripts/bluetooth-signal-monitor\.py|test/bluetooth-signal-monitor\.test\.py|\.github/workflows/release-tests\.yml)$')" >> "$GITHUB_OUTPUT"
+          echo "uninstall_helper=$(has_match '^(tools/uninstall-old-driver/|scripts/build-uninstall-old-driver\.mjs|\.github/workflows/release-tests\.yml$)')" >> "$GITHUB_OUTPUT"
+
+  test-tools-unix:
+    name: Firmware and script tool tests (Ubuntu)
+    needs: detect-tool-changes
+    if: >-
+      needs.detect-tool-changes.outputs.ch552 == 'true' ||
+      needs.detect-tool-changes.outputs.rp2040 == 'true' ||
+      needs.detect-tool-changes.outputs.python_monitor == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out commit
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run CH552 G17Touch C engine tests
+        if: needs.detect-tool-changes.outputs.ch552 == 'true'
+        run: |
+          mkdir -p tools/ch552-g17touch/.build
+          make -C tools/ch552-g17touch test
+      - name: Run RP2040 K18 C++ native tests
+        if: needs.detect-tool-changes.outputs.rp2040 == 'true'
+        run: |
+          pipx install platformio
+          ~/.local/bin/pio test -d tools/rp2040-k18 -e native
+      - name: Run Bluetooth signal monitor Python tests
+        if: needs.detect-tool-changes.outputs.python_monitor == 'true'
+        run: python3 test/bluetooth-signal-monitor.test.py -v
+
+  test-tools-windows:
+    name: Legacy driver cleanup helper C++ tests (Windows)
+    needs: detect-tool-changes
+    if: needs.detect-tool-changes.outputs.uninstall_helper == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: Check out commit
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Run uninstall-old-driver C++ unit tests
+        run: node scripts/build-uninstall-old-driver.mjs --test
+      - name: Build uninstall-old-driver helper binary
+        run: node scripts/build-uninstall-old-driver.mjs

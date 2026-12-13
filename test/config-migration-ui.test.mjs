@@ -127,7 +127,7 @@ test('skipping remote allows mouse migration while discovery is loading or faile
   }
 })
 
-async function flow(old, instances = [], invoke, { downloads = '/Users/test/Downloads', pathError } = {}) {
+async function flow(old, instances = [], invoke) {
   const values = new Map()
   if (old) values.set(migration.legacyProfilesKey, JSON.stringify(old))
   if (instances.length) values.set(migration.previewInstancesKey, JSON.stringify({ version: 1, revision: 7, instances }))
@@ -139,10 +139,6 @@ async function flow(old, instances = [], invoke, { downloads = '/Users/test/Down
     '../configMigration': migration,
     '../backupImport': backupImport,
     '@tauri-apps/api/core': { invoke: invoke ?? (() => assert.fail('browser preview must not call native')) },
-    '@tauri-apps/api/path': { downloadDir: async () => {
-      if (pathError) throw new Error(pathError)
-      return downloads
-    }, join: async (...parts) => join(...parts) },
   }, { window: { localStorage: storage, ...(invoke ? { __TAURI_INTERNALS__: {} } : {}) }, JSON })
   let view
   await act(async () => { view = Renderer.create(React.createElement(ConfigMigrationFlow)) })
@@ -155,8 +151,12 @@ async function nativeFlow(source, instances = []) {
   const ui = await flow(source, [], async (command, args) => {
     commands.push(command)
     if (command === 'device_snapshot') return { error: null, store: { version: 1, revision: 7, instances } }
-    if (command === 'write_mapping_file') exports.push(args)
-    else if (command === 'put_device_instance') writes.push(args)
+    if (command === 'export_legacy_to_downloads') {
+      const path = join('/Users/test/Downloads', args.filename)
+      exports.push({ ...args, path })
+      return path
+    }
+    if (command === 'put_device_instance') writes.push(args)
     else assert.fail(command)
   })
   return { ...ui, writes, exports, commands }
@@ -201,9 +201,11 @@ test('mouse-only migration exports original source before writing and clears ski
   const writing = new Promise(resolve => { resolveWrite = resolve })
   const { view, storage, values } = await flow(old, [], async (command, args) => {
     if (command === 'device_snapshot') return { error: null, store: { version: 1, revision: 0, instances: [] } }
-    assert.equal(command, 'write_mapping_file')
-    exported = args
+    assert.equal(command, 'export_legacy_to_downloads')
+    const path = join('/Users/test/Downloads', args.filename)
+    exported = { ...args, path }
     await writing
+    return path
   })
   const before = new Map(values)
   await act(async () => view.root.findByType('migration').props.onSelectRemote('skip'))
@@ -225,10 +227,11 @@ test('mouse-only migration exports original source before writing and clears ski
 
 test('a full migration export failure leaves all data untouched and allows retry', async () => {
   let fail = true
-  const { view, values } = await flow(old, [], async command => {
+  const { view, values } = await flow(old, [], async (command, args) => {
     if (command === 'device_snapshot') return { error: null, store: { version: 1, revision: 0, instances: [] } }
-    if (command === 'write_mapping_file') {
+    if (command === 'export_legacy_to_downloads') {
       if (fail) throw new Error('磁盘已满')
+      return join('/Users/test/Downloads', args.filename)
     } else assert.equal(command, 'put_device_instance')
   })
   const before = new Map(values)
@@ -249,11 +252,14 @@ test('skipping mouse exports first, shows completion and opens the new remote bi
     commands.push(command)
     if (command === 'device_snapshot') return { error: null, store: { version: 1, revision: 0, instances: [] } }
     if (command === 'put_device_instance') saved = args.instance
-    else assert.equal(command, 'write_mapping_file')
+    else {
+      assert.equal(command, 'export_legacy_to_downloads')
+      return join('/Users/test/Downloads', args.filename)
+    }
   })
   await act(async () => view.root.findByType('migration').props.onSelectMouse(false))
   await act(async () => { view.root.findByType('migration').props.onStart(); await Promise.resolve() })
-  assert.ok(commands.indexOf('write_mapping_file') < commands.indexOf('put_device_instance'))
+  assert.ok(commands.indexOf('export_legacy_to_downloads') < commands.indexOf('put_device_instance'))
   assert.equal(view.root.findByType('migration').props.completed, true)
   assert.ok(view.root.findByType('migration').props.exportedPath)
   assert.equal(storage.getItem(migration.legacyProfilesKey), null)
@@ -284,7 +290,7 @@ test('full startup migration exports original data before writes, shows its path
   assert.equal(view.root.findByType('migration').props.completed, true)
   assert.equal(view.root.findByType('migration').props.exportedPath, exports[0].path)
   assert.deepEqual(JSON.parse(JSON.parse(exports[0].content).storage[migration.legacyProfilesKey]), old)
-  assert.ok(commands.indexOf('write_mapping_file') < commands.indexOf('put_device_instance'))
+  assert.ok(commands.indexOf('export_legacy_to_downloads') < commands.indexOf('put_device_instance'))
   await act(async () => view.root.findByType('migration').props.onClose())
   const app = view.root.findByType('app')
   assert.equal(app.props.skipUserGuide, true)
@@ -328,11 +334,13 @@ test('export writes a complete file to Downloads before deleting old source, wit
   let exported
   const { view, storage } = await flow(old, [], async (command, args) => {
     if (command === 'device_snapshot') return { error: null, store: { version: 1, revision: 0, instances: [] } }
-    assert.equal(command, 'write_mapping_file')
-    exported = args
+    assert.equal(command, 'export_legacy_to_downloads')
+    const path = join(downloads, args.filename)
+    exported = { ...args, path }
     await pendingWrite
-    writeFileSync(args.path, args.content, 'utf8')
-  }, { downloads })
+    writeFileSync(path, args.content, 'utf8')
+    return path
+  })
   const props = () => view.root.findByType('migration').props
   try {
     const before = storage.getItem(migration.legacyProfilesKey)
@@ -341,8 +349,8 @@ test('export writes a complete file to Downloads before deleting old source, wit
     assert.equal(props().completed, false)
     assert.equal(storage.getItem(migration.legacyProfilesKey), before, 'wait for the file write')
     await act(async () => { completeWrite(); await Promise.resolve() })
-    assert.equal(exported.path, join(downloads, exported.path.split(/[\\/]/).pop()))
-    assert.match(exported.path, /axonkey-legacy-config-\d{8}-\d{6}\.json$/)
+    assert.match(exported.filename, /^axonkey-legacy-config-\d{8}-\d{6}\.json$/)
+    assert.equal(exported.path, join(downloads, exported.filename))
     const document = JSON.parse(readFileSync(exported.path, 'utf8'))
     assert.equal(document.format, 'axonkey-backup')
     assert.equal(document.version, 1)
@@ -364,25 +372,28 @@ test('export writes a complete file to Downloads before deleting old source, wit
 })
 
 test('download directory and write failures retain all old data and allow retry', async () => {
-  for (const failure of ['directory', 'write']) {
-    let failWrite = failure === 'write'
-    const { view, storage, values } = await flow(old, [], async (command) => {
+  for (const [failure, message] of [['directory', '无法获取下载目录'], ['write', '磁盘已满']]) {
+    let shouldFail = true
+    const { view, storage, values } = await flow(old, [], async (command, args) => {
       if (command === 'device_snapshot') return { error: null, store: { version: 1, revision: 0, instances: [] } }
-      assert.equal(command, 'write_mapping_file')
-      if (failWrite) throw new Error('磁盘已满')
-    }, { pathError: failure === 'directory' ? '无法获取下载目录' : undefined })
+      assert.equal(command, 'export_legacy_to_downloads')
+      if (shouldFail) throw new Error(message)
+      return join('/Users/test/Downloads', args.filename)
+    })
     const before = new Map(values)
     const props = () => view.root.findByType('migration').props
     await act(async () => { props().onExportAndDelete(); await Promise.resolve() })
     assert.deepEqual(values, before)
     assert.match(props().error, /导出失败，未迁移或删除旧配置/)
+    assert.match(props().error, new RegExp(message))
     assert.equal(props().busy, false)
     assert.equal(props().completed, false)
     if (failure === 'write') {
-      failWrite = false
+      shouldFail = false
       await act(async () => { props().onExportAndDelete(); await Promise.resolve() })
       assert.equal(storage.getItem(migration.legacyProfilesKey), null)
       assert.equal(props().completed, true)
+      assert.ok(props().exportedPath)
     }
     await act(async () => view.unmount())
   }
@@ -529,7 +540,7 @@ test('native device read failure keeps old data, retry lists targets and saves w
       if (++reads === 1) throw new Error('设备服务读取失败')
       return { error: null, store: { version: 1, revision: 12, instances: [target] } }
     }
-    if (command === 'write_mapping_file') return
+    if (command === 'export_legacy_to_downloads') return join('/Users/test/Downloads', args.filename)
     assert.equal(command, 'put_device_instance')
     writes.push(args)
   })

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { nextPatchVersion, numericVersion, readEnvVersion } from './version.mjs'
+import { checkVersions, nextPatchVersion, numericVersion, readEnvVersion } from './version.mjs'
 
 function withEnvFile(contents, callback) {
   const directory = mkdtempSync(join(tmpdir(), 'axonkey-version-'))
@@ -43,4 +43,30 @@ test('reports how to initialize a missing env file', () => {
     () => readEnvVersion(join(tmpdir(), 'missing-axonkey-version', '.env')),
     /Copy-Item \.env\.example \.env/,
   )
+})
+
+test('checkVersions respects an explicit envFile path', () => {
+  const root = mkdtempSync(join(tmpdir(), 'axonkey-check-env-'))
+  try {
+    mkdirSync(join(root, 'src-tauri'))
+    writeFileSync(join(root, '.env'), 'version=9.9.9\n')
+    writeFileSync(join(root, '.env.custom'), 'version=1.2.3\n')
+    writeFileSync(join(root, '.env.example'), 'version=1.2.3\n')
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'axonkey-ui', version: '1.2.3' }))
+    writeFileSync(join(root, 'package-lock.json'), JSON.stringify({
+      name: 'axonkey-ui',
+      version: '1.2.3',
+      packages: { '': { version: '1.2.3' } },
+    }))
+    writeFileSync(join(root, 'src-tauri', 'Cargo.toml'), '[package]\nname = "axonkey"\nversion = "1.2.3"\n')
+    writeFileSync(join(root, 'src-tauri', 'Cargo.lock'), '[[package]]\nname = "axonkey"\nversion = "1.2.3"\n')
+    writeFileSync(join(root, 'src-tauri', 'tauri.conf.json'), JSON.stringify({ version: '1.2.3' }))
+
+    assert.equal(checkVersions('v1.2.3', root, '.env.custom'), 'v1.2.3')
+    assert.equal(checkVersions(undefined, root, '.env.custom'), 'v1.2.3')
+    writeFileSync(join(root, '.env.custom'), 'version=1.2.4\n')
+    assert.throws(() => checkVersions('v1.2.3', root, '.env.custom'), /\.env\.custom=v1\.2\.4/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

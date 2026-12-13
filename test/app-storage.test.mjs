@@ -197,3 +197,80 @@ test('invalid panel preferences fall back to automatic sizing while valid fields
   assert.deepEqual(readMappingPanelWidths('two'), {})
   await flushAppStorage()
 })
+
+test('in-flight background disk write failure rejects flushAppStorage and background retries use backoff', async t => {
+  t.after(() => resetAppStorageForTests())
+  const disk = new Map([[storageMigrationMarkerKey, '1']])
+
+  // Part 1: Background flush is already in flight when flushAppStorage() is awaited; failure must reject, not succeed silently.
+  let rejectInFlightWrite
+  let writeStarted
+  const inFlightStarted = new Promise(resolve => {
+    writeStarted = resolve
+  })
+  let failNextWrite = false
+  await bootstrapAppStorage({
+    forceNative: true,
+    legacyStorage: null,
+    invokeFn: async (cmd, args) => {
+      if (cmd === 'load_app_config') return Object.fromEntries(disk.entries())
+      assert.equal(cmd, 'update_app_config')
+      if (rejectInFlightWrite === undefined) {
+        writeStarted()
+        return new Promise((_resolve, reject) => {
+          rejectInFlightWrite = reject
+        })
+      }
+      if (failNextWrite) throw new Error('still failing')
+      for (const [key, value] of Object.entries(args.updates)) {
+        if (value === null) disk.delete(key)
+        else disk.set(key, value)
+      }
+    },
+  })
+
+  appStorage.setItem('axonkey.settings.v1', '{"inFlight":true}')
+  await inFlightStarted
+  const flushing = flushAppStorage()
+  rejectInFlightWrite(new Error('background disk failure'))
+  await assert.rejects(() => flushing, /background disk failure/)
+  assert.equal(disk.has('axonkey.settings.v1'), false)
+
+  // Subsequent explicit flush succeeds and persists the re-queued update.
+  await flushAppStorage()
+  assert.equal(disk.get('axonkey.settings.v1'), '{"inFlight":true}')
+
+  // Part 2: Background write failures automatically retry with exponential backoff until succeeding.
+  resetAppStorageForTests()
+  const retryDisk = new Map([[storageMigrationMarkerKey, '1']])
+  const attemptTimestamps = []
+  let resolvePersisted
+  const persisted = new Promise(resolve => {
+    resolvePersisted = resolve
+  })
+
+  await bootstrapAppStorage({
+    forceNative: true,
+    legacyStorage: null,
+    invokeFn: async (cmd, args) => {
+      if (cmd === 'load_app_config') return Object.fromEntries(retryDisk.entries())
+      assert.equal(cmd, 'update_app_config')
+      attemptTimestamps.push(Date.now())
+      if (attemptTimestamps.length <= 2) {
+        throw new Error(`transient write failure #${attemptTimestamps.length}`)
+      }
+      for (const [key, value] of Object.entries(args.updates)) {
+        if (value === null) retryDisk.delete(key)
+        else retryDisk.set(key, value)
+      }
+      resolvePersisted()
+    },
+  })
+
+  appStorage.setItem('axonkey.theme.v1', 'dark')
+  await persisted
+  assert.equal(attemptTimestamps.length, 3)
+  assert.ok(attemptTimestamps[1] - attemptTimestamps[0] >= 100, 'first retry should wait backoff delay')
+  assert.ok(attemptTimestamps[2] - attemptTimestamps[1] >= 250, 'second retry should wait longer exponential backoff')
+  assert.equal(retryDisk.get('axonkey.theme.v1'), 'dark')
+})

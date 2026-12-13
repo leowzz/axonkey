@@ -6,7 +6,7 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-tag-${{ github.ref }}
@@ -45,6 +45,8 @@ jobs:
     steps:
       - name: Check out tagged commit
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
@@ -52,6 +54,8 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Type-check frontend
+        run: npm run typecheck
       - name: Run release tests
         run: npm run test:release
 
@@ -131,6 +135,12 @@ jobs:
           $configPath = ./scripts/prepare-windows-signing.ps1 -CertificatePath $pfxPath
           "WINDOWS_SIGNING_CONFIG=$configPath" >> $env:GITHUB_ENV
 
+      - name: Test and build legacy driver cleanup helper
+        shell: pwsh
+        run: |
+          node scripts/build-uninstall-old-driver.mjs --test
+          node scripts/build-uninstall-old-driver.mjs
+
       - name: Build NSIS installer
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -147,16 +157,19 @@ jobs:
           $installer = "src-tauri/target/release/bundle/nsis/Axonkey_$($env:APP_VERSION)_x64-setup.exe"
           $extractDir = Join-Path $env:RUNNER_TEMP 'axonkey-signature-check'
           $sevenZip = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
-          # Tauri restores the unsigned build binary after embedding the signed copy in NSIS.
-          & $sevenZip e -tNsis $installer axonkey.exe "-o$extractDir" -y
-          if ($LASTEXITCODE -ne 0) { throw 'Could not extract axonkey.exe from the NSIS installer.' }
+          # Tauri restores the unsigned build binaries after embedding the signed copies in NSIS.
+          & $sevenZip e -tNsis $installer axonkey.exe axonkey-cli.exe "-o$extractDir" -y
+          if ($LASTEXITCODE -ne 0) { throw 'Could not extract axonkey.exe and axonkey-cli.exe from the NSIS installer.' }
           # CurrentUser\Root prompts for confirmation. The disposable hosted runner is an administrator.
           $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root', 'LocalMachine')
           $store.Open('ReadWrite')
           try {
             $store.Add($certificate)
-            $files = @((Join-Path $extractDir 'axonkey.exe'), $installer)
+            $files = @((Join-Path $extractDir 'axonkey.exe'), (Join-Path $extractDir 'axonkey-cli.exe'), $installer)
             foreach ($file in $files) {
+              if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+                throw "Expected signed binary was not found: $file"
+              }
               $signature = Get-AuthenticodeSignature -LiteralPath $file
               if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $thumbprint) {
                 throw "Invalid Windows signature: $file ($($signature.Status))"
@@ -263,31 +276,32 @@ jobs:
             [[ -n "${!name:-}" ]] && notarization_count=$((notarization_count + 1))
           done
 
-          if (( signing_count != 0 && signing_count != ${#signing_names[@]} )); then
-            echo "Configure all Apple signing secrets or leave all of them unset: ${signing_names[*]}" >&2
+          if (( signing_count != ${#signing_names[@]} )); then
+            echo "Official macOS release builds require all Apple signing secrets (ad-hoc '-' signing is not permitted): ${signing_names[*]}" >&2
+            exit 1
+          fi
+          trimmed_app_identity="$(printf '%s' "$APPLE_SIGNING_IDENTITY" | xargs)"
+          trimmed_installer_identity="$(printf '%s' "$MACOS_INSTALLER_SIGNING_IDENTITY" | xargs)"
+          if [[ -z "$trimmed_app_identity" || "$trimmed_app_identity" == "-" ]]; then
+            echo "APPLE_SIGNING_IDENTITY must not be empty or ad-hoc ('-')." >&2
+            exit 1
+          fi
+          if [[ -z "$trimmed_installer_identity" || "$trimmed_installer_identity" == "-" ]]; then
+            echo "MACOS_INSTALLER_SIGNING_IDENTITY must not be empty or ad-hoc ('-')." >&2
             exit 1
           fi
           if (( notarization_count != 0 && notarization_count != ${#notarization_names[@]} )); then
             echo "Configure all Apple notarization secrets or leave all of them unset: ${notarization_names[*]}" >&2
             exit 1
           fi
-          if (( notarization_count > 0 && signing_count == 0 )); then
-            echo "Apple notarization requires the Developer ID signing secrets." >&2
-            exit 1
-          fi
 
-          if (( signing_count == ${#signing_names[@]} )); then
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Apple signing secrets are not configured; the DMG will use ad-hoc signing."
-          fi
+          echo "signed=true" >> "$GITHUB_OUTPUT"
 
           if (( notarization_count == ${#notarization_names[@]} )); then
             echo "notarize=true" >> "$GITHUB_OUTPUT"
           else
             echo "notarize=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Apple notarization secrets are not configured; the DMG will not be notarized."
+            echo "::warning::Apple notarization secrets (APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID) are not configured; the signed DMG will not be notarized and may be blocked by Gatekeeper."
           fi
 
       - name: Verify repository version
@@ -409,20 +423,63 @@ jobs:
           echo "MACOS_SIGNING_KEYCHAIN_PATH=$keychain_path" >> "$GITHUB_ENV"
 
       - name: Build signed universal DMG
-        if: steps.apple_credentials.outputs.signed == 'true'
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           MACOS_INSTALLER_SIGNING_IDENTITY: ${{ secrets.MACOS_INSTALLER_SIGNING_IDENTITY }}
+          MACOS_ARCH: universal
+          REQUIRE_SIGNED_RELEASE: '1'
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: node ./scripts/build-macos.mjs --target universal-apple-darwin --bundles app,dmg --config src-tauri/tauri.updater.conf.json
 
-      - name: Build ad-hoc universal DMG
-        if: steps.apple_credentials.outputs.signed != 'true'
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: node ./scripts/build-macos.mjs --target universal-apple-darwin --bundles app,dmg --config src-tauri/tauri.updater.conf.json
+      - name: Verify macOS universal binaries and signatures
+        shell: bash
+        run: |
+          assert_universal() {
+            local binary="$1"
+            local archs
+            archs="$(lipo -archs "$binary" | tr ' ' '\n' | sort | tr '\n' ' ' | xargs)"
+            if [[ "$archs" != "arm64 x86_64" ]]; then
+              echo "Expected universal (arm64 x86_64) binary for $binary, got: $archs" >&2
+              exit 1
+            fi
+          }
+
+          app_bundle="src-tauri/target/universal-apple-darwin/release/bundle/macos/Axonkey.app"
+          assert_universal "$app_bundle/Contents/MacOS/Axonkey"
+          assert_universal "$app_bundle/Contents/MacOS/axonkey-cli"
+
+          audio_pkg_dir="$app_bundle/Contents/Resources/resources/macos"
+          pkgutil --check-signature "$audio_pkg_dir/MiRemoteV2ch-Install.pkg"
+          pkgutil --check-signature "$audio_pkg_dir/MiRemoteV2ch-Uninstall.pkg"
+
+          expanded_dir="$RUNNER_TEMP/verify-audio-pkg"
+          rm -rf "$expanded_dir"
+          pkgutil --expand-full "$audio_pkg_dir/MiRemoteV2ch-Install.pkg" "$expanded_dir"
+          assert_universal "$expanded_dir/Payload/Library/Audio/Plug-Ins/HAL/MiRemoteV2ch.driver/Contents/MacOS/MiRemoteV2ch"
+          rm -rf "$expanded_dir"
+
+          codesign --verify --deep --strict --verbose=2 "$app_bundle"
+          app_sig="$(codesign -dvv "$app_bundle" 2>&1)"
+          if grep -q 'Signature=adhoc' <<< "$app_sig"; then
+            echo "Axonkey.app must not be ad-hoc signed." >&2
+            exit 1
+          fi
+
+          bundle_directory="src-tauri/target/universal-apple-darwin/release/bundle/dmg"
+          shopt -s nullglob
+          dmg_files=("$bundle_directory"/*.dmg)
+          if (( ${#dmg_files[@]} != 1 )); then
+            echo "Expected exactly one DMG in $bundle_directory, found ${#dmg_files[@]}." >&2
+            exit 1
+          fi
+          dmg="${dmg_files[0]}"
+          codesign --verify --strict --verbose=2 "$dmg"
+          dmg_sig="$(codesign -dvv "$dmg" 2>&1)"
+          if grep -q 'Signature=adhoc' <<< "$dmg_sig"; then
+            echo "DMG must not be ad-hoc signed: $dmg" >&2
+            exit 1
+          fi
 
       - name: Remove macOS signing keychain
         if: always() && steps.apple_credentials.outputs.signed == 'true'
@@ -456,6 +513,7 @@ jobs:
             --wait
           xcrun stapler staple "$dmg"
           xcrun stapler validate "$dmg"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
 
       - name: Create SHA-256 checksum
         shell: bash
@@ -495,6 +553,8 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
+    permissions:
+      contents: write
     needs:
       - release-metadata
       - build-windows
@@ -504,9 +564,10 @@ jobs:
 
     steps:
       - name: Check out release notes script
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify build versions
         shell: bash
@@ -618,4 +679,12 @@ jobs:
 
       - name: Publish major-version update manifest
         if: needs.release-metadata.outputs.prerelease == 'false'
-        run: node scripts/publish-updater-manifest.mjs release-assets/latest.json
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          auth_header="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          GIT_CONFIG_COUNT=1 \
+          GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader" \
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth_header}" \
+          node scripts/publish-updater-manifest.mjs release-assets/latest.json

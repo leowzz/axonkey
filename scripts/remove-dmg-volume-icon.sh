@@ -64,7 +64,7 @@ for dmg in "$@"; do
   hdiutil convert "$writable_dmg" -quiet -format UDZO -imagekey zlib-level=9 -o "$output_dmg"
   mv -f -- "$output_dmg" "$dmg"
   if [[ -n "${DMG_SIGNING_IDENTITY:-}" && "$DMG_SIGNING_IDENTITY" != "-" ]]; then
-    codesign --force --sign "$DMG_SIGNING_IDENTITY" "$dmg"
+    codesign --force --timestamp --sign "$DMG_SIGNING_IDENTITY" "$dmg"
   fi
   rm -rf -- "$work_dir"
   work_dir=""

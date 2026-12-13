@@ -39,11 +39,20 @@ if (!existsSync(solution) || !existsSync(source)) {
 
 const msbuild = findMsbuild()
 if (!msbuild) {
-  throw new Error('Visual Studio MSBuild with C++ tools was not found. Install the Desktop development with C++ workload, MSVC v145, and Windows SDK, or run from a Visual Studio Developer Command Prompt.')
+  throw new Error('Visual Studio MSBuild with C++ tools was not found. Install the Desktop development with C++ workload, MSVC v143, and Windows SDK, or run from a Visual Studio Developer Command Prompt.')
 }
 
+const platformToolset = process.env.PLATFORM_TOOLSET?.trim()
 console.log(`Building uninstall-old-driver with ${msbuild}`)
-const build = spawnSync(msbuild, [solution, '/t:Rebuild', '/m', '/p:Configuration=Release', '/p:Platform=x64', ...(testMode ? ['/p:VbCableTests=true'] : [])], {
+const build = spawnSync(msbuild, [
+  solution,
+  '/t:Rebuild',
+  '/m',
+  '/p:Configuration=Release',
+  '/p:Platform=x64',
+  ...(platformToolset ? [`/p:PlatformToolset=${platformToolset}`] : []),
+  ...(testMode ? ['/p:VbCableTests=true'] : []),
+], {
   cwd: root, env: process.env, stdio: 'inherit', windowsHide: true,
 })
 if (build.error) throw build.error

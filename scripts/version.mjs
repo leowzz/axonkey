@@ -215,15 +215,15 @@ export function readVersions(root = repositoryRoot) {
   }
 }
 
-export function checkVersions(expectedTag, root = repositoryRoot) {
-  const envTag = readEnvVersion(root, '.env')
+export function checkVersions(expectedTag, root = repositoryRoot, envFile = '.env') {
+  const envTag = readEnvVersion(root, envFile)
   const targetTag = expectedTag ? validateTagVersion(expectedTag) : envTag
   const targetVersion = numericVersion(targetTag)
   const versions = readVersions(root)
   const mismatches = Object.entries(versions)
     .filter(([, version]) => version !== targetVersion)
     .map(([path, version]) => `${path}=${version ?? 'missing'}`)
-  if (envTag !== targetTag) mismatches.unshift(`.env=${envTag}`)
+  if (envTag !== targetTag) mismatches.unshift(`${envFile}=${envTag}`)
   if (mismatches.length > 0) {
     throw new Error(`Repository version ${targetTag} mismatch: ${mismatches.join(', ')}`)
   }

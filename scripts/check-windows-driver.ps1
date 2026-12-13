@@ -177,6 +177,31 @@ function Test-WindowsDriverPackage {
             $verification = Invoke-LoggedProcess -FilePath $signtool.FullName -Arguments @('verify', '/pa', '/v', '/c', $catalog, (Join-Path $package $file)) -LogPrefix (Join-Path $Logs "catalog-$file")
             if ($verification.exitCode -ne 0) { throw "Catalog verification failed for $file. See catalog-$file.*" }
         }
+        $vmicPackage = Join-Path $Root 'vendor/QuarborVirtualMicrophoneDriverInstaller'
+        $vmicExe = Join-Path $vmicPackage 'QuarborVirtualMicrophoneDriverInstaller.exe'
+        $vmicCatalog = Join-Path $vmicPackage 'QuarborVirtualMicrophoneDriver.cat'
+        $vmicFiles = @('QuarborVirtualMicrophoneDriverInstaller.exe', 'QuarborVirtualMicrophoneDriver.inf',
+            'QuarborVirtualMicrophoneDriver.sys', 'QuarborVirtualMicrophoneDriver.cat', 'License')
+        $vmicHashes = foreach ($file in $vmicFiles) {
+            $path = Join-Path $vmicPackage $file
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -eq 0) {
+                throw "Missing or empty bundled resource: $path"
+            }
+            $resource = @($config.bundle.resources.GetEnumerator() | Where-Object { $_.Key -ieq "../vendor/QuarborVirtualMicrophoneDriverInstaller/$file" })
+            if ($resource.Count -ne 1 -or $resource[0].Value -ine "vendor/QuarborVirtualMicrophoneDriverInstaller/$file") {
+                throw "Windows bundle must include $file at the virtual microphone installer's resource path."
+            }
+            Get-FileHash -LiteralPath $path -Algorithm SHA256 | Select-Object Path, Hash
+        }
+        $vmicHashes | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Logs 'vmic-package-sha256.json') -Encoding utf8
+        $vmicSignatures = @((Get-AuthenticodeSignature -LiteralPath $vmicExe), (Get-AuthenticodeSignature -LiteralPath $vmicCatalog))
+        $vmicSignatures | Select-Object Path, Status, StatusMessage, @{Name = 'Signer'; Expression = { if ($_.SignerCertificate) { $_.SignerCertificate.Subject } }} |
+            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Logs 'vmic-signatures.json') -Encoding utf8
+        if (@($vmicSignatures | Where-Object Status -ne 'Valid').Count -ne 0) { throw 'Virtual microphone installer or catalog signature is not valid.' }
+        foreach ($file in @('QuarborVirtualMicrophoneDriver.inf', 'QuarborVirtualMicrophoneDriver.sys')) {
+            $verification = Invoke-LoggedProcess -FilePath $signtool.FullName -Arguments @('verify', '/pa', '/v', '/c', $vmicCatalog, (Join-Path $vmicPackage $file)) -LogPrefix (Join-Path $Logs "vmic-catalog-$file")
+            if ($verification.exitCode -ne 0) { throw "Virtual microphone catalog verification failed for $file. See vmic-catalog-$file.*" }
+        }
         $output = Join-Path $Logs 'installer-list.json'
         $list = Invoke-LoggedProcess -FilePath $exe -Arguments @('--list', '--output', $output) -LogPrefix (Join-Path $Logs 'installer-list')
         $null = Assert-InstallerReply -Json $list.stdout -ExitCode $list.exitCode -Action 'list'

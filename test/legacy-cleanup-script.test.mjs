@@ -24,7 +24,7 @@ test('legacy cleanup is provided by the standalone C++ Windows executable', () =
   assert.doesNotMatch(buildScript, /cmake|mingw|ninja/i)
   assert.match(buildScript, /copyFileSync/)
   assert.match(packageJson, /"build:tauri": "node scripts\/verify-macos-audio-resources\.mjs && npm run build"/)
-  assert.match(project, /PlatformToolset>v145/)
+  assert.match(project, /PlatformToolset>v143/)
   assert.match(solution, /VisualStudioVersion = 18\.0\./)
   assert.match(project, /SubSystem>Windows/)
   assert.match(source, /EnumServicesStatusExW/)

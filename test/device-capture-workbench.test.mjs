@@ -541,7 +541,6 @@ test('4-step integration studio: connect -> template/clone/import -> learn & dra
   let livePreviewBackendEnabled = true
   const h = createCaptureHarness({
     native: true,
-    saveDialogImpl: async () => 'D:/devices/demo-rc1.svg',
     invokeImpl: async (cmd, args) => {
       if (cmd === 'capture_list_candidates') return [candidate]
       if (cmd === 'capture_list_bound_drivers') return [candidate]
@@ -572,7 +571,7 @@ test('4-step integration studio: connect -> template/clone/import -> learn & dra
         )
       }
       if (cmd === 'capture_set_live_preview_svg') return livePreviewBackendEnabled
-      if (cmd === 'capture_save_export') return true
+      if (cmd === 'capture_save_export') return 'D:/devices/demo-rc1.svg'
       if (cmd === 'install_local_custom_device') {
         return {
           kind: 'demoRc1',
@@ -864,9 +863,11 @@ test('4-step integration studio: connect -> template/clone/import -> learn & dra
     })
     const saveCall = h.invokeCalls.find(c => c.cmd === 'capture_save_export')
     assert.ok(saveCall)
-    assert.equal(saveCall.args.svgPath, 'D:/devices/demo-rc1.svg')
-    assert.equal(saveCall.args.markdownPath, 'D:/devices/demo-rc1.md')
+    assert.equal(saveCall.args.defaultSvgFilename, 'demo-rc1.svg')
+    assert.equal(saveCall.args.defaultMarkdownFilename, 'demo-rc1.md')
     assert.match(saveCall.args.svgContent, /press="01 00 00 EF 00 00"/)
+    assert.ok(typeof saveCall.args.markdownContent === 'string' && saveCall.args.markdownContent.length > 0)
+    assert.match(text(view.toJSON()), /D:\/devices\/demo-rc1\.svg/)
 
     // Primary CTA: 保存并立即使用 -> installs locally & passes full handoff
     const installBtn = view.root.findAllByType('button').find(btn => text(btn).includes('保存并立即使用'))

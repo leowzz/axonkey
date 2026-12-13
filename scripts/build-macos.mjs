@@ -18,6 +18,18 @@ const optionValue = (longName, shortName) => {
   return inline?.slice(longName.length + 1)
 }
 
+const target = optionValue('--target', '-t')
+const targetAudioArch = {
+  'universal-apple-darwin': 'universal',
+  'aarch64-apple-darwin': 'arm64',
+  'x86_64-apple-darwin': 'x86_64',
+}[target]
+
+if (process.env.REQUIRE_SIGNED_RELEASE === '1' && !signedRelease) {
+  console.error('REQUIRE_SIGNED_RELEASE=1 requires a non-ad-hoc APPLE_SIGNING_IDENTITY (not "-").')
+  process.exit(1)
+}
+
 const audioPackage = spawnSync(
   join(root, 'scripts', 'build-macos-audio-package.sh'),
   [],
@@ -26,6 +38,7 @@ const audioPackage = spawnSync(
     env: {
       ...process.env,
       REQUIRE_SIGNED_INSTALLER: signedRelease ? '1' : (process.env.REQUIRE_SIGNED_INSTALLER ?? '0'),
+      ...(targetAudioArch ? { MACOS_ARCH: targetAudioArch } : {}),
     },
     stdio: 'inherit',
   },
@@ -35,7 +48,6 @@ if (audioPackage.status !== 0) process.exit(audioPackage.status ?? 1)
 const profile = buildArgs.includes('--debug') || buildArgs.includes('-d') ? 'debug' : 'release'
 const cargoProfileArgs = profile === 'debug' ? [] : ['--release']
 const cargoManifest = join(root, 'src-tauri', 'Cargo.toml')
-const target = optionValue('--target', '-t')
 const targetRoot = target
   ? join(root, 'src-tauri', 'target', target, profile)
   : join(root, 'src-tauri', 'target', profile)
