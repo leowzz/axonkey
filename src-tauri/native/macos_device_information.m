@@ -4,8 +4,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-static NSString *AKCompactAddress(NSString *value) {
-    return [[[value stringByReplacingOccurrencesOfString:@":" withString:@""]
+static NSString *AKCompactAddress(id value) {
+    if (![value isKindOfClass:NSString.class]) {
+        return @"";
+    }
+    NSString *string = (NSString *)value;
+    return [[[string stringByReplacingOccurrencesOfString:@":" withString:@""]
         stringByReplacingOccurrencesOfString:@"-" withString:@""] uppercaseString];
 }
 
@@ -14,16 +18,17 @@ static NSString *AKCompactAddress(NSString *value) {
 @property(nonatomic, strong) NSMutableDictionary *values;
 @property(nonatomic, strong) NSMutableArray<NSString *> *errors;
 @property(nonatomic, strong) NSMutableArray<CBCharacteristic *> *details;
+@property(nonatomic, strong) NSMutableSet<CBUUID *> *pendingServices;
+@property(nonatomic, strong) NSMutableSet<CBUUID *> *pendingCharacteristics;
+@property(nonatomic, strong) NSMutableSet<CBUUID *> *pendingIdentityCharacteristics;
 @property(nonatomic) uint16_t vendor;
 @property(nonatomic) uint16_t product;
 @property(nonatomic) BOOL identified;
-@property(nonatomic) NSUInteger pending;
-@property(nonatomic) NSUInteger servicesPending;
-@property(nonatomic) NSUInteger identityPending;
 @property(nonatomic) BOOL servicesDiscovered;
 @property(nonatomic) BOOL done;
 - (void)acceptValue:(NSData *)data UUID:(NSString *)uuid;
 - (BOOL)identityReady;
+- (BOOL)hasPendingWork;
 @end
 @implementation AKDeviceInformation
 - (instancetype)init {
@@ -31,11 +36,16 @@ static NSString *AKCompactAddress(NSString *value) {
         _values = [NSMutableDictionary dictionary];
         _errors = [NSMutableArray array];
         _details = [NSMutableArray array];
+        _pendingServices = [NSMutableSet set];
+        _pendingCharacteristics = [NSMutableSet set];
+        _pendingIdentityCharacteristics = [NSMutableSet set];
     }
     return self;
 }
 - (void)acceptValue:(NSData *)data UUID:(NSString *)uuid {
+    if (data == nil || uuid == nil) return;
     const uint8_t *bytes = data.bytes;
+    if (data.length > 0 && bytes == NULL) return;
     if ([uuid isEqualToString:@"2A50"]) {
         // HID exposes the PnP vendor/product pair for both assigned ID sources.
         if (data.length == 7 && (bytes[0] == 1 || bytes[0] == 2)) {
@@ -65,7 +75,13 @@ static NSString *AKCompactAddress(NSString *value) {
     if (value.length) self.values[key] = value;
 }
 - (BOOL)identityReady {
-    return self.done || (self.servicesDiscovered && self.identityPending == 0);
+    if (self.done) return YES;
+    if (!self.servicesDiscovered) return NO;
+    if ([self.pendingServices containsObject:[CBUUID UUIDWithString:@"180A"]]) return NO;
+    return self.pendingIdentityCharacteristics.count == 0;
+}
+- (BOOL)hasPendingWork {
+    return self.pendingServices.count > 0 || self.pendingCharacteristics.count > 0;
 }
 @end
 
@@ -146,8 +162,19 @@ typedef void (*AKDeviceInformationCallback)(void *context, size_t index, const c
     for (NSUInteger index = 0; index < self.requests.count; index++) {
         if ([self.completedRequests containsIndex:index]) continue;
         NSDictionary *request = self.requests[index];
-        uint16_t vendor = [request[@"vendor"] unsignedShortValue];
-        uint16_t product = [request[@"product"] unsignedShortValue];
+        if (![request isKindOfClass:NSDictionary.class]) {
+            [self.completedRequests addIndex:index];
+            if (self.callback != NULL) {
+                self.callback(self.context, index, "{\"error\":\"无效的设备信息请求\"}", true);
+            }
+            continue;
+        }
+        id vendorObj = request[@"vendor"];
+        id productObj = request[@"product"];
+        id uniqueModelObj = request[@"uniqueModel"];
+        uint16_t vendor = [vendorObj respondsToSelector:@selector(unsignedShortValue)] ? [vendorObj unsignedShortValue] : 0;
+        uint16_t product = [productObj respondsToSelector:@selector(unsignedShortValue)] ? [productObj unsignedShortValue] : 0;
+        BOOL uniqueModel = [uniqueModelObj respondsToSelector:@selector(boolValue)] ? [uniqueModelObj boolValue] : NO;
         BOOL identityReady = self.started;
         for (AKDeviceInformation *device in devices) {
             if (!device.identityReady && (!device.identified || (device.vendor == vendor && device.product == product))) {
@@ -157,17 +184,20 @@ typedef void (*AKDeviceInformationCallback)(void *context, size_t index, const c
         if (!identityReady && terminalError == nil) continue;
         NSString *error = nil;
         AKDeviceInformation *selected = identityReady ? AKMatchDeviceInformation(devices,
-            request[@"address"], vendor, product, [request[@"uniqueModel"] boolValue], &error) : nil;
+            request[@"address"], vendor, product, uniqueModel, &error) : nil;
         BOOL complete = terminalError != nil || selected == nil || selected.done;
-        NSString *failure = devices.count == 0 && terminalError ? terminalError : error ?: terminalError;
+        NSString *failure = (devices.count == 0 && terminalError ? terminalError : error ?: terminalError)
+            ?: @"无法读取设备信息";
         NSDictionary *result = selected ? AKDeviceInformationValues(selected, terminalError)
             : @{@"error": failure};
         if (!complete && [self.publishedValues[@(index)] isEqualToDictionary:result]) continue;
         self.publishedValues[@(index)] = result;
         if (complete) [self.completedRequests addIndex:index];
-        NSData *json = [NSJSONSerialization dataWithJSONObject:result options:0 error:nil];
-        NSString *string = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
-        self.callback(self.context, index, string.UTF8String, complete);
+        if (self.callback != NULL) {
+            NSData *json = [NSJSONSerialization dataWithJSONObject:result options:0 error:nil];
+            NSString *string = json ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : nil;
+            self.callback(self.context, index, string ? string.UTF8String : NULL, complete);
+        }
     }
     if (self.completedRequests.count == self.requests.count) [self finish];
 }
@@ -199,112 +229,151 @@ typedef void (*AKDeviceInformationCallback)(void *context, size_t index, const c
     [peripheral discoverServices:@[[CBUUID UUIDWithString:@"180F"], [CBUUID UUIDWithString:@"180A"]]];
 }
 - (void)centralManager:(CBCentralManager *)central didFailToConnectPeripheral:(CBPeripheral *)peripheral error:(NSError *)error {
-    if (self.finished) return;
+    if (self.finished || peripheral == nil) return;
     AKDeviceInformation *device = self.devices[peripheral.identifier];
+    if (device == nil || device.done) return;
     [device.errors addObject:error.localizedDescription ?: @"蓝牙连接失败"];
     device.done = YES;
     [self publishUpdatesWithError:nil];
 }
 - (void)centralManager:(CBCentralManager *)central didDisconnectPeripheral:(CBPeripheral *)peripheral error:(NSError *)error {
-    if (self.finished) return;
+    if (self.finished || peripheral == nil) return;
     AKDeviceInformation *device = self.devices[peripheral.identifier];
-    if (device.done) return;
+    if (device == nil || device.done) return;
     [device.errors addObject:@"设备已断开"];
     device.done = YES;
     [self publishUpdatesWithError:nil];
 }
 - (void)peripheral:(CBPeripheral *)peripheral didDiscoverServices:(NSError *)error {
-    if (self.finished) return;
+    if (self.finished || peripheral == nil) return;
     AKDeviceInformation *device = self.devices[peripheral.identifier];
-    if (device.done) return;
-    if (error) { [device.errors addObject:error.localizedDescription]; device.done = YES; [self publishUpdatesWithError:nil]; return; }
+    if (device == nil || device.done) return;
+    if (error) {
+        [device.errors addObject:error.localizedDescription ?: @"蓝牙服务发现失败"];
+        device.done = YES;
+        [self publishUpdatesWithError:nil];
+        return;
+    }
     device.servicesDiscovered = YES;
     NSArray *wanted = @[[CBUUID UUIDWithString:@"2A50"], [CBUUID UUIDWithString:@"2A19"],
         [CBUUID UUIDWithString:@"2A29"], [CBUUID UUIDWithString:@"2A24"], [CBUUID UUIDWithString:@"2A25"], [CBUUID UUIDWithString:@"2A27"],
         [CBUUID UUIDWithString:@"2A26"], [CBUUID UUIDWithString:@"2A28"]];
+    CBUUID *disUUID = [CBUUID UUIDWithString:@"180A"];
+    CBUUID *batUUID = [CBUUID UUIDWithString:@"180F"];
     for (CBService *service in peripheral.services) {
-        if (![service.UUID isEqual:[CBUUID UUIDWithString:@"180A"]] && ![service.UUID isEqual:[CBUUID UUIDWithString:@"180F"]]) continue;
-        device.pending += 1;
-        device.servicesPending += 1;
-        if ([service.UUID isEqual:[CBUUID UUIDWithString:@"180A"]]) device.identityPending += 1;
+        CBUUID *serviceUUID = service.UUID;
+        if (serviceUUID == nil || (![serviceUUID isEqual:disUUID] && ![serviceUUID isEqual:batUUID])) continue;
+        if ([device.pendingServices containsObject:serviceUUID]) continue;
+        [device.pendingServices addObject:serviceUUID];
         [peripheral discoverCharacteristics:wanted forService:service];
     }
-    device.done = device.pending == 0;
+    device.done = ![device hasPendingWork];
     [self publishUpdatesWithError:nil];
 }
 - (void)peripheral:(CBPeripheral *)peripheral didDiscoverCharacteristicsForService:(CBService *)service error:(NSError *)error {
-    if (self.finished) return;
+    if (self.finished || peripheral == nil || service == nil) return;
     AKDeviceInformation *device = self.devices[peripheral.identifier];
-    if (device.done) return;
-    device.pending -= 1;
-    device.servicesPending -= 1;
-    if ([service.UUID isEqual:[CBUUID UUIDWithString:@"180A"]]) device.identityPending -= 1;
-    if (error) [device.errors addObject:error.localizedDescription];
+    if (device == nil || device.done) return;
+    CBUUID *serviceUUID = service.UUID;
+    // Ignore duplicate or unexpected service discovery callbacks so pending state never underflows.
+    if (serviceUUID == nil || ![device.pendingServices containsObject:serviceUUID]) return;
+    [device.pendingServices removeObject:serviceUUID];
+    if (error) [device.errors addObject:error.localizedDescription ?: @"特征发现失败"];
     else for (CBCharacteristic *characteristic in service.characteristics) {
         if (!(characteristic.properties & CBCharacteristicPropertyRead)) continue;
-        NSString *uuid = characteristic.UUID.UUIDString;
+        CBUUID *charUUID = characteristic.UUID;
+        if (charUUID == nil) continue;
+        NSString *uuid = charUUID.UUIDString;
         BOOL identity = [uuid isEqualToString:@"2A50"] || [uuid isEqualToString:@"2A25"];
         if (!identity && ![uuid isEqualToString:@"2A19"]) {
             [device.details addObject:characteristic];
             continue;
         }
-        device.pending += 1;
-        if (identity) device.identityPending += 1;
+        if ([device.pendingCharacteristics containsObject:charUUID]) continue;
+        [device.pendingCharacteristics addObject:charUUID];
+        if (identity) [device.pendingIdentityCharacteristics addObject:charUUID];
         [peripheral readValueForCharacteristic:characteristic];
     }
-    if (device.servicesPending == 0) {
+    if (device.pendingServices.count == 0) {
         // Queue identity and battery reads before static details on the same peripheral.
         for (CBCharacteristic *characteristic in device.details) {
-            device.pending += 1;
+            CBUUID *charUUID = characteristic.UUID;
+            if (charUUID == nil || [device.pendingCharacteristics containsObject:charUUID]) continue;
+            [device.pendingCharacteristics addObject:charUUID];
             [peripheral readValueForCharacteristic:characteristic];
         }
         [device.details removeAllObjects];
     }
-    device.done = device.pending == 0;
+    device.done = ![device hasPendingWork];
     [self publishUpdatesWithError:nil];
 }
 - (void)peripheral:(CBPeripheral *)peripheral didUpdateValueForCharacteristic:(CBCharacteristic *)characteristic error:(NSError *)error {
-    if (self.finished) return;
+    if (self.finished || peripheral == nil || characteristic == nil) return;
     AKDeviceInformation *device = self.devices[peripheral.identifier];
-    if (device.done) return;
-    device.pending -= 1;
-    NSString *uuid = characteristic.UUID.UUIDString;
-    if ([uuid isEqualToString:@"2A50"] || [uuid isEqualToString:@"2A25"]) device.identityPending -= 1;
+    if (device == nil || device.done) return;
+    CBUUID *charUUID = characteristic.UUID;
+    // Ignore duplicate read completions or unsolicited notifications so pending state never underflows.
+    if (charUUID == nil || ![device.pendingCharacteristics containsObject:charUUID]) return;
+    [device.pendingCharacteristics removeObject:charUUID];
+    [device.pendingIdentityCharacteristics removeObject:charUUID];
+    NSString *uuid = charUUID.UUIDString;
     if (error) {
-        if (![characteristic.UUID.UUIDString isEqualToString:@"2A24"] && ![characteristic.UUID.UUIDString isEqualToString:@"2A28"]) {
-            [device.errors addObject:error.localizedDescription];
+        if (![uuid isEqualToString:@"2A24"] && ![uuid isEqualToString:@"2A28"]) {
+            [device.errors addObject:error.localizedDescription ?: @"特征读取失败"];
         }
     } else {
-        [device acceptValue:characteristic.value UUID:characteristic.UUID.UUIDString];
+        [device acceptValue:characteristic.value UUID:uuid];
     }
-    device.done = device.pending == 0;
+    device.done = ![device hasPendingWork];
     [self publishUpdatesWithError:nil];
 }
 @end
 
 void axonkey_device_information_stream(const char *requests_json, void *context, AKDeviceInformationCallback callback) {
+    if (requests_json == NULL || callback == NULL) return;
     @autoreleasepool {
-        AKDeviceInformationReader *reader = [AKDeviceInformationReader new];
-        reader.requests = [NSJSONSerialization JSONObjectWithData:
-            [[NSString stringWithUTF8String:requests_json] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
-        reader.context = context;
-        reader.callback = callback;
-        if (reader.requests.count == 0) return;
-        dispatch_async(reader.queue, ^{
-            reader.central = [[CBCentralManager alloc] initWithDelegate:reader queue:reader.queue
-                options:@{CBCentralManagerOptionShowPowerAlertKey: @NO}];
-        });
-        dispatch_semaphore_wait(reader.completed, dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC));
-        dispatch_sync(reader.queue, ^{
-            [reader publishUpdatesWithError:@"设备信息读取超时"];
-            reader.finished = YES;
-            for (AKDeviceInformation *device in reader.devices.allValues) {
-                device.peripheral.delegate = nil;
-                [reader.central cancelPeripheralConnection:device.peripheral];
-            }
-            reader.central.delegate = nil;
-            reader.callback = NULL;
-            reader.context = NULL;
-        });
+        @try {
+            NSString *jsonString = [NSString stringWithUTF8String:requests_json];
+            if (jsonString == nil || jsonString.length == 0) return;
+            NSData *jsonData = [jsonString dataUsingEncoding:NSUTF8StringEncoding];
+            if (jsonData == nil || jsonData.length == 0) return;
+            id parsed = [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil];
+            if (![parsed isKindOfClass:NSArray.class]) return;
+            NSArray<NSDictionary *> *requests = (NSArray<NSDictionary *> *)parsed;
+            if (requests.count == 0) return;
+
+            AKDeviceInformationReader *reader = [AKDeviceInformationReader new];
+            reader.requests = requests;
+            reader.context = context;
+            reader.callback = callback;
+            dispatch_async(reader.queue, ^{
+                @try {
+                    reader.central = [[CBCentralManager alloc] initWithDelegate:reader queue:reader.queue
+                        options:@{CBCentralManagerOptionShowPowerAlertKey: @NO}];
+                } @catch (NSException *exception) {
+                    (void)exception;
+                    [reader publishUpdatesWithError:@"初始化蓝牙管理器失败"];
+                    [reader finish];
+                }
+            });
+            dispatch_semaphore_wait(reader.completed, dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC));
+            dispatch_sync(reader.queue, ^{
+                @try {
+                    [reader publishUpdatesWithError:@"设备信息读取超时"];
+                } @catch (NSException *exception) {
+                    (void)exception;
+                }
+                reader.finished = YES;
+                for (AKDeviceInformation *device in reader.devices.allValues) {
+                    device.peripheral.delegate = nil;
+                    [reader.central cancelPeripheralConnection:device.peripheral];
+                }
+                reader.central.delegate = nil;
+                reader.callback = NULL;
+                reader.context = NULL;
+            });
+        } @catch (NSException *exception) {
+            (void)exception;
+        }
     }
 }

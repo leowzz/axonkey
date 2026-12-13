@@ -60,13 +60,14 @@ static size_t AKPCMQueueCount(AKPCMQueue *queue) {
 
 static bool AKPCMQueuePush(AKPCMQueue *queue, const int16_t *samples, size_t count,
                            float gain, size_t *clipped) {
+    if (queue == NULL || samples == NULL || count == 0) return false;
     uint64_t written = atomic_load_explicit(&queue->written, memory_order_relaxed);
     uint64_t read = atomic_load_explicit(&queue->read, memory_order_acquire);
     if (count > AKPCMCapacity - (written - read)) return false;
     for (size_t i = 0; i < count; i++) {
         float value = (float)samples[i] / 32768.0f * gain;
-        if (value > 1.0f) { value = 1.0f; (*clipped)++; }
-        if (value < -1.0f) { value = -1.0f; (*clipped)++; }
+        if (value > 1.0f) { value = 1.0f; if (clipped) (*clipped)++; }
+        if (value < -1.0f) { value = -1.0f; if (clipped) (*clipped)++; }
         queue->samples[(written + i) % AKPCMCapacity] = value;
     }
     size_t occupancy = (size_t)(written - read) + count;
@@ -76,6 +77,7 @@ static bool AKPCMQueuePush(AKPCMQueue *queue, const int16_t *samples, size_t cou
 }
 
 static size_t AKPCMQueueRenderPlain(AKPCMQueue *queue, float *output, size_t count) {
+    if (queue == NULL || output == NULL || count == 0) return 0;
     memset(output, 0, count * sizeof(float));
     uint64_t read = atomic_load_explicit(&queue->read, memory_order_relaxed);
     uint64_t written = atomic_load_explicit(&queue->written, memory_order_acquire);
@@ -115,6 +117,7 @@ static size_t AKPCMQueueRenderPlain(AKPCMQueue *queue, float *output, size_t cou
 // never lock onto a period and stop advancing through the input. No allocation,
 // locks, clock queries, or logging are allowed on this render path.
 static size_t AKPCMQueueRenderStretch(AKPCMQueue *queue, float *output, size_t count) {
+    if (queue == NULL || output == NULL || count == 0) return 0;
     memset(output, 0, count * sizeof(float));
     AKPCMStretch *s = &queue->stretch;
     size_t produced = 0;
@@ -135,23 +138,38 @@ static size_t AKPCMQueueRenderStretch(AKPCMQueue *queue, float *output, size_t c
             }
             if (available < 2 * AKStretchHop + AKStretchSearch) {
                 if (draining) {
-                    // Flush even a sub-hop final packet. Crossfade the previous
-                    // overlap into the real tail; never synthesize after EOF.
-                    size_t n = AKPCMQueueRenderPlain(queue, output + produced, count - produced);
-                    if (s->haveTail) {
-                        for (size_t i = 0; i < n && s->tailOffset + i < AKStretchHop; i++) {
+                    // Flush even a sub-hop final packet using the same `available`
+                    // snapshot so concurrent producer pushes cannot underflow
+                    // `available - i - 1`, and apply the envelope only once after
+                    // crossfading the previous overlap into the real tail.
+                    size_t n = available < (count - produced) ? available : (count - produced);
+                    for (size_t i = 0; i < n; i++) {
+                        float value = queue->samples[(read + i) % AKPCMCapacity];
+                        if (s->haveTail && s->tailOffset + i < AKStretchHop) {
                             size_t index = s->tailOffset + i;
                             float mix = (float)index / AKStretchHop;
-                            float value = s->tail[index] * (1 - mix) + output[produced + i] * mix;
-                            output[produced + i] = value * fminf(1, (float)(available - i - 1) / AKPCMFade);
+                            value = s->tail[index] * (1.0f - mix) + value * mix;
                         }
+                        size_t remaining = available - i - 1;
+                        float target = remaining < AKPCMFade ? (float)remaining / AKPCMFade : 1.0f;
+                        float rising = queue->envelope + 1.0f / AKPCMFade;
+                        queue->envelope = target < rising ? target : rising;
+                        output[produced + i] = value * queue->envelope;
+                    }
+                    atomic_store_explicit(&queue->read, read + n, memory_order_release);
+                    if (s->haveTail) {
                         s->tailOffset += n;
+                        if (s->tailOffset >= AKStretchHop) s->haveTail = false;
                     }
                     produced += n;
-                    if (s->tailOffset >= AKStretchHop) s->haveTail = false;
-                    if (AKPCMQueueCount(queue) == 0) {
-                        queue->primed = false;
-                        s->haveTail = false;
+                    if (n == available) {
+                        if (n > 0) {
+                            atomic_fetch_add_explicit(&queue->emptyTransitions, 1, memory_order_relaxed);
+                        }
+                        if (AKPCMQueueCount(queue) == 0) {
+                            queue->primed = false;
+                            s->haveTail = false;
+                        }
                     }
                     break;
                 }

@@ -109,6 +109,7 @@ typedef struct {
     CFMutableSetRef monitored_devices;
     CFMachPortRef event_tap;
     CFRunLoopSourceRef event_tap_source;
+    bool event_tap_invalidated;
     AxonkeyPendingEvent pending_events[AXONKEY_MAX_PENDING_EVENTS];
     size_t pending_event_count;
     AxonkeyHeldEvent held_events[AXONKEY_MAX_HELD_EVENTS];
@@ -360,12 +361,31 @@ static CFMutableArrayRef axonkey_create_modifier_mappings(
     return mappings;
 }
 
+static IOHIDEventSystemClientRef axonkey_refresh_event_system_client(AxonkeyInputState *state) {
+    if (state == NULL) {
+        return NULL;
+    }
+    // A long-lived simple client can retain services from before a Bluetooth
+    // reconnect. Refresh before reading, restoring, or cleaning UserKeyMapping.
+    IOHIDEventSystemClientRef client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault);
+    if (client != NULL) {
+        if (state->event_system_client != NULL) {
+            CFRelease(state->event_system_client);
+        }
+        state->event_system_client = client;
+    }
+    return state->event_system_client;
+}
+
 static void axonkey_restore_modifier_mappings(AxonkeyInputState *state, bool forget_originals) {
-    if (state == NULL || state->event_system_client == NULL ||
-        state->original_modifier_mappings == NULL) {
+    if (state == NULL || state->original_modifier_mappings == NULL) {
         return;
     }
-    CFArrayRef services = IOHIDEventSystemClientCopyServices(state->event_system_client);
+    IOHIDEventSystemClientRef client = axonkey_refresh_event_system_client(state);
+    if (client == NULL) {
+        return;
+    }
+    CFArrayRef services = IOHIDEventSystemClientCopyServices(client);
     if (services != NULL) {
         for (CFIndex index = 0; index < CFArrayGetCount(services); index += 1) {
             IOHIDServiceClientRef service = (IOHIDServiceClientRef)CFArrayGetValueAtIndex(
@@ -415,12 +435,16 @@ static void axonkey_restore_modifier_mappings(AxonkeyInputState *state, bool for
 static void axonkey_remove_unconfigured_modifier_mappings(AxonkeyInputState *state) {
     // UserKeyMapping survives a crashed process, so remove managed sources that
     // are no longer present in the current configuration before applying it.
-    if (state == NULL || state->event_system_client == NULL ||
+    if (state == NULL ||
         state->cleanup_modifier_mapping_sources == NULL ||
         state->cleanup_modifier_mapping_source_count == 0) {
         return;
     }
-    CFArrayRef services = IOHIDEventSystemClientCopyServices(state->event_system_client);
+    IOHIDEventSystemClientRef client = axonkey_refresh_event_system_client(state);
+    if (client == NULL) {
+        return;
+    }
+    CFArrayRef services = IOHIDEventSystemClientCopyServices(client);
     if (services == NULL) {
         return;
     }
@@ -720,20 +744,71 @@ static void axonkey_arm_report_events(
     state->active_usage_count = usage_count;
 }
 
-static CGEventFlags axonkey_modifier_mask_for_keycode(int code) {
+static bool axonkey_modifier_is_down(int code, CGEventFlags flags, bool *down) {
+    CGEventFlags device_mask = 0;
+    CGEventFlags pair_device_mask = 0;
+    CGEventFlags aggregate_mask = 0;
     switch (code) {
+        case 55:
+            device_mask = NX_DEVICELCMDKEYMASK;
+            pair_device_mask = NX_DEVICELCMDKEYMASK | NX_DEVICERCMDKEYMASK;
+            aggregate_mask = kCGEventFlagMaskCommand;
+            break;
         case 54:
-        case 55: return kCGEventFlagMaskCommand;
+            device_mask = NX_DEVICERCMDKEYMASK;
+            pair_device_mask = NX_DEVICELCMDKEYMASK | NX_DEVICERCMDKEYMASK;
+            aggregate_mask = kCGEventFlagMaskCommand;
+            break;
         case 56:
-        case 60: return kCGEventFlagMaskShift;
-        case 57: return kCGEventFlagMaskAlphaShift;
+            device_mask = NX_DEVICELSHIFTKEYMASK;
+            pair_device_mask = NX_DEVICELSHIFTKEYMASK | NX_DEVICERSHIFTKEYMASK;
+            aggregate_mask = kCGEventFlagMaskShift;
+            break;
+        case 60:
+            device_mask = NX_DEVICERSHIFTKEYMASK;
+            pair_device_mask = NX_DEVICELSHIFTKEYMASK | NX_DEVICERSHIFTKEYMASK;
+            aggregate_mask = kCGEventFlagMaskShift;
+            break;
         case 58:
-        case 61: return kCGEventFlagMaskAlternate;
+            device_mask = NX_DEVICELALTKEYMASK;
+            pair_device_mask = NX_DEVICELALTKEYMASK | NX_DEVICERALTKEYMASK;
+            aggregate_mask = kCGEventFlagMaskAlternate;
+            break;
+        case 61:
+            device_mask = NX_DEVICERALTKEYMASK;
+            pair_device_mask = NX_DEVICELALTKEYMASK | NX_DEVICERALTKEYMASK;
+            aggregate_mask = kCGEventFlagMaskAlternate;
+            break;
         case 59:
-        case 62: return kCGEventFlagMaskControl;
-        case 63: return kCGEventFlagMaskSecondaryFn;
-        default: return 0;
+            device_mask = NX_DEVICELCTLKEYMASK;
+            pair_device_mask = NX_DEVICELCTLKEYMASK | NX_DEVICERCTLKEYMASK;
+            aggregate_mask = kCGEventFlagMaskControl;
+            break;
+        case 62:
+            device_mask = NX_DEVICERCTLKEYMASK;
+            pair_device_mask = NX_DEVICELCTLKEYMASK | NX_DEVICERCTLKEYMASK;
+            aggregate_mask = kCGEventFlagMaskControl;
+            break;
+        case 57:
+            *down = (flags & kCGEventFlagMaskAlphaShift) != 0;
+            return true;
+        case 63:
+            *down = (flags & kCGEventFlagMaskSecondaryFn) != 0;
+            return true;
+        default:
+            return false;
     }
+    // When both left and right modifiers of the same pair are held, the aggregate
+    // flag remains set when one side is released; inspect the side-specific device
+    // bit whenever device-side bits are present.
+    if ((flags & aggregate_mask) == 0) {
+        *down = false;
+    } else if ((flags & pair_device_mask) != 0) {
+        *down = (flags & device_mask) != 0;
+    } else {
+        *down = true;
+    }
+    return true;
 }
 
 static bool axonkey_describe_cg_event(
@@ -755,12 +830,7 @@ static bool axonkey_describe_cg_event(
     if (type == kCGEventFlagsChanged) {
         *kind = AXONKEY_NATIVE_EVENT_KEYBOARD;
         *code = (int)CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
-        CGEventFlags mask = axonkey_modifier_mask_for_keycode(*code);
-        if (mask == 0) {
-            return false;
-        }
-        *down = (CGEventGetFlags(event) & mask) != 0;
-        return true;
+        return axonkey_modifier_is_down(*code, CGEventGetFlags(event), down);
     }
     if ((uint32_t)type != 14) {
         return false;
@@ -788,8 +858,12 @@ static CGEventRef axonkey_event_tap_callback(
         return event;
     }
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
-        if (state->event_tap != NULL) {
+        state->pending_event_count = 0;
+        state->held_event_count = 0;
+        if (state->event_tap != NULL && CFMachPortIsValid(state->event_tap)) {
             CGEventTapEnable(state->event_tap, true);
+        } else {
+            state->event_tap_invalidated = true;
         }
         return event;
     }
@@ -856,6 +930,7 @@ static bool axonkey_start_event_filter(AxonkeyInputState *state, CFRunLoopRef ru
         return false;
     }
     CFRunLoopAddSource(run_loop, state->event_tap_source, kCFRunLoopCommonModes);
+    state->event_tap_invalidated = false;
     CGEventTapEnable(state->event_tap, true);
     return true;
 }
@@ -878,6 +953,7 @@ static void axonkey_stop_event_filter(AxonkeyInputState *state, CFRunLoopRef run
         CFRelease(state->event_tap);
         state->event_tap = NULL;
     }
+    state->event_tap_invalidated = false;
     state->pending_event_count = 0;
     state->held_event_count = 0;
     state->active_usage_count = 0;
@@ -912,6 +988,16 @@ static bool axonkey_device_is_monitored(AxonkeyInputState *state, IOHIDDeviceRef
     return state->monitored_devices != NULL && CFSetContainsValue(state->monitored_devices, device);
 }
 
+static bool axonkey_event_tap_ready(const AxonkeyInputState *state) {
+    return state != NULL && state->event_tap != NULL &&
+        !state->event_tap_invalidated && CFMachPortIsValid(state->event_tap);
+}
+
+static bool axonkey_can_use_hardware_modifier_mappings(const AxonkeyInputState *state) {
+    return state != NULL && state->capture && state->modifier_mapping_count > 0 &&
+        axonkey_event_tap_ready(state) && CFSetGetCount(state->seized_devices) == 0;
+}
+
 static int axonkey_capture_mode(AxonkeyInputState *state) {
     if (state == NULL || !state->capture) {
         return AXONKEY_CAPTURE_NONE;
@@ -919,26 +1005,30 @@ static int axonkey_capture_mode(AxonkeyInputState *state) {
     int mode = AXONKEY_CAPTURE_NONE;
     if (CFSetGetCount(state->seized_devices) > 0) {
         mode = AXONKEY_CAPTURE_SEIZED;
-    } else if (state->event_tap != NULL && CFSetGetCount(state->monitored_devices) > 0) {
+    } else if (axonkey_event_tap_ready(state) && CFSetGetCount(state->monitored_devices) > 0) {
         mode = AXONKEY_CAPTURE_FILTERED;
     }
-    if (state->modifier_mappings_active) {
+    // Hardware UserKeyMapping only takes effect when events flow through the
+    // macOS HID event system (filtered mode). Never report it on SeizeDevice fallback.
+    if (mode == AXONKEY_CAPTURE_FILTERED && state->modifier_mappings_active) {
         mode |= AXONKEY_CAPTURE_HARDWARE_MODIFIER_MAPPINGS;
     }
     return mode;
 }
 
 static void axonkey_try_modifier_mappings(AxonkeyInputState *state, CFAbsoluteTime now) {
+    if (!axonkey_can_use_hardware_modifier_mappings(state)) {
+        state->modifier_mappings_active = false;
+        state->modifier_mapping_retry_at = 0;
+        axonkey_emit(state, AXONKEY_EVENT_MODIFIER_MAPPINGS_CHANGED, 0, NULL, 0, 0);
+        return;
+    }
     state->modifier_mapping_attempt += 1;
     if (state->original_modifier_mappings == NULL) {
         state->original_modifier_mappings = CFDictionaryCreateMutable(
             kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     }
-    // A long-lived simple client can retain services from before a Bluetooth
-    // reconnect. Each attempt must enumerate the current HID event services.
-    IOHIDEventSystemClientRef client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault);
-    if (state->event_system_client != NULL) CFRelease(state->event_system_client);
-    state->event_system_client = client;
+    axonkey_refresh_event_system_client(state);
     state->modifier_mappings_active = axonkey_apply_modifier_mappings(state);
     if (state->modifier_mappings_active) {
         state->modifier_mapping_retry_at = 0;
@@ -953,7 +1043,7 @@ static void axonkey_try_modifier_mappings(AxonkeyInputState *state, CFAbsoluteTi
 }
 
 static void axonkey_retry_modifier_mappings(AxonkeyInputState *state, CFAbsoluteTime now) {
-    if (!state->capture || state->modifier_mapping_count == 0 ||
+    if (!axonkey_can_use_hardware_modifier_mappings(state) ||
         state->modifier_mapping_retry_at == 0 || now < state->modifier_mapping_retry_at ||
         CFSetGetCount(state->devices) == 0 || state->active_usage_count > 0) {
         return;
@@ -984,15 +1074,9 @@ static void axonkey_device_matched(
 
     axonkey_remove_unconfigured_modifier_mappings(state);
 
-    if (state->capture && state->modifier_mapping_count > 0) {
-        state->modifier_mapping_retry_delay = 0.25;
-        state->modifier_mapping_attempt = 0;
-        axonkey_try_modifier_mappings(state, CFAbsoluteTimeGetCurrent());
-    }
-
     int capture_mode = AXONKEY_CAPTURE_NONE;
     if (state->capture && !axonkey_device_is_seized(state, device)) {
-        if (state->modifier_mapping_count > 0 && state->event_tap != NULL) {
+        if (state->modifier_mapping_count > 0 && axonkey_event_tap_ready(state)) {
             IOReturn monitor_result = IOHIDDeviceOpen(device, kIOHIDOptionsTypeNone);
             if (monitor_result == kIOReturnSuccess) {
                 CFSetAddValue(state->monitored_devices, device);
@@ -1003,7 +1087,7 @@ static void axonkey_device_matched(
             IOReturn open_result = IOHIDDeviceOpen(device, kIOHIDOptionsTypeSeizeDevice);
             if (open_result == kIOReturnSuccess) {
                 CFSetAddValue(state->seized_devices, device);
-            } else if (state->event_tap != NULL) {
+            } else if (axonkey_event_tap_ready(state)) {
                 IOReturn monitor_result = IOHIDDeviceOpen(device, kIOHIDOptionsTypeNone);
                 if (monitor_result == kIOReturnSuccess) {
                     CFSetAddValue(state->monitored_devices, device);
@@ -1015,6 +1099,16 @@ static void axonkey_device_matched(
             }
         }
     }
+
+    if (axonkey_can_use_hardware_modifier_mappings(state)) {
+        state->modifier_mapping_retry_delay = 0.25;
+        state->modifier_mapping_attempt = 0;
+        axonkey_try_modifier_mappings(state, CFAbsoluteTimeGetCurrent());
+    } else if (state->modifier_mappings_active) {
+        state->modifier_mappings_active = false;
+        state->modifier_mapping_retry_at = 0;
+    }
+
     capture_mode = axonkey_capture_mode(state);
     axonkey_emit(
         state,
@@ -1185,8 +1279,19 @@ int axonkey_macos_input_run(
             return kIOReturnNoMemory;
         }
         // Scope both report capture and hardware remapping to this physical remote.
-        state.target_serial = target_serial == NULL ? NULL : CFStringCreateWithCString(
-            kCFAllocatorDefault, target_serial, kCFStringEncodingUTF8);
+        if (target_serial != NULL) {
+            state.target_serial = CFStringCreateWithCString(
+                kCFAllocatorDefault, target_serial, kCFStringEncodingUTF8);
+            if (state.target_serial == NULL) {
+                CFRelease(vendor);
+                CFRelease(product);
+                CFRelease(monitored_devices);
+                CFRelease(seized_devices);
+                CFRelease(devices);
+                CFRelease(manager);
+                return kIOReturnBadArgument;
+            }
+        }
         const void *keys[] = {CFSTR(kIOHIDVendorIDKey), CFSTR(kIOHIDProductIDKey), CFSTR(kIOHIDSerialNumberKey)};
         const void *values[] = {vendor, product, state.target_serial};
         CFDictionaryRef matching = CFDictionaryCreate(
@@ -1233,11 +1338,34 @@ int axonkey_macos_input_run(
         if (result == kIOReturnSuccess) {
             axonkey_remove_unconfigured_modifier_mappings(&state);
             axonkey_emit(&state, AXONKEY_EVENT_BACKEND_READY, 0, NULL, 0, 0);
+            CFAbsoluteTime next_tick_at = CFAbsoluteTimeGetCurrent() + 0.025;
             while (!callbacks->should_stop(callbacks->context)) {
                 @autoreleasepool {
-                    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.025, true);
-                    axonkey_retry_modifier_mappings(&state, CFAbsoluteTimeGetCurrent());
-                    axonkey_emit(&state, AXONKEY_EVENT_TICK, 0, NULL, 0, 0);
+                    CFAbsoluteTime before = CFAbsoluteTimeGetCurrent();
+                    CFTimeInterval wait_seconds = next_tick_at - before;
+                    if (wait_seconds < 0.001) wait_seconds = 0.001;
+                    if (wait_seconds > 0.025) wait_seconds = 0.025;
+                    CFRunLoopRunInMode(kCFRunLoopDefaultMode, wait_seconds, true);
+                    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+                    if (now >= next_tick_at || now + 0.025 < next_tick_at) {
+                        next_tick_at = now + 0.025;
+                        if (state.capture && state.event_tap != NULL) {
+                            bool needs_rebuild = state.event_tap_invalidated || !CFMachPortIsValid(state.event_tap);
+                            if (!needs_rebuild && !CGEventTapIsEnabled(state.event_tap)) {
+                                CGEventTapEnable(state.event_tap, true);
+                                needs_rebuild = !CGEventTapIsEnabled(state.event_tap);
+                            }
+                            if (needs_rebuild) {
+                                axonkey_stop_event_filter(&state, run_loop);
+                                if (!axonkey_start_event_filter(&state, run_loop)) {
+                                    result = kIOReturnAborted;
+                                    break;
+                                }
+                            }
+                        }
+                        axonkey_retry_modifier_mappings(&state, now);
+                        axonkey_emit(&state, AXONKEY_EVENT_TICK, 0, NULL, 0, 0);
+                    }
                 }
             }
         }
@@ -1333,7 +1461,7 @@ bool axonkey_macos_post_key(
     return true;
 }
 
-bool axonkey_macos_post_system_key(int kind, bool down) {
+static bool axonkey_post_system_key_on_main(int kind, bool down) {
     @autoreleasepool {
         int edge = down ? NX_KEYDOWN : NX_KEYUP;
         int data1 = (kind << 16) | (edge << 8);
@@ -1360,8 +1488,24 @@ bool axonkey_macos_post_system_key(int kind, bool down) {
     }
 }
 
+bool axonkey_macos_post_system_key(int kind, bool down) {
+    if ([NSThread isMainThread]) {
+        return axonkey_post_system_key_on_main(kind, down);
+    }
+    // AppKit NSEvent must be constructed on the main thread; dispatch_async avoids
+    // deadlocking when the main thread joins the HID worker during shutdown.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        axonkey_post_system_key_on_main(kind, down);
+    });
+    return true;
+}
+
 bool axonkey_macos_post_text(const uint16_t *text, size_t length) {
     if (text == NULL || length == 0) {
+        return false;
+    }
+    CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStatePrivate);
+    if (source == NULL) {
         return false;
     }
     const size_t chunk_size = 20;
@@ -1371,11 +1515,12 @@ bool axonkey_macos_post_text(const uint16_t *text, size_t length) {
         // Keep a UTF-16 surrogate pair in the same keyboard event.
         if (offset + count < length && text[offset + count - 1] >= 0xD800 &&
             text[offset + count - 1] <= 0xDBFF) count--;
-        CGEventRef down = CGEventCreateKeyboardEvent(NULL, 0, true);
-        CGEventRef up = CGEventCreateKeyboardEvent(NULL, 0, false);
+        CGEventRef down = CGEventCreateKeyboardEvent(source, 0, true);
+        CGEventRef up = CGEventCreateKeyboardEvent(source, 0, false);
         if (down == NULL || up == NULL) {
             if (down != NULL) CFRelease(down);
             if (up != NULL) CFRelease(up);
+            CFRelease(source);
             return false;
         }
         CGEventSetIntegerValueField(
@@ -1398,13 +1543,17 @@ bool axonkey_macos_post_text(const uint16_t *text, size_t length) {
         CFRelease(up);
         offset += count;
     }
+    CFRelease(source);
     return true;
 }
 
 // Use discrete line events, matching one physical wheel notch per action.
 bool axonkey_macos_post_wheel(int32_t vertical, int32_t horizontal) {
-    CGEventRef event = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitLine, 2,
+    CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStatePrivate);
+    if (source == NULL) return false;
+    CGEventRef event = CGEventCreateScrollWheelEvent(source, kCGScrollEventUnitLine, 2,
                                                    vertical, horizontal);
+    CFRelease(source);
     if (event == NULL) return false;
     CGEventSetIntegerValueField(event, kCGEventSourceUserData, AXONKEY_SYNTHETIC_EVENT_MARKER);
     CGEventPost(kCGHIDEventTap, event);
@@ -1435,8 +1584,11 @@ bool axonkey_macos_post_mouse_click(int button) {
     if (current == NULL) return false;
     CGPoint location = CGEventGetLocation(current);
     CFRelease(current);
-    CGEventRef down = CGEventCreateMouseEvent(NULL, down_type, location, (CGMouseButton)button);
-    CGEventRef up = CGEventCreateMouseEvent(NULL, up_type, location, (CGMouseButton)button);
+    CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStatePrivate);
+    if (source == NULL) return false;
+    CGEventRef down = CGEventCreateMouseEvent(source, down_type, location, (CGMouseButton)button);
+    CGEventRef up = CGEventCreateMouseEvent(source, up_type, location, (CGMouseButton)button);
+    CFRelease(source);
     if (down == NULL || up == NULL) {
         if (down != NULL) CFRelease(down);
         if (up != NULL) CFRelease(up);
@@ -1460,8 +1612,13 @@ bool axonkey_macos_post_mouse_move(int32_t dx, int32_t dy) {
     CFRelease(current);
     location.x += (CGFloat)dx;
     location.y += (CGFloat)dy;
-    CGEventRef event = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, location, kCGMouseButtonLeft);
+    CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStatePrivate);
+    if (source == NULL) return false;
+    CGEventRef event = CGEventCreateMouseEvent(source, kCGEventMouseMoved, location, kCGMouseButtonLeft);
+    CFRelease(source);
     if (event == NULL) return false;
+    CGEventSetIntegerValueField(event, kCGMouseEventDeltaX, dx);
+    CGEventSetIntegerValueField(event, kCGMouseEventDeltaY, dy);
     CGEventSetIntegerValueField(event, kCGEventSourceUserData, AXONKEY_SYNTHETIC_EVENT_MARKER);
     CGEventPost(kCGHIDEventTap, event);
     CFRelease(event);
@@ -1477,7 +1634,10 @@ bool axonkey_macos_post_absolute_mouse_move(uint16_t abs_x, uint16_t abs_y) {
         CGRectGetMinX(bounds) + ((CGFloat)abs_x / 65535.0) * max_x,
         CGRectGetMinY(bounds) + ((CGFloat)abs_y / 65535.0) * max_y
     );
-    CGEventRef event = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, location, kCGMouseButtonLeft);
+    CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStatePrivate);
+    if (source == NULL) return false;
+    CGEventRef event = CGEventCreateMouseEvent(source, kCGEventMouseMoved, location, kCGMouseButtonLeft);
+    CFRelease(source);
     if (event == NULL) return false;
     CGEventSetIntegerValueField(event, kCGEventSourceUserData, AXONKEY_SYNTHETIC_EVENT_MARKER);
     CGEventPost(kCGHIDEventTap, event);
@@ -1490,9 +1650,11 @@ typedef struct {
     void *context;
     bool (*should_stop)(void *);
     void (*on_ready)(void *, bool);
+    void (*on_reset)(void *);
     bool (*on_scroll)(void *, double, double, double, double, double, double, double, double);
     bool (*on_button)(void *, int32_t, bool, double, double, double, double, double, double);
     CFMachPortRef tap;
+    bool tap_invalidated;
 } AxonkeyMouseCapture;
 
 static CGRect axonkey_display_bounds_for_point(CGPoint point) {
@@ -1540,8 +1702,16 @@ static double axonkey_mouse_scroll_amount(CGEventRef event, CGEventField lines,
 static CGEventRef axonkey_mouse_callback(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *context) {
     (void)proxy;
     AxonkeyMouseCapture *capture = context;
+    if (capture == NULL) return event;
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
-        CGEventTapEnable(capture->tap, true);
+        if (capture->on_reset != NULL) {
+            capture->on_reset(capture->context);
+        }
+        if (capture->tap != NULL && CFMachPortIsValid(capture->tap)) {
+            CGEventTapEnable(capture->tap, true);
+        } else {
+            capture->tap_invalidated = true;
+        }
         return event;
     }
     if (CGEventGetIntegerValueField(event, kCGEventSourceUserData) == AXONKEY_SYNTHETIC_EVENT_MARKER) return event;
@@ -1581,11 +1751,15 @@ static CGEventMask AxonkeyMouseEventMask(void) {
 }
 
 bool axonkey_macos_mouse_run(void *context, bool (*should_stop)(void *), void (*on_ready)(void *, bool),
+    void (*on_reset)(void *),
     bool (*on_scroll)(void *, double, double, double, double, double, double, double, double),
     bool (*on_button)(void *, int32_t, bool, double, double, double, double, double, double)) {
+    if (should_stop == NULL || on_ready == NULL || on_scroll == NULL || on_button == NULL) {
+        return false;
+    }
     @autoreleasepool {
         if (!AXIsProcessTrusted() || !CGPreflightListenEventAccess()) return false;
-        AxonkeyMouseCapture capture = { context, should_stop, on_ready, on_scroll, on_button, NULL };
+        AxonkeyMouseCapture capture = { context, should_stop, on_ready, on_reset, on_scroll, on_button, NULL, false };
         capture.tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
             AxonkeyMouseEventMask(), axonkey_mouse_callback, &capture);
         if (capture.tap == NULL) return false;
@@ -1595,9 +1769,24 @@ bool axonkey_macos_mouse_run(void *context, bool (*should_stop)(void *), void (*
         CFRunLoopAddSource(loop, source, kCFRunLoopCommonModes);
         CGEventTapEnable(capture.tap, true);
         on_ready(context, true);
+        bool healthy = true;
         while (!should_stop(context)) {
             @autoreleasepool {
                 CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);
+                if (capture.tap_invalidated || !CFMachPortIsValid(capture.tap)) {
+                    healthy = false;
+                    break;
+                }
+                if (!CGEventTapIsEnabled(capture.tap)) {
+                    if (capture.on_reset != NULL) {
+                        capture.on_reset(context);
+                    }
+                    CGEventTapEnable(capture.tap, true);
+                    if (!CGEventTapIsEnabled(capture.tap)) {
+                        healthy = false;
+                        break;
+                    }
+                }
             }
         }
         on_ready(context, false);
@@ -1605,6 +1794,6 @@ bool axonkey_macos_mouse_run(void *context, bool (*should_stop)(void *), void (*
         CFRunLoopRemoveSource(loop, source, kCFRunLoopCommonModes);
         CFRelease(source);
         CFRelease(capture.tap);
-        return true;
+        return healthy;
     }
 }

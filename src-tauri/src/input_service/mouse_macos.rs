@@ -13,6 +13,19 @@ struct Capture {
     buttons: ButtonTracker,
 }
 
+impl Capture {
+    fn reset(&mut self) {
+        for slot in &mut self.buttons.pressed {
+            if let Some(press) = slot.take() {
+                press.repeat_active.store(false, Ordering::Release);
+            }
+        }
+        self.buttons = ButtonTracker::default();
+        self.scroll.reset();
+        self.scroll.edge = None;
+    }
+}
+
 fn canonical_button(raw: i32) -> Option<usize> {
     match raw {
         0 => Some(0),
@@ -28,18 +41,39 @@ extern "C" {
         context: *mut c_void,
         stop: unsafe extern "C" fn(*mut c_void) -> bool,
         ready: unsafe extern "C" fn(*mut c_void, bool),
+        reset: unsafe extern "C" fn(*mut c_void),
         scroll: unsafe extern "C" fn(*mut c_void, f64, f64, f64, f64, f64, f64, f64, f64) -> bool,
         button: unsafe extern "C" fn(*mut c_void, i32, bool, f64, f64, f64, f64, f64, f64) -> bool,
     ) -> bool;
 }
 unsafe extern "C" fn stop(context: *mut c_void) -> bool {
-    let capture = &mut *(context as *mut Capture);
-    capture.buttons.tick(&capture.shared, Instant::now());
-    capture.shared.stop.load(Ordering::Acquire)
+    if context.is_null() {
+        return true;
+    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let capture = &mut *(context as *mut Capture);
+        capture.buttons.tick(&capture.shared, Instant::now());
+        capture.shared.stop.load(Ordering::Acquire)
+    }))
+    .unwrap_or(true)
 }
 unsafe extern "C" fn ready(context: *mut c_void, value: bool) {
-    let capture = &*(context as *mut Capture);
-    capture.shared.ready.store(value, Ordering::Release);
+    if context.is_null() {
+        return;
+    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let capture = &*(context as *mut Capture);
+        capture.shared.ready.store(value, Ordering::Release);
+    }));
+}
+unsafe extern "C" fn reset(context: *mut c_void) {
+    if context.is_null() {
+        return;
+    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let capture = &mut *(context as *mut Capture);
+        capture.reset();
+    }));
 }
 unsafe extern "C" fn scroll(
     context: *mut c_void,
@@ -52,6 +86,9 @@ unsafe extern "C" fn scroll(
     vertical: f64,
     horizontal: f64,
 ) -> bool {
+    if context.is_null() {
+        return false;
+    }
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let capture = &mut *(context as *mut Capture);
         if !capture.shared.active.load(Ordering::Acquire) {
@@ -89,6 +126,9 @@ unsafe extern "C" fn button(
     right: f64,
     bottom: f64,
 ) -> bool {
+    if context.is_null() {
+        return false;
+    }
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let capture = &mut *(context as *mut Capture);
         let width = edge_width(&capture.shared);
@@ -136,15 +176,18 @@ pub(super) fn run(shared: Arc<Shared>) {
         buttons: ButtonTracker::default(),
     };
     while !capture.shared.stop.load(Ordering::Acquire) {
+        capture.reset();
         unsafe {
             axonkey_macos_mouse_run(
                 &mut capture as *mut _ as *mut c_void,
                 stop,
                 ready,
+                reset,
                 scroll,
                 button,
             );
         }
+        capture.reset();
         capture.shared.ready.store(false, Ordering::Release);
         for _ in 0..20 {
             if capture.shared.stop.load(Ordering::Acquire) {

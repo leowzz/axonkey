@@ -693,15 +693,18 @@ static NSData *AKParseBluetoothAddress(NSString *address) {
     NSUInteger generation = _connectionGeneration;
     [self setState:AKAudioStateConnecting error:nil];
     [_central connectPeripheral:peripheral options:nil];
+    __weak typeof(self) weakSelf = self;
     dispatch_after(
         dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)),
         AKAudioQueue(),
         ^{
-            if (self->_shouldRun && self->_connectionGeneration == generation &&
-                self->_peripheral != nil &&
-                self->_peripheral.state != CBPeripheralStateConnected) {
-                [self->_central cancelPeripheralConnection:self->_peripheral];
-                [self setState:AKAudioStateError error:@"RC003 voice connection timed out"];
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            if (strongSelf->_shouldRun && strongSelf->_connectionGeneration == generation &&
+                strongSelf->_peripheral != nil &&
+                strongSelf->_peripheral.state != CBPeripheralStateConnected) {
+                [strongSelf->_central cancelPeripheralConnection:strongSelf->_peripheral];
+                [strongSelf setState:AKAudioStateError error:@"RC003 voice connection timed out"];
             }
         }
     );
@@ -723,17 +726,20 @@ static NSData *AKParseBluetoothAddress(NSString *address) {
     }
     _connectionGeneration += 1;
     NSUInteger generation = _connectionGeneration;
+    __weak typeof(self) weakSelf = self;
     dispatch_after(
         dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)),
         AKAudioQueue(),
         ^{
-            if (!self->_shouldRun || self->_connectionGeneration != generation) {
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            if (!strongSelf->_shouldRun || strongSelf->_connectionGeneration != generation) {
                 return;
             }
-            if (self->_central == nil) {
-                [self beginBluetooth];
+            if (strongSelf->_central == nil) {
+                [strongSelf beginBluetooth];
             } else {
-                [self discoverOrScan];
+                [strongSelf discoverOrScan];
             }
         }
     );
@@ -889,15 +895,18 @@ static NSData *AKParseBluetoothAddress(NSString *address) {
         [self scheduleAudioIdle];
         return;
     }
+    __weak typeof(self) weakSelf = self;
     dispatch_after(
         dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)),
         AKAudioQueue(),
         ^{
-            if (self->_drainRequested && self->_drainGeneration == generation &&
-                !self->_streaming) {
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            if (strongSelf->_drainRequested && strongSelf->_drainGeneration == generation &&
+                !strongSelf->_streaming) {
                 // Clear a stalled tail, but retain the configured output device.
-                [self resetAudioQueue];
-                [self scheduleAudioIdle];
+                [strongSelf resetAudioQueue];
+                [strongSelf scheduleAudioIdle];
             }
         }
     );
@@ -1123,10 +1132,22 @@ static NSData *AKParseBluetoothAddress(NSString *address) {
         renderBlock:^OSStatus(BOOL *isSilence, const AudioTimeStamp *timestamp,
                               AVAudioFrameCount frameCount, AudioBufferList *output) {
             (void)timestamp;
-            float *channel = output->mBuffers[0].mData;
-            AKRenderAudio(storage, channel, frameCount);
+            if (output == NULL || output->mNumberBuffers == 0 || output->mBuffers[0].mData == NULL) {
+                if (isSilence != NULL) {
+                    *isSilence = YES;
+                }
+                return noErr;
+            }
+            size_t maxFrames = output->mBuffers[0].mDataByteSize / sizeof(float);
+            size_t clampedFrames = frameCount < maxFrames ? (size_t)frameCount : maxFrames;
+            if (clampedFrames > 0) {
+                float *channel = (float *)output->mBuffers[0].mData;
+                AKRenderAudio(storage, channel, clampedFrames);
+            }
             // Fades can contain nonzero samples even when a packet ends here.
-            *isSilence = NO;
+            if (isSilence != NULL) {
+                *isSilence = clampedFrames == 0 ? YES : NO;
+            }
             return noErr;
         }];
     [engine attachNode:source];
@@ -1243,13 +1264,16 @@ static NSData *AKParseBluetoothAddress(NSString *address) {
     // Keep quick consecutive presses warm without holding Core Audio IO open
     // indefinitely (which can prevent idle sleep). Pause retains the graph.
     NSUInteger generation = ++_drainGeneration;
+    __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC),
                    AKAudioQueue(), ^{
-        if (self->_drainGeneration == generation && !self->_streaming &&
-            !self->_microphoneOpened && self->_pendingAudioBuffers == 0) {
-            if (self->_pcmStorage != nil)
-                atomic_store_explicit(&self->_pcmStorage->outputVerified, false, memory_order_release);
-            [self->_engine pause];
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        if (strongSelf->_drainGeneration == generation && !strongSelf->_streaming &&
+            !strongSelf->_microphoneOpened && strongSelf->_pendingAudioBuffers == 0) {
+            if (strongSelf->_pcmStorage != nil)
+                atomic_store_explicit(&strongSelf->_pcmStorage->outputVerified, false, memory_order_release);
+            [strongSelf->_engine pause];
         }
     });
 }
@@ -1343,15 +1367,18 @@ static NSData *AKParseBluetoothAddress(NSString *address) {
     peripheral.delegate = self;
     [peripheral discoverServices:@[_serviceUUID]];
     NSUInteger generation = _connectionGeneration;
+    __weak typeof(self) weakSelf = self;
     dispatch_after(
         dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)),
         AKAudioQueue(),
         ^{
-            if (self->_shouldRun && self->_connectionGeneration == generation &&
-                self->_peripheral == peripheral && !self->_capabilitiesConfirmed) {
-                [self setState:AKAudioStateError
-                         error:@"RC003 voice service initialization timed out"];
-                [self->_central cancelPeripheralConnection:peripheral];
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            if (strongSelf->_shouldRun && strongSelf->_connectionGeneration == generation &&
+                strongSelf->_peripheral == peripheral && !strongSelf->_capabilitiesConfirmed) {
+                [strongSelf setState:AKAudioStateError
+                               error:@"RC003 voice service initialization timed out"];
+                [strongSelf->_central cancelPeripheralConnection:peripheral];
             }
         }
     );
@@ -1484,8 +1511,13 @@ static NSData *AKParseBluetoothAddress(NSString *address) {
             unixTime:CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970
             session:_sessionID flags:flags];
         if (first) {
+            __weak typeof(self) weakSelf = self;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC),
-                AKAudioQueue(), ^{ [self finishPacketTrace]; });
+                AKAudioQueue(), ^{
+                    __strong typeof(weakSelf) strongSelf = weakSelf;
+                    if (!strongSelf) return;
+                    [strongSelf finishPacketTrace];
+                });
         }
     }
     if (audio) {
@@ -1515,10 +1547,13 @@ static NSData *AKParseBluetoothAddress(NSString *address) {
     AKAudioPacketTrace *trace = _packetTrace;
     if (trace == nil || trace.sealed || !trace.started) return;
     [trace seal];
+    __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         BOOL saved = [trace writeCSV];
         dispatch_async(AKAudioQueue(), ^{
-            [self logAudio:[NSString stringWithFormat:
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            [strongSelf logAudio:[NSString stringWithFormat:
                 @"macOS packet trace: callbacks=%lu saved=%d (one-shot capture ended)",
                 (unsigned long)trace.count, saved] error:!saved];
         });
@@ -1728,12 +1763,20 @@ size_t axonkey_macos_audio_copy_error(void *rawBridge, char *buffer, size_t capa
         AKMacAudioBridge *bridge = (__bridge AKMacAudioBridge *)rawBridge;
         AKOnAudioQueueSync(^{ error = [bridge currentError]; });
         NSData *data = [error dataUsingEncoding:NSUTF8StringEncoding];
-        if (data.length == 0) {
+        if (data.length == 0 || data.bytes == NULL) {
             buffer[0] = '\0';
             return 0;
         }
+        const uint8_t *bytes = (const uint8_t *)data.bytes;
         size_t length = MIN(data.length, capacity - 1);
-        memcpy(buffer, data.bytes, length);
+        if (length < data.length) {
+            // Walk back to a UTF-8 character boundary so multi-byte characters
+            // (e.g. Chinese error text) are never split mid-sequence.
+            while (length > 0 && (bytes[length] & 0xC0) == 0x80) {
+                length--;
+            }
+        }
+        memcpy(buffer, bytes, length);
         buffer[length] = '\0';
         return length;
     }

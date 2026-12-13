@@ -150,14 +150,35 @@ pub(super) struct RemoteInstance {
     pub switch_profile: Box<dyn Fn(super::ProfileDirection, bool) + Send + Sync>,
 }
 
+const MAX_SCHEDULED_ACTIONS: usize = 256;
+#[cfg(not(test))]
+const DEFAULT_KEY_HOLD_MS: u64 = 10;
+#[cfg(test)]
+const DEFAULT_KEY_HOLD_MS: u64 = 0;
+
+fn lock_or_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn read_or_recover<T>(lock: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn write_or_recover<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
+    lock.write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 impl RemoteInstance {
     fn is_current(&self) -> bool {
-        (self.action_guard.lock().unwrap())()
+        (lock_or_recover(&self.action_guard))()
     }
 }
 
 struct Shared {
-    settings: RwLock<NativeSettings>,
+    settings: RwLock<Arc<NativeSettings>>,
     status: Mutex<InputServiceStatus>,
     event_app: RwLock<Option<tauri::AppHandle>>,
     stop: AtomicBool,
@@ -183,7 +204,7 @@ impl InputService {
     fn start_configured(settings: NativeSettings, instance: Option<RemoteInstance>) -> Self {
         log::info!(target: "axonkey::input", "Starting macOS HID input service");
         let shared = Arc::new(Shared {
-            settings: RwLock::new(settings),
+            settings: RwLock::new(Arc::new(settings)),
             status: Mutex::new(InputServiceStatus::default()),
             event_app: RwLock::new(None),
             stop: AtomicBool::new(false),
@@ -197,7 +218,7 @@ impl InputService {
             .spawn(move || worker_loop(worker_shared))
             .ok();
         if worker.is_none() {
-            shared.status.lock().unwrap().error = Some("Cannot start the input worker".into());
+            lock_or_recover(&shared.status).error = Some("Cannot start the input worker".into());
             log::error!(target: "axonkey::input", "Cannot start the macOS input worker thread");
         }
         Self {
@@ -209,11 +230,7 @@ impl InputService {
     /// A disabled mapper still owns IOHIDManager handles. Wait for the native
     /// run loop to close them before the instance service opens this remote.
     pub fn set_managed_remote_owned(&self, owned: bool) -> bool {
-        self.shared
-            .remote_ownership
-            .lock()
-            .unwrap()
-            .request_managed(owned)
+        lock_or_recover(&self.shared.remote_ownership).request_managed(owned)
     }
 
     pub fn update_settings(&self, mut settings: NativeSettings) -> Result<(), String> {
@@ -233,19 +250,10 @@ impl InputService {
                 triggers.click.len() + triggers.double_click.len() + triggers.long_press.len()
             })
             .sum::<usize>();
-        let old_settings = self
-            .shared
-            .settings
-            .read()
-            .map_err(|_| "Input settings lock is unavailable")?
-            .clone();
+        let old_settings = Arc::clone(&read_or_recover(&self.shared.settings));
         let should_restart = old_settings.remote_settings_changed(&settings)
             && capture_configuration_changed(&old_settings, &settings);
-        *self
-            .shared
-            .settings
-            .write()
-            .map_err(|_| "Input settings lock is unavailable")? = settings;
+        *write_or_recover(&self.shared.settings) = Arc::new(settings);
         if should_restart {
             self.shared.restart.store(true, Ordering::Release);
         }
@@ -263,38 +271,33 @@ impl InputService {
         settings: NativeSettings,
         guard: RemoteActionGuard,
     ) -> bool {
-        if capture_configuration_changed(&self.shared.settings.read().unwrap(), &settings) {
+        let current = Arc::clone(&read_or_recover(&self.shared.settings));
+        if capture_configuration_changed(&current, &settings) {
             return false;
         }
-        let instance = self.shared.instance.as_ref().expect("bound remote");
+        let Some(instance) = self.shared.instance.as_ref() else {
+            return false;
+        };
         // Apply both on the input thread, between reports and action sequences.
-        *instance.pending_settings.lock().unwrap() = Some((settings, guard));
+        *lock_or_recover(&instance.pending_settings) = Some((settings, guard));
         true
     }
 
     pub fn status(&self) -> InputServiceStatus {
-        let mut status = self
-            .shared
-            .status
-            .lock()
-            .map(|status| status.clone())
-            .unwrap_or_else(|_| InputServiceStatus {
-                error: Some("Input status lock is unavailable".into()),
-                ..InputServiceStatus::default()
-            });
+        let input_monitoring = Self::input_monitoring_granted();
+        let accessibility = Self::accessibility_granted();
+        let mut status = lock_or_recover(&self.shared.status);
         status.input_monitoring_granted = Some(effective_input_monitoring_granted(
-            Self::input_monitoring_granted(),
+            input_monitoring,
             &status,
         ));
-        status.accessibility_granted = Some(Self::accessibility_granted());
-        status
+        status.accessibility_granted = Some(accessibility);
+        status.clone()
     }
 
     pub fn set_event_app(&self, app: tauri::AppHandle) {
         super::profile_switch::set_event_app(app.clone());
-        if let Ok(mut event_app) = self.shared.event_app.write() {
-            *event_app = Some(app);
-        }
+        *write_or_recover(&self.shared.event_app) = Some(app);
     }
 
     pub fn input_monitoring_granted() -> bool {
@@ -317,38 +320,43 @@ impl InputService {
 impl Drop for InputService {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Release);
-        if let Ok(worker) = self.worker.get_mut() {
-            if let Some(worker) = worker.take() {
-                let _ = worker.join();
-            }
+        let worker = lock_or_recover(&self.worker).take();
+        if let Some(worker) = worker {
+            let _ = worker.join();
         }
     }
 }
 
 fn settings_enabled(shared: &Shared) -> bool {
-    shared
-        .settings
-        .read()
-        .map(|settings| settings.enabled)
-        .unwrap_or(false)
+    read_or_recover(&shared.settings).enabled
 }
 
-fn permissions_granted() -> bool {
-    InputService::input_monitoring_granted() && InputService::accessibility_granted()
+fn refresh_cached_permissions(shared: &Shared) -> (bool, bool) {
+    let input_monitoring = InputService::input_monitoring_granted();
+    let accessibility = InputService::accessibility_granted();
+    let mut status = lock_or_recover(&shared.status);
+    status.input_monitoring_granted = Some(effective_input_monitoring_granted(
+        input_monitoring,
+        &status,
+    ));
+    status.accessibility_granted = Some(accessibility);
+    (input_monitoring, accessibility)
 }
 
 fn desired_capture(shared: &Shared) -> bool {
-    settings_enabled(shared) && permissions_granted()
+    let (input_monitoring, accessibility) = refresh_cached_permissions(shared);
+    settings_enabled(shared) && input_monitoring && accessibility
 }
 
 fn permission_error(shared: &Shared) -> Option<String> {
     if !settings_enabled(shared) {
         return None;
     }
-    if !InputService::input_monitoring_granted() {
+    let (input_monitoring, accessibility) = refresh_cached_permissions(shared);
+    if !input_monitoring {
         return Some("macOS Input Monitoring permission is required".into());
     }
-    if !InputService::accessibility_granted() {
+    if !accessibility {
         return Some("macOS Accessibility permission is required".into());
     }
     None
@@ -415,14 +423,16 @@ impl WorkerContext {
         let Some(instance) = &self.shared.instance else {
             return;
         };
-        let pending = instance.pending_settings.lock().unwrap().take();
+        let pending = lock_or_recover(&instance.pending_settings).take();
         if let Some((settings, guard)) = pending {
-            let mut current = self.shared.settings.write().unwrap();
-            if current.remote_settings_changed(&settings) {
-                self.input.cancel_gestures();
+            {
+                let mut current = write_or_recover(&self.shared.settings);
+                if current.remote_settings_changed(&settings) {
+                    self.input.cancel_gestures();
+                }
+                *current = Arc::new(settings);
             }
-            *current = settings;
-            *instance.action_guard.lock().unwrap() = guard;
+            *lock_or_recover(&instance.action_guard) = guard;
         }
     }
 }
@@ -430,21 +440,17 @@ impl WorkerContext {
 fn worker_loop(shared: Arc<Shared>) {
     while !shared.stop.load(Ordering::Acquire) {
         shared.restart.store(false, Ordering::Release);
-        if !shared.remote_ownership.lock().unwrap().begin_legacy() {
+        if !lock_or_recover(&shared.remote_ownership).begin_legacy() {
             thread::sleep(Duration::from_millis(20));
             continue;
         }
         let capture = desired_capture(&shared);
-        if let Ok(mut status) = shared.status.lock() {
-            prepare_backend_attempt(&mut status, permission_error(&shared));
-        }
+        let perm_error = permission_error(&shared);
+        prepare_backend_attempt(&mut lock_or_recover(&shared.status), perm_error);
 
         let hardware_modifier_mappings = if capture {
-            shared
-                .settings
-                .read()
-                .map(|settings| hardware_capture_mappings(&settings))
-                .unwrap_or_default()
+            let settings = Arc::clone(&read_or_recover(&shared.settings));
+            hardware_capture_mappings(&settings)
         } else {
             Vec::new()
         };
@@ -496,7 +502,8 @@ fn worker_loop(shared: Arc<Shared>) {
             log::warn!(target: "axonkey::input", "macOS HID backend stopped with IOKit error {result}");
         }
         context.input.release_all();
-        if let Ok(mut status) = shared.status.lock() {
+        {
+            let mut status = lock_or_recover(&shared.status);
             status.capture_active = false;
             if result != 0 {
                 record_backend_error(&mut status, result);
@@ -507,20 +514,21 @@ fn worker_loop(shared: Arc<Shared>) {
             }
         }
         // axonkey_macos_input_run has now closed all native HID handles.
-        shared.remote_ownership.lock().unwrap().backend_active = false;
+        lock_or_recover(&shared.remote_ownership).backend_active = false;
         if !shared.stop.load(Ordering::Acquire) && !shared.restart.load(Ordering::Acquire) {
-            let retry_ms = shared
-                .status
-                .lock()
-                .map(|status| {
-                    if status.input_monitoring_open_denied {
-                        DENIED_RETRY_MS
-                    } else {
-                        150
-                    }
-                })
-                .unwrap_or(150);
-            thread::sleep(Duration::from_millis(retry_ms));
+            let retry_ms = if lock_or_recover(&shared.status).input_monitoring_open_denied {
+                DENIED_RETRY_MS
+            } else {
+                150
+            };
+            let deadline = Instant::now() + Duration::from_millis(retry_ms);
+            while Instant::now() < deadline
+                && !shared.stop.load(Ordering::Acquire)
+                && !shared.restart.load(Ordering::Acquire)
+            {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                thread::sleep(remaining.min(Duration::from_millis(25)));
+            }
         }
     }
 }
@@ -529,19 +537,22 @@ unsafe extern "C" fn should_stop_callback(context: *mut c_void) -> bool {
     if context.is_null() {
         return true;
     }
-    let context = &mut *(context.cast::<WorkerContext>());
-    if context.shared.stop.load(Ordering::Acquire)
-        || context.shared.restart.load(Ordering::Acquire)
-        || context.shared.remote_ownership.lock().unwrap().managed
-    {
-        return true;
-    }
-    let now = Instant::now();
-    if now < context.next_permission_check {
-        return false;
-    }
-    context.next_permission_check = now + Duration::from_millis(250);
-    desired_capture(&context.shared) != context.capture
+    catch_unwind(AssertUnwindSafe(|| {
+        let context = &mut *(context.cast::<WorkerContext>());
+        if context.shared.stop.load(Ordering::Acquire)
+            || context.shared.restart.load(Ordering::Acquire)
+            || lock_or_recover(&context.shared.remote_ownership).managed
+        {
+            return true;
+        }
+        let now = Instant::now();
+        if now < context.next_permission_check {
+            return false;
+        }
+        context.next_permission_check = now + Duration::from_millis(250);
+        desired_capture(&context.shared) != context.capture
+    }))
+    .unwrap_or(true)
 }
 
 unsafe extern "C" fn event_callback(
@@ -559,57 +570,71 @@ unsafe extern "C" fn event_callback(
     let result = catch_unwind(AssertUnwindSafe(|| match event {
         EVENT_BACKEND_READY => {
             log::info!(target: "axonkey::input", "macOS HID backend is ready");
-            if let Ok(mut status) = context.shared.status.lock() {
-                status.backend_ready = true;
-                if !status.input_monitoring_open_denied {
-                    status.error = permission_error(&context.shared);
-                }
+            let perm_error = permission_error(&context.shared);
+            let mut status = lock_or_recover(&context.shared.status);
+            status.backend_ready = true;
+            if !status.input_monitoring_open_denied {
+                status.error = perm_error;
             }
         }
         EVENT_DEVICE_CONNECTED => {
-            log::info!(target: "axonkey::input", "RC003 HID device connected (capture={}, capture_mode={}, hardware_mappings_active={})", context.capture, code & CAPTURE_MODE_MASK, code & CAPTURE_HARDWARE_MODIFIER_MAPPINGS != 0);
             let capture_mode = code & CAPTURE_MODE_MASK;
+            let next_hw_active = code & CAPTURE_HARDWARE_MODIFIER_MAPPINGS != 0;
+            log::info!(
+                target: "axonkey::input",
+                "RC003 HID device connected (capture={}, capture_mode={}, hardware_mappings_active={})",
+                context.capture,
+                capture_mode,
+                next_hw_active,
+            );
             context.device_seen = true;
-            context.hardware_modifier_mappings_active =
-                code & CAPTURE_HARDWARE_MODIFIER_MAPPINGS != 0;
-            if let Ok(mut status) = context.shared.status.lock() {
-                if context.capture && capture_mode != 0 {
-                    status.input_monitoring_open_denied = false;
-                }
-                status.device_connected = true;
-                status.hardware_id = crate::devices::descriptor_registry::primary_hardware("rc003")
-                    .map(|(vendor, product)| format!("HID\\VID_{vendor:04X}&PID_{product:04X}"));
-                status.capture_active = context.capture && capture_mode != 0;
-                if context.capture && capture_mode == 0 {
-                    status.error = Some("RC003 could not be captured or filtered on macOS".into());
-                } else if context.capture && !context.hardware_modifier_mappings_active {
-                    status.error = Some(MODIFIER_MAPPING_ERROR.into());
-                } else if context.capture {
-                    status.error = None;
-                }
+            if context.hardware_modifier_mappings_active != next_hw_active {
+                context
+                    .input
+                    .release_hardware_mapped_chords(&context.hardware_modifier_mapping_usages);
+            }
+            context.hardware_modifier_mappings_active = next_hw_active;
+            let mut status = lock_or_recover(&context.shared.status);
+            if context.capture && capture_mode != 0 {
+                status.input_monitoring_open_denied = false;
+            }
+            status.device_connected = true;
+            status.hardware_id = crate::devices::descriptor_registry::primary_hardware("rc003")
+                .map(|(vendor, product)| format!("HID\\VID_{vendor:04X}&PID_{product:04X}"));
+            status.capture_active = context.capture && capture_mode != 0;
+            if context.capture && capture_mode == 0 {
+                status.error = Some("RC003 could not be captured or filtered on macOS".into());
+            } else if context.capture
+                && capture_mode == 2
+                && !context.hardware_modifier_mappings_active
+            {
+                status.error = Some(MODIFIER_MAPPING_ERROR.into());
+            } else if context.capture {
+                status.error = None;
             }
         }
         EVENT_DEVICE_DISCONNECTED => {
             log::info!(target: "axonkey::input", "RC003 HID device disconnected");
             context.input.release_all();
             context.hardware_modifier_mappings_active = false;
-            if let Ok(mut status) = context.shared.status.lock() {
-                status.device_connected = false;
-                status.hardware_id = None;
-                status.capture_active = false;
-                if status.error.as_deref() == Some(MODIFIER_MAPPING_ERROR) {
-                    status.error = None;
-                }
+            let mut status = lock_or_recover(&context.shared.status);
+            status.device_connected = false;
+            status.hardware_id = None;
+            status.capture_active = false;
+            if status.error.as_deref() == Some(MODIFIER_MAPPING_ERROR) {
+                status.error = None;
             }
         }
         EVENT_MODIFIER_MAPPINGS_CHANGED => {
-            context.hardware_modifier_mappings_active = code != 0;
-            if let Ok(mut status) = context.shared.status.lock() {
-                update_modifier_mapping_status(
-                    &mut status,
-                    context.hardware_modifier_mappings_active,
-                );
+            let next_hw_active = code != 0;
+            if context.hardware_modifier_mappings_active != next_hw_active {
+                context
+                    .input
+                    .release_hardware_mapped_chords(&context.hardware_modifier_mapping_usages);
             }
+            context.hardware_modifier_mappings_active = next_hw_active;
+            let mut status = lock_or_recover(&context.shared.status);
+            update_modifier_mapping_status(&mut status, context.hardware_modifier_mappings_active);
         }
         EVENT_MODIFIER_MAPPING_DIAGNOSTIC if !bytes.is_null() && length > 0 => {
             let message = String::from_utf8_lossy(std::slice::from_raw_parts(bytes, length));
@@ -640,9 +665,8 @@ unsafe extern "C" fn event_callback(
             }
         }
         EVENT_BACKEND_ERROR => {
-            if let Ok(mut status) = context.shared.status.lock() {
-                record_backend_error(&mut status, code);
-            }
+            let mut status = lock_or_recover(&context.shared.status);
+            record_backend_error(&mut status, code);
         }
         EVENT_TICK if context.capture => {
             context.apply_remote_settings();
@@ -660,12 +684,13 @@ unsafe extern "C" fn event_callback(
         _ => {}
     }));
     if result.is_err() {
-        log::error!(target: "axonkey::input", "macOS input callback panicked; restarting backend");
-        if let Ok(mut status) = context.shared.status.lock() {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            log::error!(target: "axonkey::input", "macOS input callback panicked; restarting backend");
+            let mut status = lock_or_recover(&context.shared.status);
             status.error = Some("macOS input callback failed unexpectedly".into());
             status.capture_active = false;
-        }
-        context.shared.restart.store(true, Ordering::Release);
+            context.shared.restart.store(true, Ordering::Release);
+        }));
     }
 }
 
@@ -680,24 +705,31 @@ unsafe extern "C" fn decode_report_callback(
     if context.is_null() || bytes.is_null() || output.is_null() {
         return usize::MAX;
     }
-    let context = &mut *(context.cast::<WorkerContext>());
-    context.decoded_usages = None;
     catch_unwind(AssertUnwindSafe(|| {
+        let context = &mut *(context.cast::<WorkerContext>());
+        context.decoded_usages = None;
         let Some(usages) = parse_hid_report(report_id, std::slice::from_raw_parts(bytes, length))
         else {
             return usize::MAX;
         };
-        if usages.len() > capacity {
-            return usize::MAX;
-        }
-        for (index, usage) in usages.iter().enumerate() {
-            let Some(source) = source_for_usage(*usage) else {
-                return usize::MAX;
+        let mut known_usages = HashSet::with_capacity(usages.len());
+        let mut count = 0usize;
+        for usage in usages {
+            let Some(source) = source_for_usage(usage) else {
+                log::debug!(
+                    target: "axonkey::input",
+                    "Skipping unregistered RC003 usage 0x{usage:04X} in report {report_id}"
+                );
+                continue;
             };
-            *output.add(index) = (u64::from(source.page) << 32) | u64::from(source.usage);
+            if count >= capacity {
+                return usize::MAX;
+            }
+            *output.add(count) = (u64::from(source.page) << 32) | u64::from(source.usage);
+            count += 1;
+            known_usages.insert(usage);
         }
-        let count = usages.len();
-        context.decoded_usages = Some(usages);
+        context.decoded_usages = Some(known_usages);
         count
     }))
     .unwrap_or(usize::MAX)
@@ -886,20 +918,34 @@ fn source_for_usage(usage: u16) -> Option<SourceKey> {
 }
 
 static MANAGED_HELD_KEYS: Mutex<Vec<MacKey>> = Mutex::new(Vec::new());
+static CHORD_HELD_MODIFIERS: OnceLock<Mutex<HashMap<MacKey, usize>>> = OnceLock::new();
+
+fn chord_held_modifiers() -> &'static Mutex<HashMap<MacKey, usize>> {
+    CHORD_HELD_MODIFIERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 #[cfg(test)]
 pub(super) static TEST_POSTED_KEYS: Mutex<Vec<(MacKey, bool, u64, bool)>> = Mutex::new(Vec::new());
 
 pub(super) fn managed_held_modifier_flags() -> u64 {
-    MANAGED_HELD_KEYS
-        .lock()
-        .unwrap()
+    lock_or_recover(&MANAGED_HELD_KEYS)
         .iter()
         .fold(0, |flags, key| flags | key.modifier_flag())
 }
 
+fn chord_held_modifier_flags() -> u64 {
+    lock_or_recover(chord_held_modifiers())
+        .iter()
+        .filter(|(_, count)| **count > 0)
+        .fold(0, |flags, (key, _)| flags | key.modifier_flag())
+}
+
+pub(super) fn active_held_modifier_flags() -> u64 {
+    managed_held_modifier_flags() | chord_held_modifier_flags()
+}
+
 fn managed_key_is_held(key: MacKey) -> bool {
-    MANAGED_HELD_KEYS.lock().unwrap().contains(&key)
+    lock_or_recover(&MANAGED_HELD_KEYS).contains(&key)
 }
 
 pub(super) fn managed_hold_chord(behavior: &NativeBehavior) -> Option<Vec<MacKey>> {
@@ -910,8 +956,8 @@ pub(super) fn post_managed_held_key(key: MacKey, down: bool) {
     if down && !managed_output_permitted() {
         return;
     }
-    let (should_post, flags) = {
-        let mut held = MANAGED_HELD_KEYS.lock().unwrap();
+    let (should_post, managed_flags) = {
+        let mut held = lock_or_recover(&MANAGED_HELD_KEYS);
         let should_post = if down {
             if held.contains(&key) {
                 false
@@ -924,13 +970,18 @@ pub(super) fn post_managed_held_key(key: MacKey, down: bool) {
             held.retain(|item| *item != key);
             held.len() != before
         };
-        let flags = held
+        let managed = held
             .iter()
             .fold(0, |flags, item| flags | item.modifier_flag());
-        (should_post, flags)
+        (should_post, managed)
     };
     if should_post {
-        post_key(key, down, flags, false);
+        post_key(
+            key,
+            down,
+            managed_flags | chord_held_modifier_flags(),
+            false,
+        );
     }
 }
 
@@ -947,14 +998,16 @@ fn managed_output_permitted() -> bool {
 
 #[cfg(test)]
 pub(super) fn clear_managed_held_keys_for_test() {
-    MANAGED_HELD_KEYS.lock().unwrap().clear();
-    TEST_POSTED_KEYS.lock().unwrap().clear();
+    lock_or_recover(&MANAGED_HELD_KEYS).clear();
+    lock_or_recover(chord_held_modifiers()).clear();
+    lock_or_recover(&TEST_POSTED_KEYS).clear();
 }
 
 struct PressedChord {
     keys: Vec<MacKey>,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn press_flags(keys: &[MacKey]) -> Vec<u64> {
     let mut flags = 0;
     keys.iter()
@@ -965,6 +1018,7 @@ fn press_flags(keys: &[MacKey]) -> Vec<u64> {
         .collect()
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn release_flags(keys: &[MacKey]) -> Vec<u64> {
     (0..keys.len())
         .rev()
@@ -979,43 +1033,94 @@ fn release_flags(keys: &[MacKey]) -> Vec<u64> {
 impl PressedChord {
     fn press(keys: &[MacKey]) -> Self {
         log::info!(target: "axonkey::input", "Mapped chord press: keys={keys:?}");
-        let base = managed_held_modifier_flags();
-        let active: Vec<MacKey> = keys
-            .iter()
-            .copied()
-            .filter(|key| !managed_key_is_held(*key))
-            .collect();
-        let flags = press_flags(&active);
-        let mut pressed = Vec::new();
-        for (key, flags) in active.iter().zip(flags) {
-            if post_key(*key, true, base | flags, false) {
-                pressed.push(*key);
+        let mut owned = Vec::new();
+        for &key in keys {
+            if managed_key_is_held(key) {
+                continue;
+            }
+            if key.modifier_flag() != 0 {
+                // Reference-count modifiers across concurrent chords so releasing one
+                // chord does not drop a modifier still held by another button.
+                let existing_chord_flags = {
+                    let mut counts = lock_or_recover(chord_held_modifiers());
+                    if let Some(count) = counts.get_mut(&key) {
+                        if *count > 0 {
+                            *count += 1;
+                            owned.push(key);
+                            continue;
+                        }
+                    }
+                    counts
+                        .iter()
+                        .filter(|(_, count)| **count > 0)
+                        .fold(0, |flags, (held, _)| flags | held.modifier_flag())
+                };
+                let flags =
+                    managed_held_modifier_flags() | existing_chord_flags | key.modifier_flag();
+                if post_key(key, true, flags, false) {
+                    *lock_or_recover(chord_held_modifiers())
+                        .entry(key)
+                        .or_insert(0) += 1;
+                    owned.push(key);
+                }
+            } else {
+                let flags = active_held_modifier_flags();
+                if post_key(key, true, flags, false) {
+                    owned.push(key);
+                }
             }
         }
-        Self { keys: pressed }
+        Self { keys: owned }
     }
 
     fn release(&mut self) {
-        log::info!(target: "axonkey::input", "Mapped chord release: keys={:?}", self.keys);
-        let base = managed_held_modifier_flags();
-        // Left/right modifiers share a flag; retain it until both sides are released.
-        for (key, flags) in self
-            .keys
-            .iter()
-            .copied()
-            .rev()
-            .zip(release_flags(&self.keys))
-        {
-            post_key(key, false, base | flags, false);
+        if self.keys.is_empty() {
+            return;
         }
-        self.keys.clear();
+        log::info!(target: "axonkey::input", "Mapped chord release: keys={:?}", self.keys);
+        // Release in reverse order (base keys first, modifiers last), retaining any
+        // modifier flag still owned by another held chord or managed hold.
+        for key in self.keys.drain(..).rev() {
+            if key.modifier_flag() != 0 {
+                let (should_post, remaining_chord_flags) = {
+                    let mut counts = lock_or_recover(chord_held_modifiers());
+                    let should_post = match counts.get_mut(&key) {
+                        Some(count) if *count > 1 => {
+                            *count -= 1;
+                            false
+                        }
+                        Some(_) => {
+                            counts.remove(&key);
+                            true
+                        }
+                        None => false,
+                    };
+                    let remaining = counts
+                        .iter()
+                        .filter(|(_, count)| **count > 0)
+                        .fold(0, |flags, (held, _)| flags | held.modifier_flag());
+                    (should_post, remaining)
+                };
+                if should_post {
+                    post_key(
+                        key,
+                        false,
+                        managed_held_modifier_flags() | remaining_chord_flags,
+                        false,
+                    );
+                }
+            } else {
+                let flags = active_held_modifier_flags();
+                post_key(key, false, flags, false);
+            }
+        }
     }
 
     fn repeat(&self) {
         let flags = self
             .keys
             .iter()
-            .fold(managed_held_modifier_flags(), |flags, key| {
+            .fold(active_held_modifier_flags(), |flags, key| {
                 flags | key.modifier_flag()
             });
         if let Some(key) = self
@@ -1034,13 +1139,16 @@ impl PressedChord {
     }
 }
 
+impl Drop for PressedChord {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 fn post_key(key: MacKey, down: bool, flags: u64, autorepeat: bool) -> bool {
     #[cfg(test)]
     let posted = {
-        TEST_POSTED_KEYS
-            .lock()
-            .unwrap()
-            .push((key, down, flags, autorepeat));
+        lock_or_recover(&TEST_POSTED_KEYS).push((key, down, flags, autorepeat));
         true
     };
     #[cfg(not(test))]
@@ -1060,7 +1168,7 @@ fn post_key(key: MacKey, down: bool, flags: u64, autorepeat: bool) -> bool {
 }
 
 fn tap_key(key: MacKey) {
-    let base = managed_held_modifier_flags();
+    let base = active_held_modifier_flags();
     post_key(key, true, base | key.modifier_flag(), false);
     post_key(key, false, base, false);
 }
@@ -1088,18 +1196,153 @@ struct ButtonState {
     pending_click: Option<PendingClick>,
 }
 
+struct ScheduledAction {
+    due_at: Instant,
+    behavior: NativeBehavior,
+}
+
 #[derive(Default)]
 struct MacInputState {
     active_usages: HashSet<u16>,
     button_states: HashMap<&'static str, ButtonState>,
     quick_mode: super::quick_mode::QuickMode,
     epoch: Option<Instant>,
+    scheduled_actions: Vec<ScheduledAction>,
 }
 
 impl MacInputState {
     fn elapsed_ms(&mut self, now: Instant) -> u64 {
         let base = *self.epoch.get_or_insert(now);
         now.saturating_duration_since(base).as_millis() as u64
+    }
+
+    fn schedule_remote_behaviors(
+        &mut self,
+        shared: &Shared,
+        behaviors: &[NativeBehavior],
+        now: Instant,
+    ) {
+        // Schedule Delay steps via timestamps so CFRunLoop never blocks in thread::sleep.
+        let mut due = now;
+        for behavior in behaviors.iter().filter(|b| b.enabled()) {
+            if self.scheduled_actions.len() >= MAX_SCHEDULED_ACTIONS {
+                break;
+            }
+            match behavior {
+                NativeBehavior::Delay { ms, .. } => {
+                    log_behavior(behavior);
+                    due += Duration::from_millis((*ms).min(300_000));
+                }
+                NativeBehavior::SwitchProfile { .. } => {
+                    self.scheduled_actions.push(ScheduledAction {
+                        due_at: due,
+                        behavior: behavior.clone(),
+                    });
+                    // Do not execute remaining actions from the previous profile.
+                    break;
+                }
+                _ => {
+                    self.scheduled_actions.push(ScheduledAction {
+                        due_at: due,
+                        behavior: behavior.clone(),
+                    });
+                }
+            }
+        }
+        self.drain_scheduled_actions(shared, now);
+    }
+
+    fn drain_scheduled_actions(&mut self, shared: &Shared, now: Instant) {
+        if self.scheduled_actions.is_empty() {
+            return;
+        }
+        if shared.stop.load(Ordering::Acquire)
+            || shared
+                .instance
+                .as_ref()
+                .is_some_and(|instance| !instance.is_current())
+        {
+            self.scheduled_actions.clear();
+            return;
+        }
+        let mut ready = Vec::new();
+        let mut pending = Vec::new();
+        for action in self.scheduled_actions.drain(..) {
+            if action.due_at <= now {
+                ready.push(action);
+            } else {
+                pending.push(action);
+            }
+        }
+        self.scheduled_actions = pending;
+        for action in ready {
+            if shared.stop.load(Ordering::Acquire)
+                || shared
+                    .instance
+                    .as_ref()
+                    .is_some_and(|instance| !instance.is_current())
+            {
+                self.scheduled_actions.clear();
+                break;
+            }
+            match &action.behavior {
+                NativeBehavior::SwitchProfile {
+                    direction, wrap, ..
+                } => {
+                    log_behavior(&action.behavior);
+                    if let Some(instance) = &shared.instance {
+                        (instance.switch_profile)(*direction, *wrap);
+                    } else {
+                        super::profile_switch::execute(
+                            super::profile_switch::DeviceId::Rc003,
+                            *direction,
+                            *wrap,
+                        );
+                    }
+                    // Cancel remaining delayed actions belonging to the old profile.
+                    self.scheduled_actions.clear();
+                    break;
+                }
+                behavior => {
+                    execute_single_behavior(behavior, 0, super::profile_switch::DeviceId::Rc003);
+                }
+            }
+        }
+    }
+
+    fn execute_click_or_original(
+        &mut self,
+        shared: &Shared,
+        behaviors: &[NativeBehavior],
+        original: Option<MacKey>,
+        now: Instant,
+    ) {
+        if has_enabled(behaviors) {
+            self.schedule_remote_behaviors(shared, behaviors, now);
+        } else if let Some(original) = original {
+            tap_key(original);
+        }
+    }
+
+    fn release_hardware_mapped_chords(&mut self, hardware_usages: &HashSet<u16>) {
+        for &usage in hardware_usages {
+            let Some(source) = source_for_usage(usage) else {
+                continue;
+            };
+            if let Some(state) = self.button_states.get_mut(source.id) {
+                if let Some(mut press) = state.pressed.take() {
+                    if !press.held_outputs.is_empty() {
+                        press.held_outputs.release();
+                    }
+                    if press.passthrough {
+                        if let Some(original) = press.original {
+                            post_key(original, false, 0, false);
+                        }
+                    }
+                }
+                state.pending_click = None;
+            }
+        }
     }
 
     fn try_enter_quick_mode(
@@ -1135,6 +1378,7 @@ impl MacInputState {
         executions: Vec<super::managed::gesture::Execution>,
         fallback_button: &'static str,
         down: bool,
+        now: Instant,
     ) {
         for exec in executions {
             let button = source_keys()
@@ -1145,7 +1389,7 @@ impl MacInputState {
                 continue;
             }
             record_remote_trigger(shared, &exec.input, &exec.behaviors, &exec.sources);
-            execute_remote_behaviors(shared, &exec.behaviors);
+            self.schedule_remote_behaviors(shared, &exec.behaviors, now);
         }
     }
 
@@ -1168,11 +1412,7 @@ impl MacInputState {
         self.active_usages = usages;
         let now = Instant::now();
         let now_ms = self.elapsed_ms(now);
-        let settings = shared
-            .settings
-            .read()
-            .map(|settings| settings.clone())
-            .unwrap_or_default();
+        let settings = Arc::clone(&read_or_recover(&shared.settings));
 
         for usage in pressed {
             if let Some(source) = source_for_usage(usage) {
@@ -1185,7 +1425,7 @@ impl MacInputState {
                         | super::quick_mode::Intercept::Exited => continue,
                         super::quick_mode::Intercept::Execute(execs) => {
                             self.execute_quick_executions(
-                                shared, &settings, execs, source.id, true,
+                                shared, &settings, execs, source.id, true, now,
                             );
                             continue;
                         }
@@ -1202,19 +1442,17 @@ impl MacInputState {
                         .is_none_or(RemoteInstance::is_current)
                 {
                     // Hardware modifier remaps bypass synthetic output entirely.
-                    if let Ok(settings) = shared.settings.read() {
-                        if let Some(triggers) = settings
-                            .behaviors
-                            .get(source.id)
-                            .filter(|_| settings.enabled)
-                        {
-                            let key = shared
-                                .instance
-                                .as_ref()
-                                .map(|instance| format!("{}:{}", instance.id, source.id))
-                                .unwrap_or_else(|| source.id.to_owned());
-                            crate::library_usage::record_trigger(&key, &triggers.click_sources);
-                        }
+                    if let Some(triggers) = settings
+                        .behaviors
+                        .get(source.id)
+                        .filter(|_| settings.enabled)
+                    {
+                        let key = shared
+                            .instance
+                            .as_ref()
+                            .map(|instance| format!("{}:{}", instance.id, source.id))
+                            .unwrap_or_else(|| source.id.to_owned());
+                        crate::library_usage::record_trigger(&key, &triggers.click_sources);
                     }
                 }
             }
@@ -1230,13 +1468,18 @@ impl MacInputState {
                         | super::quick_mode::Intercept::Exited => continue,
                         super::quick_mode::Intercept::Execute(execs) => {
                             self.execute_quick_executions(
-                                shared, &settings, execs, source.id, false,
+                                shared, &settings, execs, source.id, false, now,
                             );
                             continue;
                         }
                     }
                 }
-                if !hardware_modifier_mappings_active
+                let has_software_press = self
+                    .button_states
+                    .get(source.id)
+                    .is_some_and(|state| state.pressed.is_some());
+                if has_software_press
+                    || !hardware_modifier_mappings_active
                     || !hardware_modifier_mapping_usages.contains(&usage)
                 {
                     self.release_source(shared, source);
@@ -1246,16 +1489,12 @@ impl MacInputState {
     }
 
     fn press_source(&mut self, shared: &Shared, source: SourceKey) {
-        let settings = shared
-            .settings
-            .read()
-            .map(|settings| settings.clone())
-            .unwrap_or_default();
+        let settings = Arc::clone(&read_or_recover(&shared.settings));
+        let default_triggers = TriggerBehaviors::default();
         let triggers = settings
             .behaviors
             .get(source.id)
-            .cloned()
-            .unwrap_or_default();
+            .unwrap_or(&default_triggers);
         let state = self.button_states.entry(source.id).or_default();
         if state.pressed.is_some() {
             log::warn!(target: "axonkey::input", "RC003 duplicate down ignored: button={}", source.id);
@@ -1263,11 +1502,15 @@ impl MacInputState {
         }
         let now = Instant::now();
         let pending_due = self.button_states.get_mut(source.id).and_then(|state| {
-            state
+            if state
                 .pending_click
                 .as_ref()
                 .is_some_and(|pending| now >= pending.due_at)
-                .then(|| state.pending_click.take().unwrap())
+            {
+                state.pending_click.take()
+            } else {
+                None
+            }
         });
         if let Some(pending) = pending_due {
             log::info!(target: "axonkey::input", "RC003 gesture: button={}, trigger=click, origin=next_press", source.id);
@@ -1275,10 +1518,10 @@ impl MacInputState {
                 return;
             }
             record_remote_trigger(shared, source.id, &triggers.click, &triggers.click_sources);
-            execute_click_or_original(shared, &triggers.click, pending.original);
+            self.execute_click_or_original(shared, &triggers.click, pending.original, now);
         }
         let state = self.button_states.entry(source.id).or_default();
-        if !settings.enabled || !has_custom_behavior(&triggers) {
+        if !settings.enabled || !has_custom_behavior(triggers) {
             log::info!(target: "axonkey::input", "RC003 passthrough: button={}, mapping_enabled={}", source.id, settings.enabled);
             if source.preserve_original {
                 post_key(source.original, true, 0, false);
@@ -1297,12 +1540,12 @@ impl MacInputState {
             return;
         }
 
-        let click_repeat = repeatable_click(&triggers);
+        let click_repeat = repeatable_click(triggers);
         if let Some(action) = click_repeat {
             record_remote_trigger(shared, source.id, &triggers.click, &triggers.click_sources);
             execute_repeatable_click(action);
         }
-        let held_outputs = continuous_click_chord(&triggers)
+        let held_outputs = continuous_click_chord(triggers)
             .map(|keys| {
                 log::info!(target: "axonkey::input", "Mapped hold: button={}", source.id);
                 for behavior in triggers.click.iter().filter(|behavior| behavior.enabled()) {
@@ -1331,16 +1574,12 @@ impl MacInputState {
     }
 
     fn release_source(&mut self, shared: &Shared, source: SourceKey) {
-        let settings = shared
-            .settings
-            .read()
-            .map(|settings| settings.clone())
-            .unwrap_or_default();
+        let settings = Arc::clone(&read_or_recover(&shared.settings));
+        let default_triggers = TriggerBehaviors::default();
         let triggers = settings
             .behaviors
             .get(source.id)
-            .cloned()
-            .unwrap_or_default();
+            .unwrap_or(&default_triggers);
         let Some(state) = self.button_states.get_mut(source.id) else {
             log::warn!(target: "axonkey::input", "RC003 unmatched key-up ignored: button={}", source.id);
             return;
@@ -1349,25 +1588,31 @@ impl MacInputState {
             log::warn!(target: "axonkey::input", "RC003 unmatched key-up ignored: button={}", source.id);
             return;
         };
+        let now = Instant::now();
         log::info!(target: "axonkey::input", "RC003 release handling: button={}, held_ms={}, held_outputs={}, passthrough={}, long_fired={}", source.id, press.started_at.elapsed().as_millis(), press.held_outputs.keys.len(), press.passthrough, press.long_fired);
         if press.click_repeat.is_some() {
+            state.pending_click = None;
             return;
         }
         if !press.held_outputs.is_empty() {
             press.held_outputs.release();
+            state.pending_click = None;
             return;
         }
         if press.passthrough {
             if let Some(original) = press.original {
                 post_key(original, false, 0, false);
             }
+            state.pending_click = None;
             return;
         }
         if press.long_fired {
+            state.pending_click = None;
             return;
         }
         let long_enabled = has_enabled(&triggers.long_press);
         if long_enabled && press.started_at.elapsed() >= Duration::from_millis(LONG_PRESS_MS) {
+            state.pending_click = None;
             log::info!(target: "axonkey::input", "RC003 gesture: button={}, trigger=long_press, origin=key_up", source.id);
             if self.try_enter_quick_mode(shared, &settings, source.id, &triggers.long_press, false)
             {
@@ -1379,13 +1624,7 @@ impl MacInputState {
                 &triggers.long_press,
                 &triggers.long_press_sources,
             );
-            execute_remote_behaviors(shared, &triggers.long_press);
-            return;
-        }
-        if !long_enabled && press.started_at.elapsed() >= Duration::from_millis(LONG_PRESS_MS) {
-            if let Some(original) = press.original {
-                tap_key(original);
-            }
+            self.schedule_remote_behaviors(shared, &triggers.long_press, now);
             return;
         }
         if has_enabled(&triggers.double_click) {
@@ -1411,42 +1650,43 @@ impl MacInputState {
                     &triggers.double_click,
                     &triggers.double_click_sources,
                 );
-                execute_remote_behaviors(shared, &triggers.double_click);
+                self.schedule_remote_behaviors(shared, &triggers.double_click, now);
             } else {
                 log::info!(target: "axonkey::input", "RC003 click pending: button={}", source.id);
                 if let Some(state) = self.button_states.get_mut(source.id) {
                     state.pending_click = Some(PendingClick {
-                        due_at: Instant::now() + Duration::from_millis(DOUBLE_CLICK_MS),
+                        due_at: now + Duration::from_millis(DOUBLE_CLICK_MS),
                         original: press.original,
                     });
                 }
             }
         } else {
+            state.pending_click = None;
             log::info!(target: "axonkey::input", "RC003 gesture: button={}, trigger=click", source.id);
             if self.try_enter_quick_mode(shared, &settings, source.id, &triggers.click, false) {
                 return;
             }
             record_remote_trigger(shared, source.id, &triggers.click, &triggers.click_sources);
-            execute_click_or_original(shared, &triggers.click, press.original);
+            self.execute_click_or_original(shared, &triggers.click, press.original, now);
         }
     }
 
     fn process_timers(&mut self, shared: &Shared) {
-        let settings = shared
-            .settings
-            .read()
-            .map(|settings| settings.clone())
-            .unwrap_or_default();
+        let settings = Arc::clone(&read_or_recover(&shared.settings));
         if !settings.enabled {
             self.release_all();
             return;
         }
         let now = Instant::now();
+        self.drain_scheduled_actions(shared, now);
         let now_ms = self.elapsed_ms(now);
         if let Some(execs) = self.quick_mode.tick(now_ms) {
-            self.execute_quick_executions(shared, &settings, execs, "power", false);
+            self.execute_quick_executions(shared, &settings, execs, "power", false, now);
         }
+        let default_triggers = TriggerBehaviors::default();
         let mut deferred_quick: Vec<(&'static str, Vec<NativeBehavior>, bool)> = Vec::new();
+        let mut deferred_behaviors: Vec<Vec<NativeBehavior>> = Vec::new();
+        let mut deferred_clicks: Vec<(Vec<NativeBehavior>, Option<MacKey>)> = Vec::new();
         for source in source_keys().iter().copied() {
             let Some(state) = self.button_states.get_mut(source.id) else {
                 continue;
@@ -1454,11 +1694,10 @@ impl MacInputState {
             let triggers = settings
                 .behaviors
                 .get(source.id)
-                .cloned()
-                .unwrap_or_default();
+                .unwrap_or(&default_triggers);
             if let Some(press) = state.pressed.as_mut() {
                 if let Some(action) = press.click_repeat {
-                    if repeatable_click(&triggers) != Some(action) {
+                    if repeatable_click(triggers) != Some(action) {
                         // Consume the old gesture when its mapping changes during a hold.
                         press.click_repeat = None;
                         press.long_fired = true;
@@ -1477,43 +1716,34 @@ impl MacInputState {
                     && !press.long_fired
                     && !press.passthrough
                     && reached_long_press
+                    && has_enabled(&triggers.long_press)
                 {
-                    if has_enabled(&triggers.long_press) {
-                        log::info!(target: "axonkey::input", "RC003 gesture: button={}, trigger=long_press, origin=timer", source.id);
-                        if super::quick_mode::find_overlay_trigger(&triggers.long_press).is_some() {
-                            press.long_fired = true;
-                            deferred_quick.push((source.id, triggers.long_press.clone(), true));
-                        } else {
-                            record_remote_trigger(
-                                shared,
-                                source.id,
-                                &triggers.long_press,
-                                &triggers.long_press_sources,
-                            );
-                            execute_remote_behaviors(shared, &triggers.long_press);
-                            press.long_fired = true;
-                            press.long_repeat_due_at =
-                                Some(now + Duration::from_millis(LONG_PRESS_REPEAT_INITIAL_MS));
-                        }
+                    log::info!(target: "axonkey::input", "RC003 gesture: button={}, trigger=long_press, origin=timer", source.id);
+                    if super::quick_mode::find_overlay_trigger(&triggers.long_press).is_some() {
+                        press.long_fired = true;
+                        deferred_quick.push((source.id, triggers.long_press.clone(), true));
                     } else {
-                        log::info!(target: "axonkey::input", "RC003 long-press passthrough: button={}", source.id);
-                        if let Some(original) = press.original {
-                            post_key(original, true, 0, false);
-                        }
-                        press.passthrough = true;
-                        press.next_repeat_at =
-                            now + Duration::from_millis(press.repeat_interval_ms);
+                        record_remote_trigger(
+                            shared,
+                            source.id,
+                            &triggers.long_press,
+                            &triggers.long_press_sources,
+                        );
+                        deferred_behaviors.push(triggers.long_press.clone());
+                        press.long_fired = true;
+                        press.long_repeat_due_at =
+                            Some(now + Duration::from_millis(LONG_PRESS_REPEAT_INITIAL_MS));
                     }
                     state.pending_click = None;
                 }
                 if let Some(due_at) = press.long_repeat_due_at {
                     if !has_enabled(&triggers.long_press)
-                        || super::quick_mode::find_overlay_trigger(&triggers.long_press).is_some()
+                        || !is_long_press_repeatable(&triggers.long_press)
                     {
                         press.long_repeat_due_at = None;
                     } else if now >= due_at {
                         log::info!(target: "axonkey::input", "RC003 repeat: button={}, trigger=long_press, origin=timer, held_ms={}", source.id, now.duration_since(press.started_at).as_millis());
-                        execute_remote_behaviors(shared, &triggers.long_press);
+                        deferred_behaviors.push(triggers.long_press.clone());
                         press.long_repeat_due_at =
                             Some(now + Duration::from_millis(LONG_PRESS_REPEAT_INTERVAL_MS));
                     }
@@ -1534,19 +1764,26 @@ impl MacInputState {
             }
             if pending_click_is_due(state, now) {
                 log::info!(target: "axonkey::input", "RC003 gesture: button={}, trigger=click, origin=timer", source.id);
-                let pending = state.pending_click.take().unwrap();
-                if super::quick_mode::find_overlay_trigger(&triggers.click).is_some() {
-                    deferred_quick.push((source.id, triggers.click.clone(), false));
-                } else {
-                    record_remote_trigger(
-                        shared,
-                        source.id,
-                        &triggers.click,
-                        &triggers.click_sources,
-                    );
-                    execute_click_or_original(shared, &triggers.click, pending.original);
+                if let Some(pending) = state.pending_click.take() {
+                    if super::quick_mode::find_overlay_trigger(&triggers.click).is_some() {
+                        deferred_quick.push((source.id, triggers.click.clone(), false));
+                    } else {
+                        record_remote_trigger(
+                            shared,
+                            source.id,
+                            &triggers.click,
+                            &triggers.click_sources,
+                        );
+                        deferred_clicks.push((triggers.click.clone(), pending.original));
+                    }
                 }
             }
+        }
+        for behaviors in deferred_behaviors {
+            self.schedule_remote_behaviors(shared, &behaviors, now);
+        }
+        for (behaviors, original) in deferred_clicks {
+            self.execute_click_or_original(shared, &behaviors, original, now);
         }
         for (button, behaviors, still_down) in deferred_quick {
             let _ = self.try_enter_quick_mode(shared, &settings, button, &behaviors, still_down);
@@ -1560,6 +1797,7 @@ impl MacInputState {
 
     fn cancel_gestures(&mut self) {
         self.quick_mode.reset();
+        self.scheduled_actions.clear();
         for (button, state) in self.button_states.iter_mut() {
             if let Some(mut press) = state.pressed.take() {
                 log::info!(target: "axonkey::input", "Mapped forced release: button={button}, held_ms={}, held_outputs={}, passthrough={}", press.started_at.elapsed().as_millis(), press.held_outputs.keys.len(), press.passthrough);
@@ -1585,11 +1823,7 @@ struct RemoteKeyEvent {
 }
 
 fn emit_remote_key_event(shared: &Shared, button: &'static str, pressed: bool) {
-    let app = shared
-        .event_app
-        .read()
-        .ok()
-        .and_then(|event_app| event_app.clone());
+    let app = read_or_recover(&shared.event_app).clone();
     if let Some(app) = app {
         let _ = app.emit("axonkey-remote-key", RemoteKeyEvent { button, pressed });
     }
@@ -1625,6 +1859,35 @@ fn parse_hid_report(report_id: u32, report: &[u8]) -> Option<HashSet<u16>> {
 
 fn has_enabled(behaviors: &[NativeBehavior]) -> bool {
     behaviors.iter().any(NativeBehavior::enabled)
+}
+
+fn is_long_press_repeatable(behaviors: &[NativeBehavior]) -> bool {
+    let mut has_action = false;
+    for behavior in behaviors.iter().filter(|behavior| behavior.enabled()) {
+        match behavior {
+            NativeBehavior::Key { .. }
+            | NativeBehavior::Shortcut { .. }
+            | NativeBehavior::Mouse { .. }
+            | NativeBehavior::Wheel { .. }
+            | NativeBehavior::CursorMove { .. } => {
+                has_action = true;
+            }
+            NativeBehavior::Delay { .. } => {}
+            NativeBehavior::RunCommand { .. }
+            | NativeBehavior::OpenApp { .. }
+            | NativeBehavior::OpenPath { .. }
+            | NativeBehavior::OpenWebsite { .. }
+            | NativeBehavior::HttpRequest { .. }
+            | NativeBehavior::TypeText { .. }
+            | NativeBehavior::CopyText { .. }
+            | NativeBehavior::Paste { .. }
+            | NativeBehavior::SwitchProfile { .. }
+            | NativeBehavior::QuickOverlay { .. }
+            | NativeBehavior::ClipboardOverlay { .. }
+            | NativeBehavior::Disabled { .. } => return false,
+        }
+    }
+    has_action
 }
 
 fn has_custom_behavior(triggers: &TriggerBehaviors) -> bool {
@@ -1808,16 +2071,20 @@ fn record_remote_trigger(
     behaviors: &[NativeBehavior],
     sources: &[String],
 ) {
+    let accessibility_allowed = match shared.status.try_lock() {
+        Ok(status) => status.accessibility_granted != Some(false),
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+            poisoned.into_inner().accessibility_granted != Some(false)
+        }
+        Err(std::sync::TryLockError::WouldBlock) => false,
+    };
     // A fresh AX permission query can delay key repeat; telemetry uses the cached result.
     if !shared.stop.load(Ordering::Acquire)
         && shared
             .instance
             .as_ref()
             .is_none_or(RemoteInstance::is_current)
-        && shared
-            .status
-            .try_lock()
-            .is_ok_and(|status| status.accessibility_granted != Some(false))
+        && accessibility_allowed
         && behaviors.iter().any(|behavior| {
             behavior.enabled() && !matches!(behavior, NativeBehavior::Disabled { .. })
         })
@@ -1831,47 +2098,6 @@ fn record_remote_trigger(
     }
 }
 
-fn execute_remote_behaviors(shared: &Shared, behaviors: &[NativeBehavior]) {
-    let Some(instance) = &shared.instance else {
-        return execute_behaviors(behaviors);
-    };
-    for behavior in behaviors.iter().filter(|b| b.enabled()) {
-        if shared.stop.load(Ordering::Acquire) || !instance.is_current() {
-            break;
-        }
-        match behavior {
-            NativeBehavior::SwitchProfile {
-                direction, wrap, ..
-            } => {
-                (instance.switch_profile)(*direction, *wrap);
-                break;
-            }
-            NativeBehavior::Delay { ms, .. } => {
-                let until = Instant::now() + Duration::from_millis((*ms).min(300_000));
-                while Instant::now() < until
-                    && !shared.stop.load(Ordering::Acquire)
-                    && instance.is_current()
-                {
-                    thread::sleep(Duration::from_millis(10));
-                }
-            }
-            _ => execute_behaviors(std::slice::from_ref(behavior)),
-        }
-    }
-}
-
-fn execute_click_or_original(
-    shared: &Shared,
-    behaviors: &[NativeBehavior],
-    original: Option<MacKey>,
-) {
-    if has_enabled(behaviors) {
-        execute_remote_behaviors(shared, behaviors);
-    } else if let Some(original) = original {
-        tap_key(original);
-    }
-}
-
 pub(super) fn execute_mouse_behavior(behavior: &NativeBehavior, hold_ms: u64) {
     execute_behaviors_with_hold(
         std::slice::from_ref(behavior),
@@ -1880,8 +2106,97 @@ pub(super) fn execute_mouse_behavior(behavior: &NativeBehavior, hold_ms: u64) {
     );
 }
 
+#[allow(dead_code)]
+pub(super) fn execute_quick_overlay_behavior(
+    behavior: &NativeBehavior,
+    hold_ms: u64,
+    device_id: super::profile_switch::DeviceId,
+) {
+    execute_behaviors_with_hold(std::slice::from_ref(behavior), hold_ms, device_id);
+}
+
 pub(super) fn execute_behaviors(behaviors: &[NativeBehavior]) {
-    execute_behaviors_with_hold(behaviors, 0, super::profile_switch::DeviceId::Rc003);
+    execute_behaviors_with_hold(
+        behaviors,
+        DEFAULT_KEY_HOLD_MS,
+        super::profile_switch::DeviceId::Rc003,
+    );
+}
+
+fn execute_single_behavior(
+    behavior: &NativeBehavior,
+    hold_ms: u64,
+    device_id: super::profile_switch::DeviceId,
+) -> bool {
+    log_behavior(behavior);
+    match behavior {
+        NativeBehavior::Key { .. } | NativeBehavior::Shortcut { .. } => {
+            if let Some(keys) = behavior_chord(behavior) {
+                let mut pressed = PressedChord::press(&keys);
+                if hold_ms > 0 && !pressed.is_empty() {
+                    thread::sleep(Duration::from_millis(hold_ms.min(1000)));
+                }
+                pressed.release();
+            }
+        }
+        NativeBehavior::Paste { text, .. } => {
+            let _ = super::text_output::paste_with(text, || {
+                if let Some(keys) = behavior_chord(&NativeBehavior::Shortcut {
+                    enabled: true,
+                    keys: vec!["Win".into(), "V".into()],
+                }) {
+                    PressedChord::press(&keys).release();
+                }
+            });
+        }
+        NativeBehavior::TypeText { text, .. } => {
+            let utf16 = text.encode_utf16().collect::<Vec<_>>();
+            if !utf16.is_empty() {
+                let posted = unsafe { axonkey_macos_post_text(utf16.as_ptr(), utf16.len()) };
+                log::info!(target: "axonkey::input", "Mapped text input output: utf16_units={}, posted={posted}", utf16.len());
+                if !posted {
+                    log::warn!(target: "axonkey::input", "Mapped text input injection failed");
+                }
+            }
+        }
+        NativeBehavior::CopyText { text, .. } => super::text_output::copy_text(text),
+        NativeBehavior::Delay { ms, .. } => {
+            thread::sleep(Duration::from_millis((*ms).min(300_000)));
+        }
+        NativeBehavior::SwitchProfile {
+            direction, wrap, ..
+        } => {
+            super::profile_switch::execute(device_id, *direction, *wrap);
+            return true;
+        }
+        NativeBehavior::QuickOverlay { .. }
+        | NativeBehavior::ClipboardOverlay { .. }
+        | NativeBehavior::Disabled { .. } => {}
+        NativeBehavior::OpenPath { .. }
+        | NativeBehavior::OpenApp { .. }
+        | NativeBehavior::OpenWebsite { .. }
+        | NativeBehavior::RunCommand { .. }
+        | NativeBehavior::HttpRequest { .. } => super::launch::execute(behavior),
+        NativeBehavior::Wheel { direction, .. } => post_wheel(*direction),
+        NativeBehavior::CursorMove {
+            direction,
+            distance,
+            ..
+        } => post_cursor_move(*direction, *distance),
+        NativeBehavior::Mouse { button, .. } => {
+            let code = match button {
+                MouseButton::Left => 0,
+                MouseButton::Right => 1,
+                MouseButton::Middle => 2,
+                MouseButton::Back => 3,
+                MouseButton::Forward => 4,
+            };
+            if !unsafe { axonkey_macos_post_mouse_click(code) } {
+                log::warn!(target: "axonkey::input", "Mouse button injection failed: {button:?}");
+            }
+        }
+    }
+    false
 }
 
 fn execute_behaviors_with_hold(
@@ -1890,68 +2205,8 @@ fn execute_behaviors_with_hold(
     device_id: super::profile_switch::DeviceId,
 ) {
     for behavior in behaviors.iter().filter(|behavior| behavior.enabled()) {
-        log_behavior(behavior);
-        match behavior {
-            NativeBehavior::Key { .. } | NativeBehavior::Shortcut { .. } => {
-                if let Some(keys) = behavior_chord(behavior) {
-                    let mut pressed = PressedChord::press(&keys);
-                    if hold_ms > 0 && !pressed.is_empty() {
-                        thread::sleep(Duration::from_millis(hold_ms.min(1000)));
-                    }
-                    pressed.release();
-                }
-            }
-            NativeBehavior::Paste { text, .. } => super::text_output::paste_with(text, || {
-                let keys = behavior_chord(&NativeBehavior::Shortcut {
-                    enabled: true,
-                    keys: vec!["Win".into(), "V".into()],
-                })
-                .unwrap();
-                PressedChord::press(&keys).release();
-            }),
-            NativeBehavior::TypeText { text, .. } => {
-                let utf16 = text.encode_utf16().collect::<Vec<_>>();
-                if !utf16.is_empty() {
-                    let posted = unsafe { axonkey_macos_post_text(utf16.as_ptr(), utf16.len()) };
-                    log::info!(target: "axonkey::input", "Mapped text input output: utf16_units={}, posted={posted}", utf16.len());
-                    if !posted {
-                        log::warn!(target: "axonkey::input", "Mapped text input injection failed");
-                    }
-                }
-            }
-            NativeBehavior::CopyText { text, .. } => super::text_output::copy_text(text),
-            NativeBehavior::Delay { ms, .. } => {
-                thread::sleep(Duration::from_millis((*ms).min(300_000)))
-            }
-            NativeBehavior::SwitchProfile {
-                direction, wrap, ..
-            } => super::profile_switch::execute(device_id, *direction, *wrap),
-            NativeBehavior::QuickOverlay { .. }
-            | NativeBehavior::ClipboardOverlay { .. }
-            | NativeBehavior::Disabled { .. } => {}
-            NativeBehavior::OpenPath { .. }
-            | NativeBehavior::OpenApp { .. }
-            | NativeBehavior::OpenWebsite { .. }
-            | NativeBehavior::RunCommand { .. }
-            | NativeBehavior::HttpRequest { .. } => super::launch::execute(behavior),
-            NativeBehavior::Wheel { direction, .. } => post_wheel(*direction),
-            NativeBehavior::CursorMove {
-                direction,
-                distance,
-                ..
-            } => post_cursor_move(*direction, *distance),
-            NativeBehavior::Mouse { button, .. } => {
-                let code = match button {
-                    MouseButton::Left => 0,
-                    MouseButton::Right => 1,
-                    MouseButton::Middle => 2,
-                    MouseButton::Back => 3,
-                    MouseButton::Forward => 4,
-                };
-                if !unsafe { axonkey_macos_post_mouse_click(code) } {
-                    log::warn!(target: "axonkey::input", "Mouse button injection failed: {button:?}");
-                }
-            }
+        if execute_single_behavior(behavior, hold_ms, device_id) {
+            break;
         }
     }
 }
@@ -2288,7 +2543,7 @@ mod tests {
         .unwrap();
         assert!(hardware_action_usages(&hardware_capture_mappings(&settings)).contains(&0x3e));
         let shared = Arc::new(Shared {
-            settings: RwLock::new(settings),
+            settings: RwLock::new(Arc::new(settings)),
             status: Mutex::new(InputServiceStatus::default()),
             event_app: RwLock::new(None),
             stop: AtomicBool::new(false),
@@ -2375,7 +2630,7 @@ mod tests {
             shared: shared.clone(),
             worker: Mutex::new(None),
         };
-        let mut updated = shared.settings.read().unwrap().clone();
+        let mut updated = (**shared.settings.read().unwrap()).clone();
         updated.behaviors.insert(
             "up".into(),
             serde_json::from_value(serde_json::json!({
@@ -2442,7 +2697,7 @@ mod tests {
         .unwrap();
         let service = InputService {
             shared: Arc::new(Shared {
-                settings: RwLock::new(settings.clone()),
+                settings: RwLock::new(Arc::new(settings.clone())),
                 status: Mutex::new(InputServiceStatus::default()),
                 event_app: RwLock::new(None),
                 stop: AtomicBool::new(false),
@@ -2579,7 +2834,7 @@ mod tests {
             }))
             .unwrap();
             let shared = Shared {
-                settings: RwLock::new(settings.clone()),
+                settings: RwLock::new(Arc::new(settings.clone())),
                 status: Mutex::new(InputServiceStatus::default()),
                 event_app: RwLock::new(None),
                 stop: AtomicBool::new(false),
@@ -2612,7 +2867,9 @@ mod tests {
             TEST_WHEELS.with(|events| assert_eq!(events.borrow().len(), 2));
 
             state.press_source(&shared, source);
-            shared.settings.write().unwrap().behaviors.clear();
+            Arc::make_mut(&mut *shared.settings.write().unwrap())
+                .behaviors
+                .clear();
             state.process_timers(&shared);
             let press = state.button_states["up"].pressed.as_ref().unwrap();
             assert!(press.click_repeat.is_none());
@@ -2621,9 +2878,9 @@ mod tests {
             state.release_source(&shared, source);
             TEST_WHEELS.with(|events| assert_eq!(events.borrow().len(), 3));
 
-            *shared.settings.write().unwrap() = settings;
+            *shared.settings.write().unwrap() = Arc::new(settings);
             state.press_source(&shared, source);
-            shared.settings.write().unwrap().enabled = false;
+            Arc::make_mut(&mut *shared.settings.write().unwrap()).enabled = false;
             state.process_timers(&shared);
             assert!(state.button_states["up"].pressed.is_none());
             assert!(state.button_states["up"].pending_click.is_none());
@@ -2645,7 +2902,7 @@ mod tests {
             }))
             .unwrap();
             let shared = Shared {
-                settings: RwLock::new(settings.clone()),
+                settings: RwLock::new(Arc::new(settings.clone())),
                 status: Mutex::new(InputServiceStatus::default()),
                 event_app: RwLock::new(None),
                 stop: AtomicBool::new(false),
@@ -2678,7 +2935,9 @@ mod tests {
             TEST_MOVES.with(|events| assert_eq!(events.borrow().len(), 2));
 
             state.press_source(&shared, source);
-            shared.settings.write().unwrap().behaviors.clear();
+            Arc::make_mut(&mut *shared.settings.write().unwrap())
+                .behaviors
+                .clear();
             state.process_timers(&shared);
             let press = state.button_states["up"].pressed.as_ref().unwrap();
             assert!(press.click_repeat.is_none());
@@ -2687,9 +2946,9 @@ mod tests {
             state.release_source(&shared, source);
             TEST_MOVES.with(|events| assert_eq!(events.borrow().len(), 3));
 
-            *shared.settings.write().unwrap() = settings;
+            *shared.settings.write().unwrap() = Arc::new(settings);
             state.press_source(&shared, source);
-            shared.settings.write().unwrap().enabled = false;
+            Arc::make_mut(&mut *shared.settings.write().unwrap()).enabled = false;
             state.process_timers(&shared);
             assert!(state.button_states["up"].pressed.is_none());
             assert!(state.button_states["up"].pending_click.is_none());
@@ -2709,7 +2968,7 @@ mod tests {
         }))
         .unwrap();
         let shared = Shared {
-            settings: RwLock::new(settings),
+            settings: RwLock::new(Arc::new(settings)),
             status: Mutex::new(InputServiceStatus::default()),
             event_app: RwLock::new(None),
             stop: AtomicBool::new(false),
@@ -3010,7 +3269,7 @@ mod tests {
         let hardware_actions = hardware_action_usages(&mappings);
         assert_eq!(hardware_actions, HashSet::from([0x3e]));
         let shared = Shared {
-            settings: RwLock::new(settings.clone()),
+            settings: RwLock::new(Arc::new(settings.clone())),
             status: Mutex::new(InputServiceStatus::default()),
             event_app: RwLock::new(None),
             stop: AtomicBool::new(false),
@@ -3236,7 +3495,7 @@ mod tests {
     #[test]
     fn modifier_mapping_retry_updates_routing_and_clears_only_its_error() {
         let shared = Arc::new(Shared {
-            settings: RwLock::new(NativeSettings::default()),
+            settings: RwLock::new(Arc::new(NativeSettings::default())),
             status: Mutex::new(InputServiceStatus {
                 backend_ready: true,
                 device_connected: true,

@@ -21,6 +21,18 @@ pub(crate) struct RemoteOutput {
     repeat_due: Option<Instant>,
 }
 
+fn requires_accessibility(output: &Output<MacKey>) -> bool {
+    matches!(
+        output,
+        Output::Key(_, true)
+            | Output::CursorMove(..)
+            | Output::MouseClick(..)
+            | Output::Wheel(..)
+            | Output::TypeText(..)
+            | Output::Paste(..)
+    )
+}
+
 impl RemoteOutput {
     pub(crate) fn emit(
         &mut self,
@@ -28,8 +40,10 @@ impl RemoteOutput {
         instance_id: &str,
         switch: &dyn Fn(ProfileDirection, bool),
     ) {
-        // Always allow releases after permission loss so local state is cleared.
-        if !matches!(output, Output::Key(_, false)) && !InputService::accessibility_granted() {
+        // Gate only synthetic input injection on Accessibility; non-injection actions
+        // (SwitchProfile, CopyText, RunCommand, HttpRequest, etc.) and key releases
+        // always run.
+        if requires_accessibility(&output) && !managed_output_permitted() {
             return;
         }
         let behavior = match output {
@@ -39,25 +53,34 @@ impl RemoteOutput {
             }
             Output::Key(key, down) => {
                 if down {
-                    if !self.held.contains(&key) {
-                        self.held.push(key);
-                    }
-                    if key.modifier_flag() == 0 {
-                        self.repeat_due = Some(Instant::now() + Duration::from_millis(400));
+                    let flags = self
+                        .held
+                        .iter()
+                        .fold(active_held_modifier_flags(), |flags, held| {
+                            flags | held.modifier_flag()
+                        })
+                        | key.modifier_flag();
+                    if post_key(key, true, flags, false) {
+                        if !self.held.contains(&key) {
+                            self.held.push(key);
+                        }
+                        if key.modifier_flag() == 0 {
+                            self.repeat_due = Some(Instant::now() + Duration::from_millis(400));
+                        }
                     }
                 } else {
                     self.held.retain(|held| *held != key);
                     if !self.held.iter().any(|held| held.modifier_flag() == 0) {
                         self.repeat_due = None;
                     }
+                    let flags = self
+                        .held
+                        .iter()
+                        .fold(active_held_modifier_flags(), |flags, held| {
+                            flags | held.modifier_flag()
+                        });
+                    post_key(key, false, flags, false);
                 }
-                let flags = self
-                    .held
-                    .iter()
-                    .fold(managed_held_modifier_flags(), |flags, key| {
-                        flags | key.modifier_flag()
-                    });
-                post_key(key, down, flags, false);
                 return;
             }
             Output::SwitchProfile(direction, wrap) => {
@@ -125,20 +148,39 @@ impl RemoteOutput {
         execute_behaviors(&[behavior]);
     }
 
+    pub(crate) fn release_all(&mut self) {
+        self.repeat_due = None;
+        while let Some(key) = self.held.pop() {
+            let flags = self
+                .held
+                .iter()
+                .fold(active_held_modifier_flags(), |flags, held| {
+                    flags | held.modifier_flag()
+                });
+            post_key(key, false, flags, false);
+        }
+    }
+
     pub(crate) fn tick(&mut self) {
         let now = Instant::now();
-        if self.repeat_due.is_some_and(|due| now >= due) && InputService::accessibility_granted() {
+        if self.repeat_due.is_some_and(|due| now >= due) && managed_output_permitted() {
             if let Some(key) = self.held.iter().rev().find(|key| key.modifier_flag() == 0) {
                 let flags = self
                     .held
                     .iter()
-                    .fold(managed_held_modifier_flags(), |flags, key| {
-                        flags | key.modifier_flag()
+                    .fold(active_held_modifier_flags(), |flags, held| {
+                        flags | held.modifier_flag()
                     });
                 post_key(*key, true, flags, true);
             }
             self.repeat_due = Some(now + Duration::from_millis(50));
         }
+    }
+}
+
+impl Drop for RemoteOutput {
+    fn drop(&mut self) {
+        self.release_all();
     }
 }
 
