@@ -113,9 +113,10 @@ fi
 
 test "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$OUTPUT/Contents/Info.plist")" = \
   "com.hd838a.MiRemoteV2ch"
-actual_archs=($(/usr/bin/lipo -archs "$OUTPUT/Contents/MacOS/MiRemoteV2ch"))
-if [[ "${(j: :)${(o)actual_archs}}" != "${(j: :)${(o)EXPECTED_ARCHS}}" ]]; then
-  print -u2 "Unexpected driver architectures: ${(j: :)actual_archs} (expected: ${(j: :)EXPECTED_ARCHS})"
+actual_archs="$(/usr/bin/lipo -archs "$OUTPUT/Contents/MacOS/MiRemoteV2ch" | /usr/bin/tr ' ' '\n' | /usr/bin/sort | /usr/bin/tr '\n' ' ' | /usr/bin/xargs)"
+expected_archs="$(printf '%s\n' "${EXPECTED_ARCHS[@]}" | /usr/bin/sort | /usr/bin/tr '\n' ' ' | /usr/bin/xargs)"
+if [[ "$actual_archs" != "$expected_archs" ]]; then
+  print -u2 "Unexpected driver architectures: $actual_archs (expected: $expected_archs)"
   exit 1
 fi
 /usr/bin/codesign --verify --deep --strict "$OUTPUT"
