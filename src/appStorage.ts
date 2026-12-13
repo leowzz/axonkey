@@ -69,8 +69,6 @@ function scheduleRetry() {
     if (!nativeHydrated || !pendingUpdates.size) return
     void enqueueFlush(false).catch(() => {})
   }, delayMs)
-  const maybeNodeTimer = retryTimer as unknown as { unref?: () => void }
-  maybeNodeTimer?.unref?.()
 }
 
 function bindLifecycleFlush() {

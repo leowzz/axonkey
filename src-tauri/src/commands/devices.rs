@@ -10,6 +10,7 @@ use crate::input_service::managed::{
 use crate::input_service::mouse::MouseService;
 use crate::input_service::{InputService, NativeSettings};
 use crate::mobile_host;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 use crate::recording_overlay;
 use tauri::Manager;
 
@@ -48,6 +49,7 @@ fn apply_native_settings(
     mouse_service: &MouseService,
     manager: &DeviceManager,
 ) -> Result<(), String> {
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     recording_overlay::set_enabled(settings.show_recording_overlay)?;
     manager.set_enabled(settings.enabled);
     input_service.update_settings(settings.clone())?;

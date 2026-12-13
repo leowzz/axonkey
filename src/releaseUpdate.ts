@@ -29,20 +29,25 @@ export function updateManifestUrl(currentVersion: string): string {
   return `https://raw.githubusercontent.com/leowzz/axonkey/updates/v${current.parts[0]}/latest.json`
 }
 
-export function createReleaseChecker(onChange: (state: ReleaseUpdateState) => void, {
-  currentVersion,
-  request = fetch,
-  now = Date.now,
-}: {
-  currentVersion: string
-  request?: typeof fetch
-  now?: () => number
-}) {
+export function createReleaseChecker(
+  onChange: (state: ReleaseUpdateState) => void,
+  {
+    currentVersion,
+    request = fetch,
+    now = Date.now,
+  }: {
+    currentVersion: string
+    request?: typeof fetch
+    now?: () => number
+  },
+) {
   let state: ReleaseUpdateState = { checking: false, latestVersion: null, checkedAt: null, error: null }
   let nextCheckAt = 0
   let disposed = false
   let controller: AbortController | null = null
-  const publish = () => { if (!disposed) onChange({ ...state }) }
+  const publish = () => {
+    if (!disposed) onChange({ ...state })
+  }
   return {
     async check(force = false) {
       if (disposed || state.checking || (!force && now() < nextCheckAt)) return
@@ -60,7 +65,8 @@ export function createReleaseChecker(onChange: (state: ReleaseUpdateState) => vo
         const manifest = await response.json()
         const latest = typeof manifest?.version === 'string' ? parseVersion(manifest.version) : null
         const current = parseVersion(currentVersion)!
-        if (!latest || latest.prerelease || latest.parts[0] !== current.parts[0]) throw new Error('Invalid update manifest')
+        if (!latest || latest.prerelease || latest.parts[0] !== current.parts[0])
+          throw new Error('Invalid update manifest')
         const latestVersion = manifest.version as string
         state = { checking: false, latestVersion, checkedAt: now(), error: null }
         nextCheckAt = now() + 60 * 60 * 1000

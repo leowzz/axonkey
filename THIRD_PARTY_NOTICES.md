@@ -166,7 +166,6 @@ come from the locked packages and their distributed license files.
 | [React / React DOM](https://github.com/facebook/react) (`react`, `react-dom`) | 18.3.1 / 18.3.1 | MIT | UI components and rendering |
 | [Lucide](https://github.com/lucide-icons/lucide) (`lucide-react`) | 0.468.0 | ISC; includes Feather-derived portions under MIT | Interface icons |
 | [qrcode.react](https://github.com/zpao/qrcode.react) (`qrcode.react`) | 4.2.0 | ISC | QR code rendering for Axonkey Mobile LAN pairing |
-| [Reicon](https://github.com/dqev/reicon) (`reicon-react`) | 1.2.0 | MIT | Undo and redo icons |
 | [Sequential Workflow Designer](https://github.com/nocode-js/sequential-workflow-designer) (`sequential-workflow-designer`) | 0.40.4 | MIT | Workflow canvas, interactions and styles |
 | [Aegis Web SDK](https://www.npmjs.com/package/aegis-web-sdk) (`aegis-web-sdk`) | 1.41.17 | MIT, as declared in the package metadata | Tencent RUM integration |
 

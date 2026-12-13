@@ -6,7 +6,6 @@ import vm from 'node:vm'
 import ts from 'typescript'
 import React from 'react'
 import Renderer, { act } from 'react-test-renderer'
-import * as reiconReact from 'reicon-react'
 import { parseDescriptorSvg } from '../scripts/generate-device-descriptors.mjs'
 import { createFileRequire } from './helpers/resolve-compiled-require.mjs'
 
@@ -24,7 +23,7 @@ function compile(path, imports = {}, globals = {}) {
     setInterval: (...args) => globalThis.setInterval(...args), clearInterval: (...args) => globalThis.clearInterval(...args),
     document: { getElementById: () => null, activeElement: null, body: {} }, HTMLElement: class {},
     ...globals,
-    require: name => (name in imports ? imports[name] : name === 'reicon-react' ? reiconReact : resolveFileRequire(name)),
+    require: name => (name in imports ? imports[name] : resolveFileRequire(name)),
   })
   return module.exports
 }

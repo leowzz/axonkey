@@ -19,7 +19,10 @@ export function AutostartControl({ supported }: { supported: boolean }) {
       setBusy(true)
       try {
         const value = await isEnabled()
-        if (active) { setEnabled(value); setError('') }
+        if (active) {
+          setEnabled(value)
+          setError('')
+        }
       } catch (cause) {
         if (active) setError(`无法读取开机自启设置：${String(cause)}`)
       } finally {
@@ -29,7 +32,10 @@ export function AutostartControl({ supported }: { supported: boolean }) {
     }
     void refresh()
     window.addEventListener('focus', refresh)
-    return () => { active = false; window.removeEventListener('focus', refresh) }
+    return () => {
+      active = false
+      window.removeEventListener('focus', refresh)
+    }
   }, [supported, refreshVersion])
 
   const toggle = async () => {
@@ -47,22 +53,47 @@ export function AutostartControl({ supported }: { supported: boolean }) {
       if (actual === current) setError('开机自启设置未生效，请重试。')
     } catch (cause) {
       setError(`无法更改开机自启设置：${String(cause)}`)
-      try { setEnabled(await isEnabled()) } catch { setEnabled(null) }
+      try {
+        setEnabled(await isEnabled())
+      } catch {
+        setEnabled(null)
+      }
     } finally {
       inFlight.current = false
       setBusy(false)
     }
   }
 
-  return <section className="settings-autostart" aria-label="启动设置">
-    <div className="settings-form-row">
-      <span className="settings-form-label">启动：</span>
-      <div className="settings-form-control">
-        <label className="settings-checkbox"><input type="checkbox" checked={enabled === true} disabled={!supported || busy || enabled === null} onChange={() => void toggle()} />开机自启</label>
-        <SettingsHelp id="autostart-description" label="开机自启">{supported ? '登录电脑后在后台启动 Axonkey，不会自动打开窗口。' : '请在 Windows 或 macOS 桌面应用中设置。'}</SettingsHelp>
-        <span className="settings-autostart-status" role="status">{busy ? '正在同步…' : ''}</span>
+  return (
+    <section className="settings-autostart" aria-label="启动设置">
+      <div className="settings-form-row">
+        <span className="settings-form-label">启动：</span>
+        <div className="settings-form-control">
+          <label className="settings-checkbox">
+            <input
+              type="checkbox"
+              checked={enabled === true}
+              disabled={!supported || busy || enabled === null}
+              onChange={() => void toggle()}
+            />
+            开机自启
+          </label>
+          <SettingsHelp id="autostart-description" label="开机自启">
+            {supported ? '登录电脑后在后台启动 Axonkey，不会自动打开窗口。' : '请在 Windows 或 macOS 桌面应用中设置。'}
+          </SettingsHelp>
+          <span className="settings-autostart-status" role="status">
+            {busy ? '正在同步…' : ''}
+          </span>
+        </div>
       </div>
-    </div>
-    {error && <p className="settings-autostart-error" role="alert">{error}<button type="button" disabled={busy} onClick={() => setRefreshVersion(value => value + 1)}>重新读取</button></p>}
-  </section>
+      {error && (
+        <p className="settings-autostart-error" role="alert">
+          {error}
+          <button type="button" disabled={busy} onClick={() => setRefreshVersion(value => value + 1)}>
+            重新读取
+          </button>
+        </p>
+      )}
+    </section>
+  )
 }

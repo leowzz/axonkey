@@ -790,6 +790,8 @@ mod unsupported {
             Self
         }
 
+        pub fn set_event_app(&self, _app: tauri::AppHandle) {}
+
         pub fn update_settings(&self, _settings: NativeSettings) -> Result<(), String> {
             log::warn!(target: "axonkey::input", "Input settings requested on an unsupported platform");
             Err("Axonkey input mapping is only supported on Windows and macOS".into())

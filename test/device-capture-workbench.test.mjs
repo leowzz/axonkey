@@ -6,7 +6,6 @@ import vm from 'node:vm'
 import ts from 'typescript'
 import React from 'react'
 import Renderer, { act } from 'react-test-renderer'
-import * as reiconReact from 'reicon-react'
 import { createFileRequire } from './helpers/resolve-compiled-require.mjs'
 
 const require = createRequire(import.meta.url)
@@ -135,7 +134,6 @@ function createCaptureHarness({ invokeImpl, saveDialogImpl, native = true } = {}
         if (name === '@tauri-apps/api/event') return { listen }
         if (name === '@tauri-apps/plugin-dialog') return { save: saveDialog }
         if (name === 'react-dom') return { createPortal: node => node }
-        if (name === 'reicon-react') return reiconReact
         return resolveFileRequire(name)
       },
     })

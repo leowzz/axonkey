@@ -6,7 +6,6 @@ import vm from 'node:vm'
 import ts from 'typescript'
 import React from 'react'
 import Renderer, { act } from 'react-test-renderer'
-import * as reiconReact from 'reicon-react'
 import { createFileRequire } from './helpers/resolve-compiled-require.mjs'
 import {
   countConfiguredInputs,
@@ -39,7 +38,7 @@ function compile(path, imports = {}, globals = {}) {
     HTMLElement: class {},
     ...globals,
     require: name =>
-      name in imports ? imports[name] : name === 'reicon-react' ? reiconReact : resolveFileRequire(name),
+      name in imports ? imports[name] : resolveFileRequire(name),
   })
   return module.exports
 }

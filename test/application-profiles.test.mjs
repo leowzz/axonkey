@@ -9,7 +9,6 @@ import vm from 'node:vm'
 import ts from 'typescript'
 import React from 'react'
 import Renderer, { act } from 'react-test-renderer'
-import * as reiconReact from 'reicon-react'
 
 const chrome = { id: 'macos:com.google.Chrome', name: 'Chrome', path: '/Applications/Google Chrome.app' }
 const code = { id: 'macos:com.microsoft.VSCode', name: 'VS Code', path: '/Applications/Visual Studio Code.app' }
@@ -137,7 +136,7 @@ function compile(path, imports = {}, globals = {}) {
       if (name === './DeviceInfoPanel') return compile('src/devices/integration/DeviceInfoPanel.tsx', imports, globals)
       if (name === './useVoiceAmplitude') return compile('src/devices/integration/useVoiceAmplitude.ts', imports, globals)
       if (name === './useInstanceMappingState') return compile('src/devices/integration/useInstanceMappingState.ts', imports, globals)
-      return name === 'reicon-react' ? reiconReact : name.endsWith('.css') ? {} : require(name)
+      return name.endsWith('.css') ? {} : require(name)
     },
   })
   return module.exports

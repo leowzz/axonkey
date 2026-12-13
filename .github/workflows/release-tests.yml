@@ -170,9 +170,7 @@ jobs:
           make -C tools/ch552-g17touch test
       - name: Run RP2040 K18 C++ native tests
         if: needs.detect-tool-changes.outputs.rp2040 == 'true'
-        run: |
-          pipx install platformio
-          ~/.local/bin/pio test -d tools/rp2040-k18 -e native
+        run: pipx run --spec platformio pio test -d tools/rp2040-k18 -e native
       - name: Run Bluetooth signal monitor Python tests
         if: needs.detect-tool-changes.outputs.python_monitor == 'true'
         run: python3 test/bluetooth-signal-monitor.test.py -v

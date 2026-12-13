@@ -5,7 +5,6 @@ import test from 'node:test'
 import vm from 'node:vm'
 import React from 'react'
 import Renderer, { act } from 'react-test-renderer'
-import * as reiconReact from 'reicon-react'
 import ts from 'typescript'
 import { createFileRequire } from './helpers/resolve-compiled-require.mjs'
 import { RelayClient } from '../src/cloud/relayClient.ts'
@@ -718,7 +717,6 @@ function createUiHarness({ native = false, storage, invokeImpl } = {}) {
           }
         }
         if (name === 'react-dom') return { createPortal: node => node }
-        if (name === 'reicon-react') return reiconReact
         return resolveFileRequire(name)
       },
     })

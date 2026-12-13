@@ -7,7 +7,6 @@ import vm from 'node:vm'
 import ts from 'typescript'
 import React from 'react'
 import Renderer, { act } from 'react-test-renderer'
-import * as reicon from 'reicon-react'
 
 const assets = registerHooks({
   load(url, context, next) {
@@ -50,7 +49,6 @@ function configuratorHarness() {
           if (name === 'react-dom') return { createPortal: node => node }
           if (name === './QuickOverlay') return { QuickOverlayPresentation: () => null }
           if (name === './WorkflowStepDialog') return { WorkflowStepDialog: () => null }
-          if (name === 'reicon-react') return reicon
           if (!name.startsWith('.')) return require(name)
           const path = resolve(dirname(file), name)
           return load(

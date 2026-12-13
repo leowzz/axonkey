@@ -8,9 +8,10 @@ export function scrollWorkflowViewport(api: WorkflowViewportApi, deltaY: number)
   const rootHeight = api.getRootComponentSize().y
   const overflow = Math.max(0, rootHeight - height)
   const current = api.getViewport()
-  const y = overflow > 0
-    ? Math.max(-overflow, Math.min(0, current.position.y - deltaY))
-    : Math.max(0, (height - rootHeight) / 2)
+  const y =
+    overflow > 0
+      ? Math.max(-overflow, Math.min(0, current.position.y - deltaY))
+      : Math.max(0, (height - rootHeight) / 2)
   if (y === current.position.y) return false
   api.setViewport({ position: new Vector(current.position.x, y), scale: 1 })
   return true

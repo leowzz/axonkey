@@ -145,7 +145,17 @@ type PlatformHoldKey = super::super::macos::MacKey;
 #[cfg(windows)]
 type PlatformHoldKey = u16;
 #[cfg(not(any(target_os = "macos", windows)))]
-type PlatformHoldKey = String;
+type PlatformHoldKey = u64;
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn fallback_token_key(token: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in token.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
 
 fn platform_chord(behavior: &NativeBehavior) -> Option<Vec<PlatformHoldKey>> {
     #[cfg(target_os = "macos")]
@@ -159,7 +169,12 @@ fn platform_chord(behavior: &NativeBehavior) -> Option<Vec<PlatformHoldKey>> {
     #[cfg(not(any(target_os = "macos", windows)))]
     {
         let tokens = behavior_tokens(behavior);
-        (!tokens.is_empty()).then_some(tokens)
+        (!tokens.is_empty()).then(|| {
+            tokens
+                .iter()
+                .map(|token| fallback_token_key(token))
+                .collect()
+        })
     }
 }
 
