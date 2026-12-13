@@ -1,3 +1,38 @@
+# Enforce LF for formatter-managed and cross-platform text files so Windows
+# core.autocrlf=true does not conflict with Prettier (endOfLine=lf) or rustfmt.
+*.ts text eol=lf
+*.tsx text eol=lf
+*.js text eol=lf
+*.jsx text eol=lf
+*.mjs text eol=lf
+*.cjs text eol=lf
+*.json text eol=lf
+*.css text eol=lf
+*.scss text eol=lf
+*.less text eol=lf
+*.html text eol=lf
+*.svg text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+*.lock text eol=lf
+*.rs text eol=lf
+*.m text eol=lf
+*.c text eol=lf
+*.h text eol=lf
+*.cpp text eol=lf
+*.py text eol=lf
 *.sh text eol=lf
+*.patch text eol=lf
+*.plist text eol=lf
+*.proto text eol=lf
+.gitattributes text eol=lf
+.gitignore text eol=lf
 .husky/* text eol=lf
-src-tauri/Cargo.toml text eol=lf
+packaging/macos-audio/** text eol=lf
+
+# Keep CRLF for Windows-native Visual Studio and driver INF files.
+*.sln text eol=crlf
+*.vcxproj text eol=crlf
+*.inf text eol=crlf
