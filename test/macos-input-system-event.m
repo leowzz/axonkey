@@ -629,7 +629,7 @@ static int CheckMouseScrollWithoutMove(void) {
         return 1;
     }
     MouseScrollFixture fixture = {0};
-    AxonkeyMouseCapture capture = {&fixture, NULL, NULL, CaptureMouseScroll, NULL, NULL};
+    AxonkeyMouseCapture capture = {.context = &fixture, .on_scroll = CaptureMouseScroll};
     CGEventRef event = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitLine, 1, 2);
     CGEventSetLocation(event, CGPointMake(42.0, 7.0));
     axonkey_mouse_callback(NULL, kCGEventScrollWheel, event, &capture);

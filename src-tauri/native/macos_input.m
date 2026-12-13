@@ -381,6 +381,9 @@ static void axonkey_restore_modifier_mappings(AxonkeyInputState *state, bool for
     if (state == NULL || state->original_modifier_mappings == NULL) {
         return;
     }
+    if (CFDictionaryGetCount(state->original_modifier_mappings) == 0) {
+        return;
+    }
     IOHIDEventSystemClientRef client = axonkey_refresh_event_system_client(state);
     if (client == NULL) {
         return;
@@ -989,8 +992,13 @@ static bool axonkey_device_is_monitored(AxonkeyInputState *state, IOHIDDeviceRef
 }
 
 static bool axonkey_event_tap_ready(const AxonkeyInputState *state) {
-    return state != NULL && state->event_tap != NULL &&
-        !state->event_tap_invalidated && CFMachPortIsValid(state->event_tap);
+    if (state == NULL || state->event_tap == NULL || state->event_tap_invalidated) {
+        return false;
+    }
+    if (CFGetTypeID(state->event_tap) != CFMachPortGetTypeID()) {
+        return true;
+    }
+    return CFMachPortIsValid(state->event_tap);
 }
 
 static bool axonkey_can_use_hardware_modifier_mappings(const AxonkeyInputState *state) {

@@ -20,7 +20,7 @@ static AKDeviceInformation *Remote(NSString *serial) {
     [device acceptValue:Bytes(pnp, 7) UUID:@"2A50"];
     if (serial) [device acceptValue:[serial dataUsingEncoding:NSUTF8StringEncoding] UUID:@"2A25"];
     device.servicesDiscovered = YES;
-    device.pending = 1;
+    [device.pendingCharacteristics addObject:[CBUUID UUIDWithString:@"2A26"]];
     return device;
 }
 
@@ -87,7 +87,7 @@ static void PublishesBatteryAndCompletesEachDeviceIndependently(void) {
     [reader publishUpdatesWithError:nil];
     assert(updates.count == 2);
     [first acceptValue:[@"FW1" dataUsingEncoding:NSUTF8StringEncoding] UUID:@"2A26"];
-    first.pending = 0;
+    [first.pendingCharacteristics removeAllObjects];
     first.done = YES;
     [reader publishUpdatesWithError:nil];
     assert(updates.count == 3);
@@ -123,7 +123,7 @@ static void FinishesRequestedDevicesWithoutWaitingForOtherDetails(void) {
     AKDeviceInformation *first = Remote(@"AA:BB:CC:DD:EE:01");
     AKDeviceInformation *second = Remote(@"AA:BB:CC:DD:EE:02");
     first.done = YES;
-    first.pending = 0;
+    [first.pendingCharacteristics removeAllObjects];
     NSMutableArray *updates = [NSMutableArray array];
     AKDeviceInformationReader *reader = Reader(@[first, second], @[Request(@"AA:BB:CC:DD:EE:01", NO)], updates);
     [reader publishUpdatesWithError:nil];
@@ -134,7 +134,7 @@ static void FinishesRequestedDevicesWithoutWaitingForOtherDetails(void) {
 static void WaitsForIdentityWithoutPublishingDuplicateSerials(void) {
     AKDeviceInformation *first = Remote(@"AA:BB:CC:DD:EE:01");
     AKDeviceInformation *second = Remote(nil);
-    second.identityPending = 1;
+    [second.pendingIdentityCharacteristics addObject:[CBUUID UUIDWithString:@"2A25"]];
     uint8_t battery[] = {54};
     [first acceptValue:Bytes(battery, 1) UUID:@"2A19"];
     NSMutableArray *updates = [NSMutableArray array];
@@ -142,7 +142,7 @@ static void WaitsForIdentityWithoutPublishingDuplicateSerials(void) {
     [reader publishUpdatesWithError:nil];
     assert(updates.count == 0);
     [second acceptValue:[@"AA-BB-CC-DD-EE-01" dataUsingEncoding:NSUTF8StringEncoding] UUID:@"2A25"];
-    second.identityPending = 0;
+    [second.pendingIdentityCharacteristics removeAllObjects];
     [reader publishUpdatesWithError:nil];
     assert(updates.count == 1 && [updates[0][@"complete"] boolValue]);
     assert([updates[0][@"result"][@"error"] containsString:@"序列号冲突"]);
@@ -175,7 +175,7 @@ static void UnresolvedIdentityNeverLeaksFallbackReadings(void) {
     uint8_t differentModel[] = {1, 0x17, 0x27, 0xb8, 0x32, 0, 1};
     [unknown acceptValue:Bytes(differentModel, 7) UUID:@"2A50"];
     unknown.done = NO;
-    unknown.identityPending = 1;
+    [unknown.pendingIdentityCharacteristics addObject:[CBUUID UUIDWithString:@"2A25"]];
     [reader publishUpdatesWithError:nil];
     assert(updates.count == 1 && ![updates[0][@"complete"] boolValue]);
     assert([updates[0][@"result"][@"batteryLevel"] intValue] == 72);
