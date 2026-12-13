@@ -91,7 +91,7 @@ export function inferActiveStarterPreset(snapshot: DeckSnapshot | null | undefin
 export function inferVoicePresetFromSummary(summary: string | null | undefined): VoicePresetKind | null {
   const trimmed = summary?.trim() ?? ''
   if (!trimmed) return 'pure-mic'
-  if (trimmed === 'Alt') return 'doubao-alt'
+  if (trimmed === 'Alt') return 'hold-alt'
   if (trimmed === 'Win+H') return 'system-win-h'
   if (trimmed === 'Ctrl+Win') return 'ctrl-win'
   return null

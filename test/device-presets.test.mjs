@@ -239,7 +239,7 @@ test('axonkeyMobile bundled presets offer all 5 v5 presets including blank-canva
   })
   try {
     const renderedText = text(view.root)
-    assert.ok(renderedText.includes('通用遥控与豆包语音'))
+    assert.ok(renderedText.includes('通用遥控与语音输入'))
     assert.ok(renderedText.includes('AI 编程副屏'))
     assert.ok(renderedText.includes('纯净空白起步'))
     assert.ok(renderedText.includes('空白起步（0 键）'))

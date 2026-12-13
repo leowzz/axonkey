@@ -504,7 +504,7 @@ test('presetSync converts Rust bindings & behaviors, infers active preset/voice,
       ),
       'blank-canvas',
     )
-    assert.equal(inferVoicePresetFromSummary('Alt'), 'doubao-alt')
+    assert.equal(inferVoicePresetFromSummary('Alt'), 'hold-alt')
     assert.equal(inferVoicePresetFromSummary('Win+H'), 'system-win-h')
     assert.equal(inferVoicePresetFromSummary('Ctrl+Win'), 'ctrl-win')
     assert.equal(inferVoicePresetFromSummary(null), 'pure-mic')

@@ -141,11 +141,10 @@ export function BehaviorEditor<Id extends string>({
             <div>
               <strong>切换语音输入法的麦克风</strong>
               <p>
-                请在语音输入法中将麦克风设为{' '}
+                请在语音输入或录音应用的音频设置中将麦克风设为{' '}
                 <strong>{platform === 'windows' ? 'Quarbor Virtual Microphone' : 'MiRemoteV 2ch'}</strong>
                 ，以接收遥控器语音。
               </p>
-              <p>豆包输入法：设置 → 语音输入 → 麦克风选择。</p>
             </div>
           </div>
         </details>

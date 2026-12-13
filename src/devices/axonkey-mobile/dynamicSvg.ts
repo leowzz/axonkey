@@ -9,7 +9,7 @@ export type DeckZoneKind = 'bento-grid' | 'dpad-3x3' | 'pointer-pad' | 'gesture-
 export type EmbeddedPointerMode = 'trackpad' | 'relative'
 export type EmbeddedPadHeight = 'compact' | 'standard' | 'tall'
 export type StarterPresetId = 'daily-remote' | 'vibe-coding' | 'presentation-media' | 'blank-canvas'
-export type VoicePresetKind = 'doubao-alt' | 'system-win-h' | 'ctrl-win' | 'pure-mic'
+export type VoicePresetKind = 'hold-alt' | 'system-win-h' | 'ctrl-win' | 'pure-mic'
 
 export interface MobileTile {
   id: string

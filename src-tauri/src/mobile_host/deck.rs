@@ -991,7 +991,7 @@ fn apply_voice_preset_binding(
     voice_preset: VoicePresetKind,
 ) {
     match voice_preset {
-        VoicePresetKind::DoubaoAlt => {
+        VoicePresetKind::HoldAlt => {
             bindings.insert(
                 VOICE_KEY_ID.into(),
                 TileActionBindings {
@@ -1036,7 +1036,7 @@ pub fn build_starter_preset(
         StarterPresetId::BlankCanvas => VoicePresetKind::PureMic,
         StarterPresetId::DailyRemote
         | StarterPresetId::VibeCoding
-        | StarterPresetId::PresentationMedia => VoicePresetKind::DoubaoAlt,
+        | StarterPresetId::PresentationMedia => VoicePresetKind::HoldAlt,
     });
 
     match preset {
@@ -2322,7 +2322,7 @@ mod tests {
             StarterPresetId::BlankCanvas,
         ];
         let all_voices = [
-            VoicePresetKind::DoubaoAlt,
+            VoicePresetKind::HoldAlt,
             VoicePresetKind::SystemWinH,
             VoicePresetKind::CtrlWin,
             VoicePresetKind::PureMic,
@@ -2337,7 +2337,7 @@ mod tests {
                 assert!(snap.pages.iter().any(|p| p.id == snap.active_page_id));
 
                 match voice {
-                    VoicePresetKind::DoubaoAlt => {
+                    VoicePresetKind::HoldAlt => {
                         assert_eq!(store.resolve_voice_hold_keys(), vec!["Alt".to_owned()]);
                         assert_eq!(snap.voice_binding_summary.as_deref(), Some("Alt"));
                     }

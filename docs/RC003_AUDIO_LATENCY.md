@@ -118,7 +118,7 @@ central 的连接。没有添加私有接口或全局蓝牙配置来强改 PHY�
 - [#527：小米 Pro 在 macOS 下需多按几秒才能完整出字](https://github.com/HD838A/remote-mic-app/issues/527)，
   2026-09-29 提交。报告者在
   [10 月 9 日评论](https://github.com/HD838A/remote-mic-app/issues/527#issuecomment-6072718895)
-  中补充 RC003、豆包输入法测试，称失败短句的原始录音完整，软件松键早于播放排空约
+  中补充 RC003 配合第三方语音输入法的测试，称失败短句的原始录音完整，软件松键早于播放排空约
   38 ms，并建议先排空、再延迟松键。其输入法末段提交机制的解释来自 AI 辅助分析，
   未获维护者确认。这提示另一种停止时序问题，不能解释本机已经在 HCI 中存在的持续缺口。
 
@@ -593,7 +593,7 @@ produce silence. It does not establish when or what redirected the engine.
 The existing Settings → Device and permissions → Restart driver action was run
 at 11:32:37. The user confirmed feedback disappeared. Subsequent snapshots at
 11:34:19 and 11:34:34, using the correct output scope, showed Axonkey outputting
-to device 113, MiRemoteV 2ch. Doubao IME was also observed with input active.
+to device 113, MiRemoteV 2ch. A third-party voice IME was also observed with input active.
 This verifies recovery of routing, not resolution of Bluetooth stuttering.
 
 The source now resolves `MiRemoteV2ch_UID` again before resuming a paused engine,

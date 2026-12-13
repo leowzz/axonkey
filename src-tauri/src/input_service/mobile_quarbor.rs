@@ -960,7 +960,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn maps_doubao_left_and_right_alt_and_shortcuts_to_hid_usages() {
+    fn maps_left_and_right_alt_and_shortcuts_to_hid_usages() {
         let alt = behavior_hid_chord(&NativeBehavior::Key {
             enabled: true,
             key: "Alt".into(),

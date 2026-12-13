@@ -659,8 +659,8 @@ const BUNDLED_PRESETS_BY_KIND: Record<string, DevicePresetOption[]> = {
     bundledPreset(
       'axonkeyMobile',
       'vibe-remote',
-      '通用遥控与豆包语音',
-      '触控圆盘四向导航、确认、返回、音量与快捷按键开箱即用，底部语音键默认按住保持 Alt（直接唤醒豆包语音输入，亦可改为 Win+H 或清空仅用虚拟麦克风）。',
+      '通用遥控与语音输入',
+      '触控圆盘四向导航、确认、返回、音量与快捷按键开箱即用，底部语音键默认按住保持 Alt（可按需改为 Win+H 或清空仅用虚拟麦克风）。',
       createDefaultAxonkeyMobileBehaviors(),
       { isDefault: true, sortOrder: 10 },
     ),

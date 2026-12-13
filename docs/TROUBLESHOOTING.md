@@ -61,7 +61,7 @@ Get-WinEvent -FilterHashtable @{LogName='System'; Id=35,3501,3505; StartTime=(Ge
 
 先确认已安装语音驱动，再在语音输入应用中选择对应麦克风：Windows 选择 `Quarbor Virtual Microphone`，macOS 选择 `MiRemoteV 2ch`。按住遥控器语音键说话，必要时调整 Axonkey 的语音增益。
 
-Windows 的系统和应用扬声器输出应保留真实扬声器或耳机。Axonkey 直接向 Quarbor 虚拟麦克风写入遥控器语音，无需设置虚拟播放设备。微信输入法语音输入可能压低其他媒体音量或中断播放，遇到时先检查麦克风和扬声器的设备选择。
+Windows 的系统和应用扬声器输出应保留真实扬声器或耳机。Axonkey 直接向 Quarbor 虚拟麦克风写入遥控器语音，无需设置虚拟播放设备。部分语音输入或录音应用开启收音时可能压低其他媒体音量或中断播放，遇到时先检查麦克风和扬声器的设备选择。
 
 ## 长时间说话时音频延迟
 

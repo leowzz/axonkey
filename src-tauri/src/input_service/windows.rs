@@ -5319,7 +5319,7 @@ mod tests {
         VIRTUAL_KEY_EDGES.with(|events| events.borrow_mut().clear());
 
         // Generic "Alt" must resolve to VK_LMENU (0xA4) with physical Left Alt scan code (0x38)
-        // and non-extended flags (0 on down, KEYEVENTF_KEYUP=0x0002 on up) so WH_KEYBOARD_LL hooks (e.g. Doubao) accept it!
+        // and non-extended flags (0 on down, KEYEVENTF_KEYUP=0x0002 on up) so standard WH_KEYBOARD_LL listeners accept it.
         inject_virtual_key_edge("Alt", true).unwrap();
         inject_virtual_key_edge("Alt", false).unwrap();
 

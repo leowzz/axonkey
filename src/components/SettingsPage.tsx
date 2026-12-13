@@ -412,8 +412,7 @@ export function SettingsPage({
                     <div className="settings-form-control">
                       <span>麦克风请选择 MiRemoteV 2ch</span>
                       <SettingsHelp id="settings-audio-input-help" label="语音输入法麦克风设置">
-                        豆包输入法：设置 → 语音输入 → 麦克风选择 → MiRemoteV
-                        2ch。其他语音输入法请在各自的音频设置中选择此设备。
+                        请在所用语音输入或录音应用的音频设置中选择 MiRemoteV 2ch 作为麦克风。
                       </SettingsHelp>
                     </div>
                   </div>
