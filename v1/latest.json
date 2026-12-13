@@ -1,19 +1,19 @@
 {
-  "version": "1.10.0",
-  "notes": "Axonkey v1.10.0",
-  "pub_date": "2026-12-12T18:11:46.945Z",
+  "version": "1.10.3",
+  "notes": "Axonkey v1.10.3",
+  "pub_date": "2026-12-13T09:48:55.827Z",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/leowzz/axonkey/releases/download/v1.10.0/Axonkey_1.10.0_x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSbDhwdVZscHZsWURLMHRXNCsvRHl2S25UblBsazltSDNsQlp2TWpoUy9CQTZ4OUcwZ29SUFRXR1hVMjBONXcxMGkxamNPK21TMWIxTGFTWHlXRm8vMVVUa2xHT1pDS2djPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MDk3OTAwCWZpbGU6QXhvbmtleV8xLjEwLjBfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjEuMTAuMApnVGtKbXFwUVNoNHVPSTdDVXQ4akhaVERLOWtwRDB1VTZUU3lqV1p2NzI2VmpzMXkwTjMvODhKZmlJa0lWU2hIbUswQmYrSHM0bHNZZHhuUy8wT2VDdz09Cg=="
+      "url": "https://github.com/leowzz/axonkey/releases/download/v1.10.3/Axonkey_1.10.3_x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSbDhwdVZscHZsWUFiRkZYcUd5WEpqQmNwTnFBdDlqT1FRakg1ampYeFpYM3plVGFBSndZU0duUzUwbGVSZmFmSzVzVmNQNDZyanp1cXl5N04zcDBwLytmUFlIT0NNNEFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTU0NzI1CWZpbGU6QXhvbmtleV8xLjEwLjNfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjEuMTAuMwowWTNNSkNveGZNaWE4bjBXSHA0MWh3QUwxcFQ4WWdVVDhGeEMrVkRlZGtjRDREL0o4NjRraFM1NzZ1UWVwUi9xbitFbW9EZnlYR0dhRjIxdytybU9DQT09Cg=="
     },
     "darwin-x86_64": {
-      "url": "https://github.com/leowzz/axonkey/releases/download/v1.10.0/Axonkey.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSbDhwdVZscHZsWU54bzc2YlRtQ2xrMHFDY1lDeEsxYTV2UzFrTlVDMHEzbk5rWG5GR2E0SzFPcUVUR0ZSYTRXZkxFSkY3ajNwamtvZEFUZEpCUjBFL3pubTk5Z0dET1FjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MDk5MDYwCWZpbGU6QXhvbmtleS5hcHAudGFyLmd6CXZlcnNpb246MS4xMC4wCmozYVZzT3R2bGFyMHptemUxZVEvSUxDQktkMHZ2ODJsRHZKL3VpR0ZhZ244aHNBOExaN3BwOTdPZkFNTkszaXo4Tm5lZ0h2dHVsRU5aM3FYRktsbkFnPT0K"
+      "url": "https://github.com/leowzz/axonkey/releases/download/v1.10.3/Axonkey.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSbDhwdVZscHZsWUE4UVBiL0hBaTlCZW5SSzI0eHdCTWFIZE1rVU14N0I4Y25LaWRpa1lteEdvY1d2ZjRzQjdSOXpmNWFPZ3Y5R29PdnlvOFRrVUtndm41S0RLVzB2T2d3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTU1MzAwCWZpbGU6QXhvbmtleS5hcHAudGFyLmd6CXZlcnNpb246MS4xMC4zCnpWK3M0dDl3VmhFMTJ5RFI1Ynlqd1g3Kzl5WExlUEJ1SXd1UGRQSnFCNWF1RmtRaUR5em1aZzIwTE1UOGozT0N4NEZtSzdjZjY5UnZqaHJOSzFSQ0NnPT0K"
     },
     "darwin-aarch64": {
-      "url": "https://github.com/leowzz/axonkey/releases/download/v1.10.0/Axonkey.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSbDhwdVZscHZsWU54bzc2YlRtQ2xrMHFDY1lDeEsxYTV2UzFrTlVDMHEzbk5rWG5GR2E0SzFPcUVUR0ZSYTRXZkxFSkY3ajNwamtvZEFUZEpCUjBFL3pubTk5Z0dET1FjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MDk5MDYwCWZpbGU6QXhvbmtleS5hcHAudGFyLmd6CXZlcnNpb246MS4xMC4wCmozYVZzT3R2bGFyMHptemUxZVEvSUxDQktkMHZ2ODJsRHZKL3VpR0ZhZ244aHNBOExaN3BwOTdPZkFNTkszaXo4Tm5lZ0h2dHVsRU5aM3FYRktsbkFnPT0K"
+      "url": "https://github.com/leowzz/axonkey/releases/download/v1.10.3/Axonkey.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSbDhwdVZscHZsWUE4UVBiL0hBaTlCZW5SSzI0eHdCTWFIZE1rVU14N0I4Y25LaWRpa1lteEdvY1d2ZjRzQjdSOXpmNWFPZ3Y5R29PdnlvOFRrVUtndm41S0RLVzB2T2d3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTU1MzAwCWZpbGU6QXhvbmtleS5hcHAudGFyLmd6CXZlcnNpb246MS4xMC4zCnpWK3M0dDl3VmhFMTJ5RFI1Ynlqd1g3Kzl5WExlUEJ1SXd1UGRQSnFCNWF1RmtRaUR5em1aZzIwTE1UOGozT0N4NEZtSzdjZjY5UnZqaHJOSzFSQ0NnPT0K"
     }
   }
 }
