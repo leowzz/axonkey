@@ -150,7 +150,7 @@ export function publishRecommendation(client: RelayClient, step: StepDefinition,
     : null
   if (saved && !behaviors?.length) throw new Error('此序列无法推荐，请重新保存')
   if (saved && !behaviors!.every(isCommunityShareableBehavior))
-    throw new Error('包含执行命令或 HTTP 请求的行为仅限本地与个人云同步使用，不可设为公开推荐')
+    throw new Error('包含执行命令、HTTP 请求、打开应用或打开路径的行为仅限本地与个人云同步使用，不可设为公开推荐')
   return client.request<RecommendationItem>('POST', `${endpoint}/admin/recommendations`, {
     app_id: 'axonkey',
     catalog_key: recommendationCatalogKey(step, platform),
@@ -284,7 +284,7 @@ export function submitSequence(
   const behaviors = savedSequenceBehaviors(sequence)
   if (!behaviors?.length) throw new Error('此序列无法分享，请重新保存')
   if (!behaviors.every(isCommunityShareableBehavior))
-    throw new Error('包含执行命令或 HTTP 请求的行为仅限本地与个人云同步使用，不可公开分享到社区')
+    throw new Error('包含执行命令、HTTP 请求、打开应用或打开路径的行为仅限本地与个人云同步使用，不可公开分享到社区')
   return client.request<SharedSequence>('POST', `${endpoint}/submissions`, {
     app_id: 'axonkey',
     source_sequence_key: sequence.id,

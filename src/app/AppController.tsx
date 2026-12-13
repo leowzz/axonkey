@@ -11,6 +11,7 @@ import type { ButtonId, InputId } from '../behaviorModel'
 import { BehaviorLibraryContext } from '../cloud/BehaviorLibraryContext'
 import type { CatalogDeviceModel } from '../cloud/deviceModelCatalog'
 import { AboutPage } from '../components/AboutPage'
+import { AppErrorBoundary } from '../components/AppErrorBoundary'
 import { CloudSyncSettings } from '../components/CloudSyncSettings'
 import { HomeDashboard } from '../components/HomeDashboard'
 import { LocalDataResetSettings } from '../components/LocalDataResetSettings'
@@ -79,13 +80,35 @@ function AppController({
     }
   })
 
-  const [toast, setToast] = useState('')
-  const showBehaviorToast = useCallback((message: string) => {
-    setToast(message)
-    window.setTimeout(() => setToast(''), 1600)
+  const [toast, setToastState] = useState('')
+  const toastTimerRef = useRef<number | undefined>(undefined)
+  const showToast = useCallback((message: string, durationMs?: number) => {
+    if (toastTimerRef.current !== undefined) {
+      window.clearTimeout(toastTimerRef.current)
+      toastTimerRef.current = undefined
+    }
+    setToastState(message)
+    if (message && durationMs && durationMs > 0) {
+      toastTimerRef.current = window.setTimeout(() => {
+        toastTimerRef.current = undefined
+        setToastState('')
+      }, durationMs)
+    }
   }, [])
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current !== undefined) {
+        window.clearTimeout(toastTimerRef.current)
+        toastTimerRef.current = undefined
+      }
+    },
+    [],
+  )
+  const showBehaviorToast = useCallback((message: string) => showToast(message, 1600), [showToast])
 
   const [debugMode, setDebugMode] = useState(false)
+  const debugModeRef = useRef(debugMode)
+  debugModeRef.current = debugMode
   const [driverMigrationOpen, setDriverMigrationOpen] = useState(false)
   const [legacyCleanupOpen, setLegacyCleanupOpen] = useState(false)
   const [windowsAudioDriverOpen, setWindowsAudioDriverOpen] = useState(false)
@@ -121,7 +144,7 @@ function AppController({
   const brandClickRef = useRef({ count: 0, lastAt: 0 })
   const catalogModelsRef = useRef<ReadonlyMap<string, CatalogDeviceModel>>(new Map())
 
-  const system = useSystemAndDrivers({ nativeRuntime, deviceInstances, setToast })
+  const system = useSystemAndDrivers({ nativeRuntime, deviceInstances, setToast: showToast })
   const { platform, platformReady, macPermissions, permissionHelperKind, setPermissionHelperKind } = system
 
   const userGuide = useUserGuide(
@@ -141,7 +164,7 @@ function AppController({
     activePage,
     behaviorEditorRef,
     rowRefs,
-    setToast,
+    setToast: showToast,
     showBehaviorToast,
   })
 
@@ -283,7 +306,7 @@ function AppController({
     mouseProfiles,
     uiStateRef,
     catalogModelsRef,
-    setToast,
+    setToast: showToast,
     showBehaviorToast,
   })
 
@@ -419,22 +442,37 @@ function AppController({
     clickState.lastAt = now
     if (clickState.count < 5) return
     clickState.count = 0
-    setDebugMode(current => {
-      const next = !current
-      setToast(next ? '调试模式已开启' : '调试模式已关闭')
-      window.setTimeout(() => setToast(''), 2200)
-      return next
-    })
+    const next = !debugModeRef.current
+    debugModeRef.current = next
+    setDebugMode(next)
+    showToast(next ? '调试模式已开启' : '调试模式已关闭', 2200)
   }
 
   const openDevtools = () => {
     if (!nativeRuntime || !debugMode) return
     void invoke('plugin:webview|internal_toggle_devtools').catch(error => {
       logError('Failed to toggle web developer tools', error)
-      setToast('打开开发者工具失败')
-      window.setTimeout(() => setToast(''), 2200)
+      showToast('打开开发者工具失败', 2200)
     })
   }
+
+  const handleBehaviorLibraryLogin = useCallback(() => {
+    setDeviceSettingsOpen(false)
+    setCaptureOpen(false)
+    setSettingsSection('cloud')
+    setActivePage('settings')
+  }, [])
+
+  const behaviorLibraryContextValue = useMemo(
+    () => ({
+      client: backup.cloud.client,
+      userId: backup.cloud.user?.id ?? null,
+      accountReady: backup.cloud.accountReady,
+      debugMode,
+      onLogin: handleBehaviorLibraryLogin,
+    }),
+    [backup.cloud.client, backup.cloud.user?.id, backup.cloud.accountReady, debugMode, handleBehaviorLibraryLogin],
+  )
 
   if (permissionHelperKind) {
     const activePermission = !macPermissions[permissionHelperKind]
@@ -472,18 +510,7 @@ function AppController({
   const isMappingCanvasActive = activePage !== 'settings' && (workspacePage === 'mapping' || Boolean(workspaceInstance))
 
   return (
-    <BehaviorLibraryContext.Provider
-      value={{
-        client: backup.cloud.client,
-        userId: backup.cloud.user?.id ?? null,
-        accountReady: backup.cloud.accountReady,
-        debugMode,
-        onLogin: () => {
-          setSettingsSection('cloud')
-          navigateToPage('settings')
-        },
-      }}
-    >
+    <BehaviorLibraryContext.Provider value={behaviorLibraryContextValue}>
       <div className={`app-shell ${isMappingCanvasActive ? 'mapping-active' : ''}`}>
         <a className="skip-link" href="#main-content">
           跳至主内容
@@ -535,146 +562,162 @@ function AppController({
               className="main-content"
             >
               {activePage === 'settings' ? (
-                <SettingsPage
-                  mappingStyle={mappingStyle}
-                  onMappingStyleChange={setMappingStyle}
-                  theme={mouseProfiles.theme}
-                  onThemeChange={mouseProfiles.setTheme}
-                  presentation="panel"
-                  hideNavEnableSwitch
-                  onOpenLogs={() => void system.openLogDirectory()}
-                  cloudContent={
-                    <CloudSyncSettings
-                      cloud={backup.cloud}
-                      instances={deviceInstances.snapshot.store.instances}
-                      platform={platform}
-                    />
-                  }
-                  localDataResetContent={<LocalDataResetSettings cloud={backup.cloud} />}
-                  aboutContent={<AboutPage update={releaseUpdate} onOpenAgentConfig={() => setAgentConfigOpen(true)} />}
-                  onOpenConfigMigration={onOpenConfigMigration}
-                  onOpenUserGuide={userGuide.show}
-                  onOpenDevtools={openDevtools}
-                  debugMode={debugMode}
-                  onOpenDriverMigration={() => setDriverMigrationOpen(true)}
-                  onOpenLegacyCleanup={() => setLegacyCleanupOpen(true)}
-                  onOpenWindowsAudioDriver={openAudioDriver}
-                  onOpenVirtualAudioUpgrade={() => setVirtualAudioUpgradeOpen(true)}
-                  onBack={closeSettingsPanel}
-                  enabled={mouseProfiles.enabled}
-                  onToggleEnabled={toggleEnabled}
-                  backup={{
-                    onCreateBackup: backup.createBackup,
-                    onRestoreBackup: backup.restoreDataBackup,
-                    onImportLegacyConfig,
-                  }}
-                  onOpenSignalMonitor={() => void system.openSignalMonitor()}
-                  signalMonitorOpening={system.signalMonitorOpening}
-                  signalMonitorError={system.signalMonitorError}
-                  stretchCompensation={system.audioControls.stretchCompensation}
-                  stretchError={system.audioControls.stretchError}
-                  stretchUpdating={system.audioControls.stretchUpdating}
-                  onStretchCompensationChange={system.audioControls.updateStretchCompensation}
-                  section={settingsSection}
-                  onSectionChange={setSettingsSection}
-                  showRemoteKeyGrid={mouseProfiles.showRemoteKeyGrid}
-                  onShowRemoteKeyGridChange={mouseProfiles.setShowRemoteKeyGrid}
-                  showRecordingOverlay={mouseProfiles.showRecordingOverlay}
-                  onShowRecordingOverlayChange={mouseProfiles.setShowRecordingOverlay}
-                  platform={platform}
-                  nativeRuntime={nativeRuntime}
-                  systemProbeState={system.systemProbeState}
-                  permissions={macPermissions}
-                  inputAuthorizationStale={system.inputAuthorizationStale}
-                  inputDriver={system.systemState.drivers.input}
-                  onRequestPermission={kind => void system.requestMacPermission(kind)}
-                  onOpenSettings={kind => void system.openSystemSettings(kind)}
-                  onRefresh={() => void system.probeSystemState(false)}
-                  audioDriver={system.systemState.drivers.audio}
-                  onAudioAction={action => void system.runDriverAction('audio', action)}
-                  audioRestarting={system.audioControls.audioRestarting}
-                  audioRestartError={system.audioControls.audioRestartError}
-                  onRestartAudio={() => void system.audioControls.restartAudio().then(() => system.probeAudioState())}
-                  onProbeAudio={() => void system.probeAudioState()}
-                  onOpenSound={() => void system.openSystemSettings('sound')}
-                  onOpenManagedDriverCleanup={() => setManagedDriverCleanupOpen(true)}
-                />
+                <AppErrorBoundary compact scope="设置页面" resetKey={settingsSection}>
+                  <SettingsPage
+                    mappingStyle={mappingStyle}
+                    onMappingStyleChange={setMappingStyle}
+                    theme={mouseProfiles.theme}
+                    onThemeChange={mouseProfiles.setTheme}
+                    presentation="panel"
+                    hideNavEnableSwitch
+                    onOpenLogs={() => void system.openLogDirectory()}
+                    cloudContent={
+                      <CloudSyncSettings
+                        cloud={backup.cloud}
+                        instances={deviceInstances.snapshot.store.instances}
+                        platform={platform}
+                      />
+                    }
+                    localDataResetContent={<LocalDataResetSettings cloud={backup.cloud} />}
+                    aboutContent={
+                      <AboutPage update={releaseUpdate} onOpenAgentConfig={() => setAgentConfigOpen(true)} />
+                    }
+                    onOpenConfigMigration={onOpenConfigMigration}
+                    onOpenUserGuide={userGuide.show}
+                    onOpenDevtools={openDevtools}
+                    debugMode={debugMode}
+                    onOpenDriverMigration={() => setDriverMigrationOpen(true)}
+                    onOpenLegacyCleanup={() => setLegacyCleanupOpen(true)}
+                    onOpenWindowsAudioDriver={openAudioDriver}
+                    onOpenVirtualAudioUpgrade={() => setVirtualAudioUpgradeOpen(true)}
+                    onBack={closeSettingsPanel}
+                    enabled={mouseProfiles.enabled}
+                    onToggleEnabled={toggleEnabled}
+                    backup={{
+                      onCreateBackup: backup.createBackup,
+                      onRestoreBackup: backup.restoreDataBackup,
+                      onImportLegacyConfig,
+                    }}
+                    onOpenSignalMonitor={() => void system.openSignalMonitor()}
+                    signalMonitorOpening={system.signalMonitorOpening}
+                    signalMonitorError={system.signalMonitorError}
+                    stretchCompensation={system.audioControls.stretchCompensation}
+                    stretchError={system.audioControls.stretchError}
+                    stretchUpdating={system.audioControls.stretchUpdating}
+                    onStretchCompensationChange={system.audioControls.updateStretchCompensation}
+                    section={settingsSection}
+                    onSectionChange={setSettingsSection}
+                    showRemoteKeyGrid={mouseProfiles.showRemoteKeyGrid}
+                    onShowRemoteKeyGridChange={mouseProfiles.setShowRemoteKeyGrid}
+                    showRecordingOverlay={mouseProfiles.showRecordingOverlay}
+                    onShowRecordingOverlayChange={mouseProfiles.setShowRecordingOverlay}
+                    platform={platform}
+                    nativeRuntime={nativeRuntime}
+                    systemProbeState={system.systemProbeState}
+                    permissions={macPermissions}
+                    inputAuthorizationStale={system.inputAuthorizationStale}
+                    inputDriver={system.systemState.drivers.input}
+                    onRequestPermission={kind => void system.requestMacPermission(kind)}
+                    onOpenSettings={kind => void system.openSystemSettings(kind)}
+                    onRefresh={() => void system.probeSystemState(false)}
+                    audioDriver={system.systemState.drivers.audio}
+                    onAudioAction={action => void system.runDriverAction('audio', action)}
+                    audioRestarting={system.audioControls.audioRestarting}
+                    audioRestartError={system.audioControls.audioRestartError}
+                    onRestartAudio={() => void system.audioControls.restartAudio().then(() => system.probeAudioState())}
+                    onProbeAudio={() => void system.probeAudioState()}
+                    onOpenSound={() => void system.openSystemSettings('sound')}
+                    onOpenManagedDriverCleanup={() => setManagedDriverCleanupOpen(true)}
+                  />
+                </AppErrorBoundary>
               ) : workspacePage === 'mapping' ? (
-                <MouseMappingWorkspace
-                  nativeRuntime={nativeRuntime}
-                  platform={platform}
-                  debugMode={debugMode}
-                  mappingStyle={mappingStyle}
-                  onMappingStyleChange={setMappingStyle}
-                  macPermissions={macPermissions}
-                  systemProbeState={system.systemProbeState}
-                  inputAuthorizationStale={system.inputAuthorizationStale}
-                  foregroundApplications={foregroundApplications}
-                  mouseProfiles={mouseProfiles}
-                  mappingMainRef={mappingMainRef}
-                  behaviorEditorRef={behaviorEditorRef}
-                  rowRefs={rowRefs}
-                  mappingFileInputRef={backup.mappingFileInputRef}
-                  onOpenMappingImport={backup.openMappingImport}
-                  onImportMappings={backup.importMappings}
-                  onExportMappings={backup.exportMappings}
-                  onOpenDeviceSettings={() => setDeviceSettingsOpen(true)}
-                  showBehaviorToast={showBehaviorToast}
-                />
+                <AppErrorBoundary
+                  compact
+                  scope="按键映射工作区"
+                  resetKey={`${mouseProfiles.selectedDeviceId}:${mouseProfiles.activeProfileId}`}
+                >
+                  <MouseMappingWorkspace
+                    nativeRuntime={nativeRuntime}
+                    platform={platform}
+                    debugMode={debugMode}
+                    mappingStyle={mappingStyle}
+                    onMappingStyleChange={setMappingStyle}
+                    macPermissions={macPermissions}
+                    systemProbeState={system.systemProbeState}
+                    inputAuthorizationStale={system.inputAuthorizationStale}
+                    foregroundApplications={foregroundApplications}
+                    mouseProfiles={mouseProfiles}
+                    mappingMainRef={mappingMainRef}
+                    behaviorEditorRef={behaviorEditorRef}
+                    rowRefs={rowRefs}
+                    mappingFileInputRef={backup.mappingFileInputRef}
+                    onOpenMappingImport={backup.openMappingImport}
+                    onImportMappings={backup.importMappings}
+                    onExportMappings={backup.exportMappings}
+                    onOpenDeviceSettings={() => setDeviceSettingsOpen(true)}
+                    showBehaviorToast={showBehaviorToast}
+                  />
+                </AppErrorBoundary>
               ) : (
-                <HomeDashboard
-                  microphoneDriverAbnormal={system.microphoneDriverAbnormal}
-                  microphoneDriverWarningSuppressed={system.microphoneDriverWarningSuppressed}
-                  onDismissMicrophoneDriverWarning={system.dismissMicrophoneDriverWarning}
-                  onOpenAudioDriver={openAudioDriver}
-                  deviceContent={
-                    <DeviceHub
-                      mappingStyle={mappingStyle}
-                      selectedInstanceId={selectedInstanceId}
-                      bindInstanceId={pendingBindingId}
-                      onBindingOpened={() => setPendingBindingId(null)}
-                      onSelectInstance={setSelectedInstanceId}
-                      captureOpen={captureOpen}
-                      onCaptureOpenChange={setCaptureOpen}
-                      onDeviceOrderChange={() => setDeviceOrderRevision(revision => revision + 1)}
-                      onOpenAudioDriver={openAudioDriver}
-                      onOpenBluetoothSettings={() => void system.openSystemSettings('bluetooth')}
-                      onOpenDeviceManager={() => void system.openSystemSettings('deviceManager')}
-                      onOpenLogs={() => void system.openLogDirectory()}
-                      controller={deviceInstances}
-                      onBrandClick={handleBrandClick}
-                      native={nativeRuntime}
-                      platform={platform}
-                      permissions={macPermissions}
-                      mouseProfileName={
-                        mouseProfiles.profiles.find(profile => profile.id === mouseProfiles.runtimeMouseProfileId)
-                          ?.name ?? '默认配置'
-                      }
-                      onToast={showBehaviorToast}
-                      onPermissions={() => {
-                        setSettingsSection('permissions')
-                        navigateToPage('settings')
-                      }}
-                      onOpenAudioCalibration={openInstanceAudioCalibration}
-                      driverAction={system.managedDriverAction}
-                      onInstallDriver={system.installManagedDriver}
-                      onUnbindDevice={system.unbindManagedInstance}
-                      onRemoveDevice={system.removeManagedInstance}
-                      onLegacy={deviceId => {
-                        mouseProfiles.setSelectedDeviceId(deviceId)
-                        const device = devices.find(d => d.id === deviceId)!
-                        mouseProfiles.selectBehaviorTarget(
-                          getStoredDeviceInput(device.id, device.inputIds),
-                          'click',
-                          false,
-                        )
-                        navigateToPage('mapping')
-                      }}
-                    />
-                  }
-                  nativeRuntime={nativeRuntime}
-                  settingsButtonRef={settingsButtonRef}
-                />
+                <AppErrorBoundary
+                  compact
+                  scope={captureOpen ? '设备采集台' : '设备工作区'}
+                  resetKey={`${captureOpen ? 'capture' : 'hub'}:${selectedInstanceId ?? ''}`}
+                >
+                  <HomeDashboard
+                    microphoneDriverAbnormal={system.microphoneDriverAbnormal}
+                    microphoneDriverWarningSuppressed={system.microphoneDriverWarningSuppressed}
+                    onDismissMicrophoneDriverWarning={system.dismissMicrophoneDriverWarning}
+                    onOpenAudioDriver={openAudioDriver}
+                    deviceContent={
+                      <DeviceHub
+                        mappingStyle={mappingStyle}
+                        selectedInstanceId={selectedInstanceId}
+                        bindInstanceId={pendingBindingId}
+                        onBindingOpened={() => setPendingBindingId(null)}
+                        onSelectInstance={setSelectedInstanceId}
+                        captureOpen={captureOpen}
+                        onCaptureOpenChange={setCaptureOpen}
+                        onDeviceOrderChange={() => setDeviceOrderRevision(revision => revision + 1)}
+                        onOpenAudioDriver={openAudioDriver}
+                        onOpenBluetoothSettings={() => void system.openSystemSettings('bluetooth')}
+                        onOpenDeviceManager={() => void system.openSystemSettings('deviceManager')}
+                        onOpenLogs={() => void system.openLogDirectory()}
+                        controller={deviceInstances}
+                        onBrandClick={handleBrandClick}
+                        native={nativeRuntime}
+                        platform={platform}
+                        permissions={macPermissions}
+                        mouseProfileName={
+                          mouseProfiles.profiles.find(profile => profile.id === mouseProfiles.runtimeMouseProfileId)
+                            ?.name ?? '默认配置'
+                        }
+                        onToast={showBehaviorToast}
+                        onPermissions={() => {
+                          setSettingsSection('permissions')
+                          navigateToPage('settings')
+                        }}
+                        onOpenAudioCalibration={openInstanceAudioCalibration}
+                        driverAction={system.managedDriverAction}
+                        onInstallDriver={system.installManagedDriver}
+                        onUnbindDevice={system.unbindManagedInstance}
+                        onRemoveDevice={system.removeManagedInstance}
+                        onLegacy={deviceId => {
+                          mouseProfiles.setSelectedDeviceId(deviceId)
+                          const device = devices.find(d => d.id === deviceId)!
+                          mouseProfiles.selectBehaviorTarget(
+                            getStoredDeviceInput(device.id, device.inputIds),
+                            'click',
+                            false,
+                          )
+                          navigateToPage('mapping')
+                        }}
+                      />
+                    }
+                    nativeRuntime={nativeRuntime}
+                    settingsButtonRef={settingsButtonRef}
+                  />
+                </AppErrorBoundary>
               )}
             </main>
           </div>

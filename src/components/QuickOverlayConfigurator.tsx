@@ -205,6 +205,10 @@ export function QuickOverlayConfigurator<Id extends string>({
     inputId: selected?.id ?? '',
     sig: JSON.stringify(sequence),
   })
+  const behaviorsRef = useRef(behaviors)
+  behaviorsRef.current = behaviors
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
 
   const clearPromptTimer = useCallback(() => {
     if (promptTimerRef.current !== null && typeof clearTimeout === 'function') {
@@ -213,17 +217,29 @@ export function QuickOverlayConfigurator<Id extends string>({
     }
   }, [])
 
-  useEffect(() => clearPromptTimer, [clearPromptTimer])
-
   const commitPromptSequence = useCallback(
-    (input: MappingInput<Id>, draft: QuickPromptDraft, baseSequence: Behavior[]) => {
+    (input: MappingInput<Id>, draft: QuickPromptDraft, baseSequence: Behavior[], markClean = true) => {
       const nextClick = buildQuickPromptSequence(draft, baseSequence)
       lastCommittedRef.current = { inputId: input.id, sig: JSON.stringify(nextClick) }
       dirtyPromptRef.current = null
-      setPromptDirty(false)
-      onChange(input.id, { ...(behaviors[input.id] ?? emptySequence), click: nextClick })
+      if (markClean) setPromptDirty(false)
+      onChangeRef.current(input.id, { ...(behaviorsRef.current[input.id] ?? emptySequence), click: nextClick })
     },
-    [behaviors, onChange],
+    [],
+  )
+
+  useEffect(
+    () => () => {
+      clearPromptTimer()
+      const pending = dirtyPromptRef.current
+      if (!pending) return
+      if (pending.blockedNonPrompt && !pending.draft.title.trim() && !pending.draft.content) {
+        dirtyPromptRef.current = null
+        return
+      }
+      commitPromptSequence(pending.input, pending.draft, pending.baseSequence, false)
+    },
+    [clearPromptTimer, commitPromptSequence],
   )
 
   const flushPendingPrompt = useCallback(() => {
@@ -314,8 +330,14 @@ export function QuickOverlayConfigurator<Id extends string>({
 
   useEffect(() => setName(profileName), [profileName])
   useEffect(() => {
-    if (preview) previewRef.current?.showModal()
+    const modal = previewRef.current
+    if (!preview || !modal) return
+    if (!modal.open) modal.showModal()
+    return () => {
+      if (modal.open !== false) modal.close()
+    }
   }, [preview])
+  const closePreview = useCallback(() => setPreview(false), [])
   useEffect(() => {
     if (!menu) return
     menuRef.current?.querySelector('button')?.focus()
@@ -332,7 +354,7 @@ export function QuickOverlayConfigurator<Id extends string>({
     else setName(profileName)
   }
   const writeClick = (input: MappingInput<Id>, click: Behavior[]) =>
-    onChange(input.id, { ...(behaviors[input.id] ?? emptySequence), click })
+    onChangeRef.current(input.id, { ...(behaviorsRef.current[input.id] ?? emptySequence), click })
 
   const updatePromptDraft = (next: QuickPromptDraft, immediate = false) => {
     if (!selected) return
@@ -385,7 +407,7 @@ export function QuickOverlayConfigurator<Id extends string>({
     if (!additions.length) return
     selectKeyInput(input.id)
     const commit = (steps: Behavior[]) => {
-      const current = behaviors[input.id]?.click ?? emptySequence.click
+      const current = behaviorsRef.current[input.id]?.click ?? emptySequence.click
       if (writeClick(input, insertQuickOverlaySteps(current, index, steps)) !== false) {
         recordLibraryAdditions(libraryItems)
         setEdit(null)
@@ -420,10 +442,11 @@ export function QuickOverlayConfigurator<Id extends string>({
         onSave: draft => {
           const normalized = normalizeBehavior({ ...draft, libraryItemId: behavior.libraryItemId })
           if (!normalized) return
+          const currentClick = behaviorsRef.current[input.id]?.click ?? emptySequence.click
           if (
             writeClick(
               input,
-              sequence.map(step => (step.id === behavior.id ? normalized : step)),
+              currentClick.map(step => (step.id === behavior.id ? normalized : step)),
             ) !== false
           ) {
             setEdit(null)
@@ -1045,7 +1068,7 @@ export function QuickOverlayConfigurator<Id extends string>({
             aria-label="快捷交互窗实时模拟"
             onCancel={() => setPreview(false)}
           >
-            <QuickOverlayPresentation view={previewView} preview onDismiss={() => setPreview(false)} />
+            <QuickOverlayPresentation view={previewView} preview onDismiss={closePreview} />
           </dialog>,
           document.body,
         )}

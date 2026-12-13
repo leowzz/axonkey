@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { assertSafeSvgMarkup, decodeXmlEntities } from '../shared/descriptorSvg.ts'
 
 export const CAPTURE_EVENT_NAME = 'axonkey-device-capture'
 export const HID_EVENT_DRAG_MIME = 'application/x-axonkey-hid-event'
@@ -329,20 +330,20 @@ export async function captureCompileSvg(
 
 export async function captureSaveExport(
   params: {
-    svgPath: string
+    defaultSvgFilename: string
     svgContent: string
-    markdownPath?: string | null
+    defaultMarkdownFilename?: string | null
     markdownContent?: string | null
   },
   native?: boolean,
-): Promise<boolean> {
+): Promise<string | null> {
   if (!isTauriCaptureRuntime(native)) {
     throw new Error('本地路径写入需在桌面应用中运行')
   }
-  return invoke<boolean>('capture_save_export', {
-    svgPath: params.svgPath,
+  return invoke<string | null>('capture_save_export', {
+    defaultSvgFilename: params.defaultSvgFilename,
     svgContent: params.svgContent,
-    markdownPath: params.markdownPath ?? null,
+    defaultMarkdownFilename: params.defaultMarkdownFilename ?? null,
     markdownContent: params.markdownContent ?? null,
   })
 }
@@ -397,18 +398,7 @@ export async function listenCaptureEvents(
 }
 
 export function sanitizeAndExtractSvgStage(rawSvg: string): SanitizedCaptureSvg {
-  const svgContent = rawSvg.trim()
-  if (!svgContent) throw new Error('SVG 内容为空')
-  if (/<!\s*(DOCTYPE|ENTITY)\b/i.test(svgContent)) {
-    throw new Error('不支持包含 DOCTYPE 或实体声明的 SVG')
-  }
-  const rootMatch = svgContent.match(/<svg\b[^>]*>/i)
-  if (!rootMatch || !/<\/svg>\s*$/i.test(svgContent)) {
-    throw new Error('无效的 SVG 根元素')
-  }
-  assertSafeSvgMarkup(svgContent)
-
-  const rootAttrs = parseXmlAttributes(rootMatch[0])
+  const { svgContent, rootAttrs } = assertSafeSvgMarkup(rawSvg)
   const viewBox = parseSvgViewBox(rootAttrs)
   const labelsById = extractInputLabels(svgContent)
   const hotzones = extractSvgHotzones(svgContent, labelsById)
@@ -1012,43 +1002,6 @@ export function matchSamplesAgainstRawFrame(
   return { pressedIds, releasedIds }
 }
 
-function assertSafeSvgMarkup(svgContent: string) {
-  const forbiddenTag = svgContent.match(/<\s*\/?\s*(script|foreignObject|iframe|object|embed|audio|video)\b/i)
-  if (forbiddenTag) {
-    throw new Error(`SVG 包含不允许的标签：<${forbiddenTag[1]}>`)
-  }
-  for (const tagMatch of svgContent.matchAll(/<[a-zA-Z][\w:-]*(?:\s+[^<>]*?)?>/g)) {
-    const attrs = parseXmlAttributes(tagMatch[0])
-    for (const [name, value] of Object.entries(attrs)) {
-      const local = name.includes(':') ? name.split(':').pop()! : name
-      if (/^on/i.test(local)) {
-        throw new Error(`SVG 不能包含事件处理属性：${name}`)
-      }
-      if ((local === 'href' || name === 'xlink:href') && value.trim() && !value.trim().startsWith('#')) {
-        throw new Error('SVG 不能引用外部资源链接')
-      }
-      if (/javascript\s*:/i.test(value)) {
-        throw new Error('SVG 包含不安全协议引用')
-      }
-      assertInternalUrlRefs(value)
-    }
-  }
-  for (const styleMatch of svgContent.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) {
-    if (/@import/i.test(styleMatch[1])) {
-      throw new Error('SVG 样式不能使用 @import')
-    }
-    assertInternalUrlRefs(styleMatch[1])
-  }
-}
-
-function assertInternalUrlRefs(text: string) {
-  for (const match of text.matchAll(/url\(\s*['"]?([^)'"\s]+)/gi)) {
-    if (!match[1].startsWith('#')) {
-      throw new Error('SVG 样式或属性不能加载外部 url() 资源')
-    }
-  }
-}
-
 function parseSvgViewBox(rootAttrs: Record<string, string>) {
   const rawViewBox = rootAttrs.viewBox?.trim()
   if (rawViewBox) {
@@ -1160,24 +1113,6 @@ function parseXmlAttributes(tag: string): Record<string, string> {
   )
 }
 
-function decodeXmlEntities(value: string): string {
-  return value.replace(/&(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/gi, entity => {
-    const known: Record<string, string> = {
-      '&amp;': '&',
-      '&lt;': '<',
-      '&gt;': '>',
-      '&quot;': '"',
-      '&apos;': "'",
-    }
-    return (
-      known[entity] ??
-      String.fromCodePoint(
-        entity[2].toLowerCase() === 'x' ? Number.parseInt(entity.slice(3, -1), 16) : Number(entity.slice(2, -1)),
-      )
-    )
-  })
-}
-
 function escapeXmlAttr(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
@@ -1191,8 +1126,8 @@ function extractTextTag(svgContent: string, tagName: string): string | null {
 function replaceRootOrDeviceStatus(svg: string, status: string): string {
   let next = svg.replace(/<svg\b[^>]*>/i, tag => {
     let updated = /\bdata-ak-status\s*=/i.test(tag)
-      ? tag.replace(/(\bdata-ak-status\s*=\s*["'])[^"']*(['"])/i, `$1${status}$2`)
-      : tag.replace(/>$/, ` data-ak-status="${status}">`)
+      ? tag.replace(/(\bdata-ak-status\s*=\s*["'])[^"']*(['"])/i, (_m, p1: string, p2: string) => `${p1}${status}${p2}`)
+      : tag.replace(/>$/, () => ` data-ak-status="${status}">`)
     if (!/\bdata-ak-revision\s*=/i.test(updated)) {
       updated = updated.replace(/>$/, ' data-ak-revision="1">')
     }
@@ -1200,8 +1135,8 @@ function replaceRootOrDeviceStatus(svg: string, status: string): string {
   })
   next = next.replace(/<ak:device\b[^>]*>/i, tag => {
     let updated = /\bstatus\s*=/i.test(tag)
-      ? tag.replace(/(\bstatus\s*=\s*["'])[^"']*(['"])/i, `$1${status}$2`)
-      : tag.replace(/>$/, ` status="${status}">`)
+      ? tag.replace(/(\bstatus\s*=\s*["'])[^"']*(['"])/i, (_m, p1: string, p2: string) => `${p1}${status}${p2}`)
+      : tag.replace(/>$/, () => ` status="${status}">`)
     if (!/\brevision\s*=/i.test(updated)) {
       updated = updated.replace(/>$/, ' revision="1">')
     }
@@ -1217,20 +1152,36 @@ function applyLocalMetadataOverrides(svg: string, overrides: CaptureMetadataOver
   const vendor = overrides.vendor?.trim()
   const model = overrides.model?.trim()
   if (deviceId) {
-    next = next.replace(/(<svg\b[^>]*?\bdata-ak-device\s*=\s*["'])[^"']*(['"])/i, `$1${escapeXmlAttr(deviceId)}$2`)
-    next = next.replace(/(<ak:device\b[^>]*?\bid\s*=\s*["'])[^"']*(['"])/i, `$1${escapeXmlAttr(deviceId)}$2`)
+    const escapedId = escapeXmlAttr(deviceId)
+    next = next.replace(
+      /(<svg\b[^>]*?\bdata-ak-device\s*=\s*["'])[^"']*(['"])/i,
+      (_m, p1: string, p2: string) => `${p1}${escapedId}${p2}`,
+    )
+    next = next.replace(
+      /(<ak:device\b[^>]*?\bid\s*=\s*["'])[^"']*(['"])/i,
+      (_m, p1: string, p2: string) => `${p1}${escapedId}${p2}`,
+    )
   }
   if (displayName) {
+    const escapedDisplayName = escapeXmlAttr(displayName)
     next = next.replace(
       /(<ak:device\b[^>]*?\bdisplay-name\s*=\s*["'])[^"']*(['"])/i,
-      `$1${escapeXmlAttr(displayName)}$2`,
+      (_m, p1: string, p2: string) => `${p1}${escapedDisplayName}${p2}`,
     )
   }
   if (vendor) {
-    next = next.replace(/(<ak:device\b[^>]*?\bvendor\s*=\s*["'])[^"']*(['"])/i, `$1${escapeXmlAttr(vendor)}$2`)
+    const escapedVendor = escapeXmlAttr(vendor)
+    next = next.replace(
+      /(<ak:device\b[^>]*?\bvendor\s*=\s*["'])[^"']*(['"])/i,
+      (_m, p1: string, p2: string) => `${p1}${escapedVendor}${p2}`,
+    )
   }
   if (model) {
-    next = next.replace(/(<ak:device\b[^>]*?\bmodel\s*=\s*["'])[^"']*(['"])/i, `$1${escapeXmlAttr(model)}$2`)
+    const escapedModel = escapeXmlAttr(model)
+    next = next.replace(
+      /(<ak:device\b[^>]*?\bmodel\s*=\s*["'])[^"']*(['"])/i,
+      (_m, p1: string, p2: string) => `${p1}${escapedModel}${p2}`,
+    )
   }
   return next
 }
@@ -1346,7 +1297,7 @@ function injectIdentityIfMissing(svg: string, candidate: CaptureCandidate): stri
     ? ` information-required="true" model-contains="${escapeXmlAttr(candidate.gattInfo.modelNumber)}"`
     : ''
   const identityBlock = `\n      <ak:identity>\n        <ak:match vid="${vid}" pid="${pid}"${prefixAttr}${modelAttr}/>\n      </ak:identity>`
-  return svg.replace(/(<ak:device\b[^>]*>)/i, `$1${identityBlock}`)
+  return svg.replace(/(<ak:device\b[^>]*>)/i, (_m, p1: string) => `${p1}${identityBlock}`)
 }
 
 export const CAPTURE_TEMP_SNAPSHOT_TTL_MS = 15 * 60 * 1000

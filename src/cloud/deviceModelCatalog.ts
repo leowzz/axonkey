@@ -273,6 +273,13 @@ export function writeCachedDeviceModelCatalog(
   notifyDeviceModelCatalogListeners()
 }
 
+export function invalidateDeviceModelCatalogMemoryCache(storage?: CatalogCacheStorage) {
+  if (storage) {
+    memoryCacheByStorage.delete(storage)
+  }
+  fallbackMemoryCache = null
+}
+
 export function clearDeviceModelCatalogCache(storage?: CatalogCacheStorage) {
   if (storage) {
     memoryCacheByStorage.delete(storage)

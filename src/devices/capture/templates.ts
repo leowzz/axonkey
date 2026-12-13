@@ -1175,10 +1175,10 @@ function upsertXmlAttr(tag: string, name: string, value: string): string {
   const escapedVal = escapeXml(value)
   const regex = new RegExp(`(\\b${escapedName}\\s*=\\s*)(["'])[\\s\\S]*?\\2`, 'i')
   if (regex.test(tag)) {
-    return tag.replace(regex, `$1"${escapedVal}"`)
+    return tag.replace(regex, (_full, prefix: string) => `${prefix}"${escapedVal}"`)
   }
   const closing = /\/\s*>$/.test(tag) ? '/>' : '>'
-  return tag.replace(/\/?\s*>$/, ` ${name}="${escapedVal}"${closing}`)
+  return tag.replace(/\/?\s*>$/, () => ` ${name}="${escapedVal}"${closing}`)
 }
 
 function removeXmlAttr(tag: string, names: readonly string[]): string {

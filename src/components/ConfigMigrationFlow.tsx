@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { downloadDir, join } from '@tauri-apps/api/path'
 import AppController from '../app/index'
 import { appStorage, flushAppStorage } from '../appStorage'
 import { ConfigMigrationDialog } from './ConfigMigrationDialog'
@@ -186,9 +185,7 @@ export function ConfigMigrationFlow() {
 async function exportLegacyToDownloads() {
   if (!('__TAURI_INTERNALS__' in window)) throw new Error('请在桌面应用中导出并删除旧配置。')
   const { filename, content } = createLegacyConfigExport(appStorage)
-  const path = await join(await downloadDir(), filename)
-  await invoke('write_mapping_file', { path, content })
-  return path
+  return invoke<string>('export_legacy_to_downloads', { filename, content })
 }
 
 async function saveRemote(instance: DeviceInstance) {

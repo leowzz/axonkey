@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { CornerDownLeft, Sparkles, X } from 'lucide-react'
@@ -6,8 +6,8 @@ import type { Platform } from '../appTypes'
 import {
   activateCatalogDeviceDescriptors,
   applyLocalCustomDevices,
-  clearDeviceModelCatalogCache,
   hydratePreviewLocalCustomDevices,
+  invalidateDeviceModelCatalogMemoryCache,
   readCachedDeviceModelCatalog,
   type LocalCustomDeviceEntry,
 } from '../cloud/deviceModelCatalog'
@@ -142,7 +142,11 @@ export function QuickOverlay() {
 
     const onStorage = (event: StorageEvent) => {
       if (!event.key || event.key.startsWith('axonkey.device-model-catalog')) {
-        clearDeviceModelCatalogCache()
+        try {
+          invalidateDeviceModelCatalogMemoryCache(window.localStorage)
+        } catch {
+          invalidateDeviceModelCatalogMemoryCache()
+        }
         hydrateCatalog()
       }
     }
@@ -205,24 +209,40 @@ export function QuickOverlay() {
     [session, platform],
   )
 
-  if (!session) return null
-
-  const dismiss = () => {
-    void invoke('dismiss_quick_overlay', { revision: session.revision }).catch(error =>
+  const dismiss = useCallback(() => {
+    if (!revision) return
+    void invoke('dismiss_quick_overlay', { revision }).catch(error =>
       logError('Failed to dismiss quick overlay', error),
     )
-  }
+  }, [revision])
 
-  const clearClipboard = () => {
+  const clearClipboard = useCallback(() => {
     void invoke('clear_clipboard_history').catch(error => logError('Failed to clear clipboard history', error))
-  }
+  }, [])
 
-  const selectClipboardItem = (index: number) => {
-    void invoke('select_clipboard_overlay_item', {
-      revision: session.revision,
-      index,
-    }).catch(error => logError('Failed to select clipboard overlay item', error))
-  }
+  const selectClipboardItem = useCallback(
+    (index: number) => {
+      if (!revision) return
+      void invoke('select_clipboard_overlay_item', {
+        revision,
+        index,
+      }).catch(error => logError('Failed to select clipboard overlay item', error))
+    },
+    [revision],
+  )
+
+  const triggerInput = useCallback(
+    (inputId: string) => {
+      if (!revision) return
+      void invoke('trigger_quick_overlay_input', {
+        revision,
+        inputId,
+      }).catch(error => logError('Failed to trigger quick overlay input', error))
+    },
+    [revision],
+  )
+
+  if (!session) return null
 
   if (session.clipboard) {
     return (
@@ -238,13 +258,6 @@ export function QuickOverlay() {
   }
 
   if (!view) return null
-
-  const triggerInput = (inputId: string) => {
-    void invoke('trigger_quick_overlay_input', {
-      revision: session.revision,
-      inputId,
-    }).catch(error => logError('Failed to trigger quick overlay input', error))
-  }
 
   return (
     <QuickOverlayPresentation
@@ -269,15 +282,17 @@ export function QuickOverlayPresentation({
   onTrigger?: (inputId: string) => void
 }) {
   const [hoveredSlotId, setHoveredSlotId] = useState('')
+  const onDismissRef = useRef(onDismiss)
+  onDismissRef.current = onDismiss
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.preventDefault()
-      onDismiss()
+      onDismissRef.current()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onDismiss])
+  }, [])
   const { defaultDetailSlot, slotLookup } = useMemo(() => {
     const allSlots = collectAllSlots(view.surface)
     const map = new Map<string, QuickOverlayKeySlot>()

@@ -21,6 +21,7 @@ const defaults = (): CloudPreferences => ({ session: null, autoSync: false, acco
 export function useCloudSync(options: {
   native: boolean
   ready: boolean
+  changeVersion?: number | (() => number)
   snapshot: (memory: SyncMemory) => CloudSnapshot
   restore: (cloud: CloudState, selection: RestoreSelection) => Promise<void>
   clearLocalData: () => Promise<void>
@@ -34,9 +35,11 @@ export function useCloudSync(options: {
   const working = useRef(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const [skippedCustomDevices, setSkippedCustomDevices] = useState(0)
   const [conflict, setConflict] = useState<'initial' | 'changed' | null>(null)
   const [pendingRestore, setPendingRestore] = useState<CloudState | null>(null)
   const retryAt = useRef(0)
+  const lastCheckedVersion = useRef<number | null>(null)
   const update = (value: CloudPreferences) => {
     const { session: _session, ...stored } = value
     appStorage.setItem(storageKey, JSON.stringify(stored))
@@ -71,7 +74,7 @@ export function useCloudSync(options: {
       return {
         status: response.status,
         etag: response.headers.get('ETag') ?? undefined,
-        body: response.status === 204 ? null : await response.json(),
+        body: response.status === 204 ? null : await parseResponseBody(response),
         requestId: response.headers.get('X-Request-ID') ?? undefined,
       }
     }
@@ -177,18 +180,24 @@ export function useCloudSync(options: {
         setError(error instanceof Error ? error.message : String(error))
       }
       retryAt.current = Date.now() + 60000
+      lastCheckedVersion.current = null
     } finally {
       working.current = false
       setBusy(false)
     }
   }
 
+  function currentUserId(): string {
+    const id = client.session?.user.id ?? current.current.session?.user.id
+    if (!id) throw new RelayError(401, 'login_required', '请先登录')
+    return id
+  }
   function account() {
-    const id = client.session!.user.id
+    const id = currentUserId()
     return current.current.accounts[id] ?? { memory: {}, lastSync: null, fingerprint: null }
   }
   function saveAccount(value: ReturnType<typeof account>) {
-    const id = client.session!.user.id
+    const id = currentUserId()
     update({ ...current.current, accounts: { ...current.current.accounts, [id]: value } })
   }
   const sync = (overwrite = false, source: 'manual' | 'automatic' = 'manual') =>
@@ -199,6 +208,9 @@ export function useCloudSync(options: {
           setMessage('正在保存本地配置，请稍后同步')
           return 'local_not_ready'
         }
+        const rawVersion = latest.current.changeVersion
+        const checkedVersion =
+          typeof rawVersion === 'function' ? rawVersion() : typeof rawVersion === 'number' ? rawVersion : null
         const snapshot = latest.current.snapshot(account().memory)
         logCloud('sync.snapshot', {
           source,
@@ -206,7 +218,7 @@ export function useCloudSync(options: {
           documents: snapshot.documents.length,
           settings: Object.keys(snapshot.settings).length,
         })
-        await uploadCloud(
+        const result = await uploadCloud(
           client,
           snapshot,
           account().memory,
@@ -214,8 +226,14 @@ export function useCloudSync(options: {
           overwrite,
         )
         saveAccount({ ...account(), lastSync: new Date().toISOString(), fingerprint: fingerprint(snapshot) })
+        if (checkedVersion !== null) lastCheckedVersion.current = checkedVersion
+        setSkippedCustomDevices(result.skippedCustomDevices)
         setConflict(null)
-        setMessage('配置已同步到云端')
+        setMessage(
+          result.skippedCustomDevices > 0
+            ? `配置已同步到云端（已跳过 ${result.skippedCustomDevices} 台本机自定义设备）`
+            : '配置已同步到云端',
+        )
       },
       true,
     )
@@ -223,15 +241,26 @@ export function useCloudSync(options: {
   syncRef.current = sync
 
   useEffect(() => {
+    lastCheckedVersion.current = null
     if (!preferences.session || !preferences.autoSync) return
     const tick = () => {
       if (typeof document !== 'undefined' && document.hidden) return
       if (!latest.current.ready || working.current || Date.now() < retryAt.current) return
+      const activeSession = current.current.session
+      if (!activeSession) return
       try {
-        const saved = current.current.accounts[current.current.session!.user.id]
+        const saved = current.current.accounts[activeSession.user.id]
+        const rawVersion = latest.current.changeVersion
+        const version =
+          typeof rawVersion === 'function' ? rawVersion() : typeof rawVersion === 'number' ? rawVersion : null
+        if (version !== null && lastCheckedVersion.current === version && saved?.fingerprint != null) {
+          return
+        }
         const snapshot = latest.current.snapshot(saved?.memory ?? {})
+        if (version !== null) lastCheckedVersion.current = version
         if (fingerprint(snapshot) !== saved?.fingerprint) void syncRef.current(false, 'automatic')
       } catch (error) {
+        lastCheckedVersion.current = null
         logCloud('sync.snapshot.failed', { ...relayFailureDetails(error), retry_after_ms: 60000 }, 'error')
         setError(error instanceof Error ? error.message : String(error))
         retryAt.current = Date.now() + 60000
@@ -265,6 +294,7 @@ export function useCloudSync(options: {
     busy: busy || !accountLoaded,
     error,
     message,
+    skippedCustomDevices,
     conflict,
     pendingRestore,
     ready: options.ready,
@@ -285,6 +315,7 @@ export function useCloudSync(options: {
       logCloud('sync.auto.changed', { enabled: value })
       update({ ...current.current, autoSync: value })
       retryAt.current = 0
+      lastCheckedVersion.current = null
     },
     sendCode: (channel: 'email' | 'sms', target: string, sent: (seconds: number) => void) =>
       run(`auth.send_code.${channel}`, async () => {
@@ -387,6 +418,16 @@ function isTemporarySyncFailure(error: unknown) {
   if (error instanceof RelayError) return error.status >= 500 || error.status === 429
   if (error instanceof Error) return ['TypeError', 'AbortError', 'TimeoutError'].includes(error.name)
   return typeof error === 'string' && error.startsWith('无法连接云端')
+}
+
+async function parseResponseBody(response: Response): Promise<unknown> {
+  const raw = await response.text()
+  if (!raw.trim()) return null
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return { code: 'invalid_response', detail: raw.slice(0, 200) }
+  }
 }
 
 function readPreferences(): CloudPreferences {

@@ -4,7 +4,7 @@ import appPackage from '../../package.json'
 import { profilesStorageKey, settingsStorageKey } from '../appConfig'
 import { appStorage, flushAppStorage } from '../appStorage'
 import type { Platform } from '../appTypes'
-import type { TriggerBehaviors } from '../behaviorModel'
+import { highRiskBehaviorTypes, type HighRiskBehaviorType, type TriggerBehaviors } from '../behaviorModel'
 import { cliSchema, type CliRequest } from '../cliContract'
 import type { CatalogDeviceModel } from '../cloud/deviceModelCatalog'
 import { mouseInputs } from '../components/MouseMapping'
@@ -16,7 +16,7 @@ import {
   processInstanceCliRequest,
   resolveCliInstance,
 } from '../devices/integration/instanceCli'
-import { supportPackages } from '../devices/integration/model'
+import { getSupportPackages } from '../devices/integration/model'
 import type { DeviceController } from '../devices/integration/useDeviceInstances'
 import { devices } from '../devices/registry'
 import { processMouseCliRequest } from '../mouseCli'
@@ -25,6 +25,53 @@ import { logError } from '../runtimeLogging'
 import { useCliRequests } from '../useCliRequests'
 import type { useForegroundApplications } from '../useForegroundApplications'
 import type { MouseProfilesController } from './useMouseProfiles'
+
+export const cliAllowHighRiskBehaviorsStorageKey = 'axonkey.cli-allow-high-risk-behaviors.v1'
+
+export function isCliHighRiskBehaviorsAllowed(storage: Pick<Storage, 'getItem'> = appStorage): boolean {
+  try {
+    const raw = storage.getItem(cliAllowHighRiskBehaviorsStorageKey)
+    return raw === '1' || raw === 'true'
+  } catch {
+    return false
+  }
+}
+
+export function setCliHighRiskBehaviorsAllowed(
+  enabled: boolean,
+  storage: Pick<Storage, 'setItem' | 'removeItem'> = appStorage,
+): void {
+  if (enabled) storage.setItem(cliAllowHighRiskBehaviorsStorageKey, '1')
+  else storage.removeItem(cliAllowHighRiskBehaviorsStorageKey)
+}
+
+function collectHighRiskCliTypes(params: CliParams): HighRiskBehaviorType[] {
+  const raw = params.sequence ?? params.actions ?? (params.action === undefined ? [] : [params.action])
+  if (!Array.isArray(raw)) return []
+  const found: HighRiskBehaviorType[] = []
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const type = (entry as Record<string, unknown>).type
+    if (
+      typeof type === 'string' &&
+      (highRiskBehaviorTypes as readonly string[]).includes(type) &&
+      !found.includes(type as HighRiskBehaviorType)
+    ) {
+      found.push(type as HighRiskBehaviorType)
+    }
+  }
+  return found
+}
+
+function assertCliHighRiskWriteAllowed(method: string, params: CliParams) {
+  if (method !== 'mapping.set') return
+  const highRiskTypes = collectHighRiskCliTypes(params)
+  if (highRiskTypes.length === 0 || isCliHighRiskBehaviorsAllowed()) return
+  throw new CliOperationError(
+    'high_risk_behavior_blocked',
+    `默认禁止通过 CLI 写入高危外部执行行为（${highRiskTypes.join('、')}）。请在应用中手动配置，或显式开启 CLI 高危行为写入许可后再试。`,
+  )
+}
 
 type CliParams = Record<string, unknown>
 
@@ -89,6 +136,7 @@ export function useCliDispatcher({
     profileStateRef,
     mouseGlobalProfileRef,
     inputSettingsRef,
+    syncInputSettings,
   } = mouseProfiles
 
   const processCliRequest = useCallback(
@@ -105,6 +153,7 @@ export function useCliDispatcher({
       try {
         if (request.protocol !== cliSchema) throw new CliOperationError('invalid_arguments', '不支持的 CLI 协议版本')
         const params = cliParams(request.params)
+        assertCliHighRiskWriteAllowed(request.method, params)
         const platformName = cliPlatform(platform)
         const snapshot = await deviceInstances.refresh(true)
         const instanceContext = {
@@ -122,7 +171,7 @@ export function useCliDispatcher({
         }
         if (snapshot.error) throw new CliOperationError('app_error', snapshot.error)
         const cliDevices = [
-          ...supportPackages.map(item => ({
+          ...getSupportPackages().map(item => ({
             id: item.kind,
             name: item.name,
             model: item.model,
@@ -141,6 +190,7 @@ export function useCliDispatcher({
               applications: foregroundApplications,
               platform: platformName,
               appVersion: appPackage.version,
+              highRiskWritePolicy: isCliHighRiskBehaviorsAllowed() ? 'allowed' : 'blocked_by_default',
               triggers: ['click', 'doubleClick', 'longPress'],
               sequence: {
                 type: 'array',
@@ -287,7 +337,10 @@ export function useCliDispatcher({
           let device = cliDevices.find(item => item.id.toLowerCase() === (instance?.kind.toLowerCase() ?? selector))
           if (!device) {
             instance = resolveCliInstance(params, snapshot)
-            device = cliDevices.find(item => item.id === instance!.kind)!
+            device = cliDevices.find(item => item.id.toLowerCase() === instance!.kind.toLowerCase())
+          }
+          if (!device) {
+            throw new InstanceCliError('invalid_target', `当前版本不支持设备型号：${instance?.kind ?? selector}`)
           }
           const remoteView = device.remoteView
           const artwork = remoteView
@@ -387,10 +440,7 @@ export function useCliDispatcher({
               }
             }
             await flushAppStorage()
-            inputSettingsRef.current = { ...inputSettingsRef.current, mouseEnabled: nextEnabled }
-            await invoke('update_input_settings', {
-              settings: inputSettingsRef.current,
-            })
+            await syncInputSettings({ ...inputSettingsRef.current, mouseEnabled: nextEnabled })
             setMouseEnabled(nextEnabled)
           }
           await respond({
@@ -464,8 +514,10 @@ export function useCliDispatcher({
                 behaviors: scoped,
               }
             })
-            await invoke('update_input_settings', {
-              settings: { ...inputSettingsRef.current, behaviors: runtime, quickProfiles: cliQuickProfiles },
+            await syncInputSettings({
+              ...inputSettingsRef.current,
+              behaviors: runtime,
+              quickProfiles: cliQuickProfiles,
             })
           },
         )
@@ -499,6 +551,7 @@ export function useCliDispatcher({
       setMouseEnabled,
       setMouseGlobalProfileId,
       setProfiles,
+      syncInputSettings,
     ],
   )
 

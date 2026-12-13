@@ -30,7 +30,8 @@ export class RelayError extends Error {
 export class RelayClient {
   private refreshing: Promise<void> | null = null
   private transport: RelayTransport
-  session: RelaySession | null
+  private _session: RelaySession | null
+  private sessionEpoch = 0
   private save: (session: RelaySession | null) => void | Promise<void>
   constructor(
     transport: RelayTransport,
@@ -38,8 +39,17 @@ export class RelayClient {
     save: (session: RelaySession | null) => void | Promise<void>,
   ) {
     this.transport = transport
-    this.session = session
+    this._session = session
     this.save = save
+  }
+
+  get session(): RelaySession | null {
+    return this._session
+  }
+
+  set session(value: RelaySession | null) {
+    this.sessionEpoch += 1
+    this._session = value
   }
 
   async captcha() {
@@ -65,13 +75,19 @@ export class RelayClient {
       },
       false,
     )
+    this.sessionEpoch += 1
     await this.setSession(parseSession(session))
   }
 
   async logout() {
+    const epochBefore = this.sessionEpoch
     try {
-      await this.request('POST', '/auth/logout')
+      if (this._session) {
+        await this.request('POST', '/auth/logout')
+      }
     } finally {
+      this.sessionEpoch = Math.max(this.sessionEpoch, epochBefore) + 1
+      this.refreshing = null
       await this.setSession(null)
     }
   }
@@ -93,54 +109,69 @@ export class RelayClient {
     authenticated = true,
     conditions?: RelayConditions,
   ): Promise<{ body: T; etag?: string }> {
+    let requestEpoch = this.sessionEpoch
+    let token: string | undefined
     if (authenticated) {
-      if (!this.session) throw new RelayError(401, 'login_required', '请先登录')
-      if (this.session.requestId || this.session.expires_at <= Date.now() / 1000 + 30) await this.refresh()
+      if (!this._session) throw new RelayError(401, 'login_required', '请先登录')
+      if (this._session.requestId || this._session.expires_at <= Date.now() / 1000 + 30) await this.refresh()
+      const active = this._session
+      if (!active) throw new RelayError(401, 'login_required', '请先登录')
+      requestEpoch = this.sessionEpoch
+      token = active.access_token
     }
-    let response = await this.send(
-      method,
-      path,
-      body,
-      authenticated ? this.session!.access_token : undefined,
-      conditions,
-    )
+    let response = await this.send(method, path, body, token, conditions)
     if (authenticated && response.status === 401 && errorBody(response.body).code === 'access_token_expired') {
+      if (this.sessionEpoch !== requestEpoch || !this._session) {
+        throw new RelayError(401, 'login_required', '请先登录')
+      }
       await this.refresh()
-      response = await this.send(method, path, body, this.session!.access_token, conditions)
+      const refreshed = this._session
+      if (!refreshed || this.sessionEpoch !== requestEpoch) {
+        throw new RelayError(401, 'login_required', '请先登录')
+      }
+      response = await this.send(method, path, body, refreshed.access_token, conditions)
     }
     if (authenticated && response.status === 401) {
       logCloud('session.invalidated', { method, path, status: response.status })
-      await this.setSession(null)
+      await this.setSession(null, requestEpoch)
     }
     return { body: unwrap<T>(response), etag: response.etag }
   }
 
   private refresh() {
     if (!this.refreshing) {
-      this.refreshing = this.refreshSession().finally(() => {
-        this.refreshing = null
+      const epoch = this.sessionEpoch
+      const run = this.refreshSession(epoch).finally(() => {
+        if (this.refreshing === run) this.refreshing = null
       })
+      this.refreshing = run
     }
     return this.refreshing
   }
 
-  private async refreshSession() {
-    const previous = this.session!
+  private async refreshSession(epoch: number) {
+    const previous = this._session
+    if (!previous || this.sessionEpoch !== epoch) {
+      throw new RelayError(401, 'login_required', '请先登录')
+    }
     const pending = { ...previous, requestId: previous.requestId ?? crypto.randomUUID() }
     const started = Date.now()
     logCloud('session.refresh.start', { retry: !!previous.requestId, refresh_request_id: pending.requestId })
     try {
       // Relay rotates refresh tokens. Persist the retry ID before sending, including across restarts.
-      await this.setSession(pending)
+      const savedPending = await this.setSession(pending, epoch)
+      if (!savedPending) throw new RelayError(401, 'login_required', '请先登录')
       const response = await this.send('POST', '/auth/refresh', {
         refresh_token: pending.refresh_token,
         request_id: pending.requestId,
       })
       if (response.status === 401) {
         logCloud('session.invalidated', { path: '/auth/refresh', status: response.status })
-        await this.setSession(null)
+        await this.setSession(null, epoch)
       }
-      await this.setSession(parseSession(unwrap<unknown>(response)))
+      const nextSession = parseSession(unwrap<unknown>(response))
+      const committed = await this.setSession(nextSession, epoch)
+      if (!committed) throw new RelayError(401, 'login_required', '请先登录')
       logCloud('session.refresh.success', { duration_ms: Date.now() - started })
     } catch (error) {
       logCloud('session.refresh.failed', { ...relayFailureDetails(error), duration_ms: Date.now() - started }, 'error')
@@ -148,15 +179,27 @@ export class RelayClient {
     }
   }
 
-  private async setSession(session: RelaySession | null) {
+  private async setSession(session: RelaySession | null, expectedEpoch?: number): Promise<boolean> {
+    if (expectedEpoch !== undefined && this.sessionEpoch !== expectedEpoch) return false
     try {
       await this.save(session)
     } catch (error) {
       logCloud('session.save.failed', { signed_in: !!session, ...relayFailureDetails(error) }, 'error')
       throw error
     }
-    this.session = session
+    if (expectedEpoch !== undefined && this.sessionEpoch !== expectedEpoch) {
+      if (this._session === null && session !== null) {
+        try {
+          await this.save(null)
+        } catch {
+          // Best-effort cleanup if a logout raced with an in-flight save.
+        }
+      }
+      return false
+    }
+    this._session = session
     logCloud('session.saved', { signed_in: !!session, refresh_pending: !!session?.requestId })
+    return true
   }
 
   private async send(method: string, path: string, body?: unknown, token?: string, conditions?: RelayConditions) {

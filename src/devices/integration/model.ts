@@ -201,6 +201,28 @@ export function localCloudOverrideWarningText(overrides: readonly LocalCloudDesc
   return `本机目录文件正在覆盖「${names}」的云端配置，后续云端更新将不会自动生效。`
 }
 
+function deepEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+    for (let i = 0; i < left.length; i++) {
+      if (!deepEqual(left[i], right[i])) return false
+    }
+    return true
+  }
+  const leftObj = left as Record<string, unknown>
+  const rightObj = right as Record<string, unknown>
+  const leftKeys = Object.keys(leftObj).filter(key => leftObj[key] !== undefined)
+  const rightKeys = Object.keys(rightObj).filter(key => rightObj[key] !== undefined)
+  if (leftKeys.length !== rightKeys.length) return false
+  for (const key of leftKeys) {
+    if (!Object.prototype.hasOwnProperty.call(rightObj, key)) return false
+    if (!deepEqual(leftObj[key], rightObj[key])) return false
+  }
+  return true
+}
+
 function rebuildSupportPackages(): boolean {
   const overlayByKind = new Map<string, DeviceSupportPackage>()
   const cloudByKind = new Map<string, DeviceSupportPackage>()
@@ -248,26 +270,7 @@ function rebuildSupportPackages(): boolean {
   }
   const packagesUnchanged =
     next.length === supportPackagesSnapshot.length &&
-    next.every((pkg, index) => {
-      const prev = supportPackagesSnapshot[index]
-      return (
-        prev.kind === pkg.kind &&
-        prev.name === pkg.name &&
-        prev.model === pkg.model &&
-        prev.artwork === pkg.artwork &&
-        prev.inputs.length === pkg.inputs.length &&
-        prev.inputs.every(
-          (inp, idx) =>
-            inp.id === pkg.inputs[idx]?.id &&
-            inp.label === pkg.inputs[idx]?.label &&
-            inp.icon === pkg.inputs[idx]?.icon,
-        ) &&
-        prev.remoteView?.usesVendorUsbHid === pkg.remoteView?.usesVendorUsbHid &&
-        prev.workspaceLayout === pkg.workspaceLayout &&
-        prev.screenRegion?.label === pkg.screenRegion?.label &&
-        prev.screenRegion?.path === pkg.screenRegion?.path
-      )
-    })
+    next.every((pkg, index) => deepEqual(supportPackagesSnapshot[index], pkg))
   const overridesUnchanged =
     nextOverrides.length === localCloudOverridesSnapshot.length &&
     nextOverrides.every((item, index) => {

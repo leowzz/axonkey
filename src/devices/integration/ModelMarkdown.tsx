@@ -29,10 +29,16 @@ export function ModelTagPills({ tags }: { tags: string[] }) {
 }
 
 export function ModelLinkCards({ links, native }: { links: DeviceModelLink[]; native: boolean }) {
-  if (!links.length) return null
+  const safeLinks = links
+    .map(link => {
+      const safeUrl = normalizeExternalHttpUrl(link.url)
+      return safeUrl ? { ...link, url: safeUrl } : null
+    })
+    .filter((link): link is DeviceModelLink => link !== null)
+  if (!safeLinks.length) return null
   return (
     <div className="managed-model-links" role="group" aria-label="购买与参考链接">
-      {links.map((link, index) => {
+      {safeLinks.map((link, index) => {
         const hostname = externalUrlHostname(link.url)
         return (
           <a
@@ -69,7 +75,7 @@ export function ModelCatalogBody({
   showEmptyNote?: boolean
 }) {
   const hasDescription = Boolean(model?.description)
-  const hasLinks = Boolean(model && model.links.length > 0)
+  const hasLinks = Boolean(model && model.links.some(link => normalizeExternalHttpUrl(link.url)))
   if (!hasDescription && !hasLinks) {
     if (!showEmptyNote) return null
     return (

@@ -10,6 +10,10 @@ export const persistedConfigKeys = [
   'axonkey.saved-sequences.v1',
   'axonkey.audio-settings.v2',
   'axonkey.ui-state.v1',
+  'axonkey.theme.v1',
+  'axonkey.telemetry-enabled.v1',
+  'axonkey.cli-allow-high-risk-behaviors.v1',
+  'axonkey.cloud-exclude-high-risk.v1',
   'axonkey.cloud-profile-metadata.v1',
   'axonkey.cloud-installation.v1',
   'axonkey.cloud-computer-name.v1',
@@ -24,6 +28,10 @@ export const persistedConfigKeys = [
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 type InvokeFn = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>
 
+const maxBackgroundRetries = 3
+const retryBaseDelayMs = 200
+const cloudIgnoredStorageKeys = new Set(['axonkey.relay.v1', 'axonkey.cloud-profile-metadata.v1'])
+
 let nativeHydrated = false
 let lifecycleBound = false
 let activeInvoke: InvokeFn = invoke
@@ -31,6 +39,39 @@ const memory = new Map<string, string>()
 const pendingUpdates = new Map<string, string | null>()
 let flushScheduled = false
 let writeChain: Promise<void> = Promise.resolve()
+let activeWrite: Promise<void> | null = null
+let retryTimer: ReturnType<typeof setTimeout> | null = null
+let consecutiveFailures = 0
+let storageRevision = 0
+
+function bumpStorageRevision(key: string) {
+  if (!cloudIgnoredStorageKeys.has(key)) {
+    storageRevision += 1
+  }
+}
+
+export function getAppStorageRevision(): number {
+  return storageRevision
+}
+
+function clearRetryTimer() {
+  if (retryTimer !== null) {
+    clearTimeout(retryTimer)
+    retryTimer = null
+  }
+}
+
+function scheduleRetry() {
+  if (retryTimer !== null || !pendingUpdates.size || consecutiveFailures > maxBackgroundRetries) return
+  const delayMs = retryBaseDelayMs * 2 ** Math.max(0, consecutiveFailures - 1)
+  retryTimer = setTimeout(() => {
+    retryTimer = null
+    if (!nativeHydrated || !pendingUpdates.size) return
+    void enqueueFlush(false).catch(() => {})
+  }, delayMs)
+  const maybeNodeTimer = retryTimer as unknown as { unref?: () => void }
+  maybeNodeTimer?.unref?.()
+}
 
 function bindLifecycleFlush() {
   if (lifecycleBound || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
@@ -66,33 +107,45 @@ function tryLegacyLocalStorage(): StorageLike | null {
   return null
 }
 
-function enqueueFlush(): Promise<void> {
-  if (!pendingUpdates.size) return writeChain
+function enqueueFlush(isExplicitFlush = false): Promise<void> {
+  if (!pendingUpdates.size) return activeWrite ?? Promise.resolve()
+  clearRetryTimer()
   const batch = Object.fromEntries(pendingUpdates.entries())
   pendingUpdates.clear()
   const call = activeInvoke
   const nextWrite = writeChain.then(async () => {
     try {
       await call<void>('update_app_config', { updates: batch })
+      consecutiveFailures = 0
     } catch (error) {
       for (const [key, value] of Object.entries(batch)) {
         if (!pendingUpdates.has(key)) pendingUpdates.set(key, value)
       }
+      consecutiveFailures += 1
       logError('Failed to persist app configuration to data directory', error)
+      if (!isExplicitFlush && consecutiveFailures <= maxBackgroundRetries) {
+        scheduleRetry()
+      }
       throw error
     }
   })
-  // Keep writeChain recoverable after an error while letting callers of enqueueFlush() observe failures.
-  writeChain = nextWrite.catch(() => {})
+  activeWrite = nextWrite
+  // Keep writeChain recoverable for subsequent queued writes; callers observe real failures via activeWrite/nextWrite.
+  writeChain = nextWrite
+    .catch(() => {})
+    .finally(() => {
+      if (activeWrite === nextWrite) activeWrite = null
+    })
   return nextWrite
 }
 
 function scheduleFlush() {
   if (flushScheduled) return
+  clearRetryTimer()
   flushScheduled = true
   queueMicrotask(() => {
     flushScheduled = false
-    void enqueueFlush().catch(() => {})
+    void enqueueFlush(false).catch(() => {})
   })
 }
 
@@ -105,23 +158,31 @@ export const appStorage: StorageLike = {
   setItem(key: string, value: string): void {
     const normalized = String(value)
     if (!nativeHydrated) {
-      fallbackStorage().setItem(key, normalized)
+      const store = fallbackStorage()
+      if (store.getItem(key) !== normalized) bumpStorageRevision(key)
+      store.setItem(key, normalized)
       return
     }
     if (memory.get(key) === normalized && !pendingUpdates.has(key)) return
     memory.set(key, normalized)
     pendingUpdates.set(key, normalized)
+    bumpStorageRevision(key)
+    consecutiveFailures = 0
     scheduleFlush()
   },
 
   removeItem(key: string): void {
     if (!nativeHydrated) {
-      fallbackStorage().removeItem(key)
+      const store = fallbackStorage()
+      if (store.getItem(key) !== null) bumpStorageRevision(key)
+      store.removeItem(key)
       return
     }
     const hadKey = memory.delete(key)
     if (hadKey || pendingUpdates.has(key)) {
       pendingUpdates.set(key, null)
+      bumpStorageRevision(key)
+      consecutiveFailures = 0
       scheduleFlush()
     }
     tryLegacyLocalStorage()?.removeItem(key)
@@ -130,8 +191,16 @@ export const appStorage: StorageLike = {
 
 export async function flushAppStorage(): Promise<void> {
   if (!nativeHydrated) return
+  clearRetryTimer()
   flushScheduled = false
-  await enqueueFlush()
+  if (activeWrite) {
+    await activeWrite
+  }
+  while (pendingUpdates.size > 0) {
+    clearRetryTimer()
+    flushScheduled = false
+    await enqueueFlush(true)
+  }
 }
 
 export async function bootstrapAppStorage(options?: {
@@ -189,16 +258,22 @@ export async function bootstrapAppStorage(options?: {
       for (const [key, value] of Object.entries(migrated)) {
         if (!pendingUpdates.has(key)) pendingUpdates.set(key, value)
       }
+      consecutiveFailures = 1
+      scheduleRetry()
       logError('Failed to persist migrated legacy localStorage config; queued for retry', error)
     }
   }
 }
 
 export function resetAppStorageForTests(): void {
+  clearRetryTimer()
   nativeHydrated = false
   activeInvoke = invoke
   memory.clear()
   pendingUpdates.clear()
   flushScheduled = false
   writeChain = Promise.resolve()
+  activeWrite = null
+  consecutiveFailures = 0
+  storageRevision = 0
 }

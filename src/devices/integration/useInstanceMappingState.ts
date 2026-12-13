@@ -25,8 +25,10 @@ import {
   findQuickOverlayTriggerBinding,
   instanceBehaviorHistoryReducer,
   mergeEditedProfileBehaviors,
+  profileBehaviorsSignature,
   removeInstanceProfileSwitch,
   replaceInstanceProfileBehaviors,
+  type InstanceBehaviorHistory,
   type InstanceBehaviorHistoryAction,
   type InstanceProfileBehaviors,
 } from './instanceProfiles'
@@ -70,8 +72,12 @@ export type UseInstanceMappingStateOptions = {
   editingQuickProfileId: string | null
   setEditingQuickProfileId: (id: string | null) => void
   setPresetDialogOpen: (open: boolean) => void
-  update: (change: (item: DeviceInstance) => DeviceInstance) => void
+  update: (change: (item: DeviceInstance) => DeviceInstance) => void | Promise<unknown>
   onToast?: (message: string) => void
+}
+
+function formatSaveError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 
 export function useInstanceMappingState({
@@ -134,6 +140,15 @@ export function useInstanceMappingState({
   const historyRef = useRef(history)
   historyRef.current = history
   const pendingSavesRef = useRef(0)
+  const saveSeqRef = useRef(0)
+  const expectedSaveRef = useRef<{
+    profileId: string
+    signature: string
+    baseRevision: number
+    minRevision: number | null
+  } | null>(null)
+  const snapshotRevisionRef = useRef(controller.snapshot.store.revision)
+  snapshotRevisionRef.current = controller.snapshot.store.revision
 
   const applyHistoryAction = useCallback((action: InstanceBehaviorHistoryAction) => {
     const current = historyRef.current
@@ -146,16 +161,49 @@ export function useInstanceMappingState({
 
   useEffect(() => {
     if (profile.id !== historyRef.current.profileId) {
+      expectedSaveRef.current = null
       applyHistoryAction({ type: 'replace', profileId: profile.id, present: currentSanitized.behaviors })
       return
     }
-    if (pendingSavesRef.current === 0) {
-      applyHistoryAction({ type: 'sync', profileId: profile.id, present: currentSanitized.behaviors })
+    if (pendingSavesRef.current > 0) return
+    const expected = expectedSaveRef.current
+    if (expected && expected.profileId === profile.id) {
+      const incomingSig = profileBehaviorsSignature(currentSanitized.behaviors)
+      if (incomingSig === expected.signature) {
+        expectedSaveRef.current = null
+        return
+      }
+      const revision = controller.snapshot.store.revision
+      if (
+        (expected.minRevision !== null && revision < expected.minRevision) ||
+        (expected.minRevision === null && revision <= expected.baseRevision)
+      ) {
+        return
+      }
+      expectedSaveRef.current = null
     }
-  }, [applyHistoryAction, currentSanitized.behaviors, profile.id])
+    applyHistoryAction({ type: 'sync', profileId: profile.id, present: currentSanitized.behaviors })
+  }, [applyHistoryAction, controller.snapshot.store.revision, currentSanitized.behaviors, profile.id])
 
   const saveProfileBehaviors = useCallback(
-    (profileId: string, behaviors: InstanceProfileBehaviors) => {
+    (
+      profileId: string,
+      behaviors: InstanceProfileBehaviors,
+      options?: {
+        previousHistory?: InstanceBehaviorHistory
+        onSuccess?: () => void
+        onRollback?: () => void
+        errorPrefix?: string
+      },
+    ) => {
+      const seq = ++saveSeqRef.current
+      const expected = {
+        profileId,
+        signature: profileBehaviorsSignature(behaviors),
+        baseRevision: snapshotRevisionRef.current,
+        minRevision: null as number | null,
+      }
+      expectedSaveRef.current = expected
       pendingSavesRef.current += 1
       void controller
         .update(instance.id, item => {
@@ -171,12 +219,28 @@ export function useInstanceMappingState({
           )
           return replaceInstanceProfileBehaviors(item, profileId, merged)
         })
-        .catch(() => {})
+        .then(savedSnap => {
+          if (expectedSaveRef.current === expected && typeof savedSnap?.store?.revision === 'number') {
+            expected.minRevision = savedSnap.store.revision
+          }
+          options?.onSuccess?.()
+        })
+        .catch(error => {
+          if (saveSeqRef.current === seq) {
+            if (expectedSaveRef.current === expected) expectedSaveRef.current = null
+            if (options?.previousHistory && historyRef.current.profileId === profileId) {
+              historyRef.current = options.previousHistory
+              setHistory(options.previousHistory)
+            }
+            options?.onRollback?.()
+          }
+          onToast?.(`${options?.errorPrefix ?? '保存行为更改失败'}：${formatSaveError(error)}`)
+        })
         .finally(() => {
           pendingSavesRef.current = Math.max(0, pendingSavesRef.current - 1)
         })
     },
-    [controller, instance.id],
+    [controller, instance.id, onToast],
   )
 
   const applyPresetAsNew = (preset: DevicePresetOption) => {
@@ -201,7 +265,9 @@ export function useInstanceMappingState({
         }
         onToast?.(`已复制预制配置「${nextProfile.name}」`)
       })
-      .catch(() => {})
+      .catch(error => {
+        onToast?.(`复制预制配置失败：${formatSaveError(error)}`)
+      })
       .finally(() => {
         pendingSavesRef.current = Math.max(0, pendingSavesRef.current - 1)
       })
@@ -209,24 +275,46 @@ export function useInstanceMappingState({
 
   const applyPresetToCurrent = (preset: DevicePresetOption) => {
     const freshBehaviors = clonePresetBehaviors(preset.behaviors, true)
+    const targetProfileId = profile.id
+    const previousHistory = historyRef.current
+    const seq = ++saveSeqRef.current
+    const expected = {
+      profileId: targetProfileId,
+      signature: profileBehaviorsSignature(freshBehaviors),
+      baseRevision: snapshotRevisionRef.current,
+      minRevision: null as number | null,
+    }
+    expectedSaveRef.current = expected
     setPresetDialogOpen(false)
-    applyHistoryAction({ type: 'replace', profileId: profile.id, present: freshBehaviors })
+    applyHistoryAction({ type: 'replace', profileId: targetProfileId, present: freshBehaviors })
     pendingSavesRef.current += 1
     void controller
       .update(instance.id, item => {
-        const replaced = replaceInstanceProfileBehaviors(item, profile.id, freshBehaviors)
+        const replaced = replaceInstanceProfileBehaviors(item, targetProfileId, freshBehaviors)
         if (!preset.display) return replaced
         return {
           ...replaced,
           profiles: replaced.profiles.map(entry =>
-            entry.id === profile.id ? { ...entry, display: { ...preset.display! } } : entry,
+            entry.id === targetProfileId ? { ...entry, display: { ...preset.display! } } : entry,
           ),
         }
       })
-      .then(() => {
+      .then(savedSnap => {
+        if (expectedSaveRef.current === expected && typeof savedSnap?.store?.revision === 'number') {
+          expected.minRevision = savedSnap.store.revision
+        }
         onToast?.(`已套用预制配置「${preset.name}」`)
       })
-      .catch(() => {})
+      .catch(error => {
+        if (saveSeqRef.current === seq) {
+          if (expectedSaveRef.current === expected) expectedSaveRef.current = null
+          if (historyRef.current.profileId === targetProfileId) {
+            historyRef.current = previousHistory
+            setHistory(previousHistory)
+          }
+        }
+        onToast?.(`套用预制配置失败：${formatSaveError(error)}`)
+      })
       .finally(() => {
         pendingSavesRef.current = Math.max(0, pendingSavesRef.current - 1)
       })
@@ -282,28 +370,43 @@ export function useInstanceMappingState({
 
   const cleanInvalidInput = useCallback(
     (inputId: string) => {
+      const previousCleaned = new Set(cleanedInputsRef.current)
       cleanedInputsRef.current.add(inputId)
       setCleanedInputs(prev => (prev.includes(inputId) ? prev : [...prev, inputId]))
-      saveProfileBehaviors(profile.id, activeBehaviors)
-      onToast?.('已清理无效映射项')
+      saveProfileBehaviors(profile.id, activeBehaviors, {
+        onSuccess: () => onToast?.('已清理无效映射项'),
+        onRollback: () => {
+          cleanedInputsRef.current = previousCleaned
+          setCleanedInputs([...previousCleaned])
+        },
+        errorPrefix: '清理无效映射项失败',
+      })
     },
     [activeBehaviors, onToast, profile.id, saveProfileBehaviors],
   )
 
   const undoBehaviorChange = useCallback(() => {
     if (historyRef.current.profileId !== profile.id) return
+    const previousHistory = historyRef.current
     const next = applyHistoryAction({ type: 'undo' })
     if (!next) return
-    saveProfileBehaviors(profile.id, next.present)
-    onToast?.('已撤销行为更改')
+    saveProfileBehaviors(profile.id, next.present, {
+      previousHistory,
+      onSuccess: () => onToast?.('已撤销行为更改'),
+      errorPrefix: '撤销行为更改失败',
+    })
   }, [applyHistoryAction, onToast, profile.id, saveProfileBehaviors])
 
   const redoBehaviorChange = useCallback(() => {
     if (historyRef.current.profileId !== profile.id) return
+    const previousHistory = historyRef.current
     const next = applyHistoryAction({ type: 'redo' })
     if (!next) return
-    saveProfileBehaviors(profile.id, next.present)
-    onToast?.('已重做行为更改')
+    saveProfileBehaviors(profile.id, next.present, {
+      previousHistory,
+      onSuccess: () => onToast?.('已重做行为更改'),
+      errorPrefix: '重做行为更改失败',
+    })
   }, [applyHistoryAction, onToast, profile.id, saveProfileBehaviors])
 
   const changeSequence = (id: string, sequences: TriggerBehaviors) => {
@@ -319,9 +422,13 @@ export function useInstanceMappingState({
       setPendingDeletion({ profileId: profile.id, inputId: id, triggers, sequences })
       return false
     }
+    const previousHistory = historyRef.current
     const next = applyHistoryAction({ type: 'change', inputId: id, sequences })
     if (!next) return
-    saveProfileBehaviors(profile.id, next.present)
+    saveProfileBehaviors(profile.id, next.present, {
+      previousHistory,
+      errorPrefix: '保存行为更改失败',
+    })
   }
 
   const renameProfile = (name: string) =>
@@ -434,22 +541,33 @@ export function useInstanceMappingState({
 
   const confirmPendingSwitch = (behavior: SwitchProfileBehavior) => {
     if (!pendingSwitch) return
+    const targetSwitch = pendingSwitch
+    const targetProfileId = profile.id
+    const baseRevision = snapshotRevisionRef.current
     pendingSavesRef.current += 1
     let nextProfileBehaviors: InstanceProfileBehaviors | undefined
     void controller
       .update(instance.id, item => {
-        const updated = applyInstanceProfileSwitch(item, pendingSwitch.inputId, pendingSwitch.trigger, behavior)
-        nextProfileBehaviors = updated.profiles.find(p => p.id === profile.id)?.behaviors
+        const updated = applyInstanceProfileSwitch(item, targetSwitch.inputId, targetSwitch.trigger, behavior)
+        nextProfileBehaviors = updated.profiles.find(p => p.id === targetProfileId)?.behaviors
         return updated
       })
-      .then(() => {
-        if (nextProfileBehaviors && historyRef.current.profileId === profile.id) {
-          applyHistoryAction({ type: 'replace', profileId: profile.id, present: nextProfileBehaviors })
+      .then(savedSnap => {
+        if (nextProfileBehaviors && historyRef.current.profileId === targetProfileId) {
+          expectedSaveRef.current = {
+            profileId: targetProfileId,
+            signature: profileBehaviorsSignature(nextProfileBehaviors),
+            baseRevision,
+            minRevision: typeof savedSnap?.store?.revision === 'number' ? savedSnap.store.revision : null,
+          }
+          applyHistoryAction({ type: 'replace', profileId: targetProfileId, present: nextProfileBehaviors })
         }
-        if (pendingSwitch.additionItemId && behavior.enabled) recordLibraryAdditions([pendingSwitch.additionItemId])
+        if (targetSwitch.additionItemId && behavior.enabled) recordLibraryAdditions([targetSwitch.additionItemId])
         onToast?.('已应用到此设备的所有配置文件')
       })
-      .catch(() => {})
+      .catch(error => {
+        onToast?.(`应用切换配置文件失败：${formatSaveError(error)}`)
+      })
       .finally(() => {
         pendingSavesRef.current = Math.max(0, pendingSavesRef.current - 1)
       })
@@ -458,31 +576,41 @@ export function useInstanceMappingState({
 
   const confirmPendingDeletion = () => {
     if (!pendingDeletion) return
+    const targetDeletion = pendingDeletion
+    const baseRevision = snapshotRevisionRef.current
     pendingSavesRef.current += 1
     let nextProfileBehaviors: InstanceProfileBehaviors | undefined
     void controller
       .update(instance.id, item => {
         const updated = removeInstanceProfileSwitch(
           item,
-          pendingDeletion.profileId,
-          pendingDeletion.inputId,
-          pendingDeletion.triggers,
-          pendingDeletion.sequences,
+          targetDeletion.profileId,
+          targetDeletion.inputId,
+          targetDeletion.triggers,
+          targetDeletion.sequences,
         )
-        nextProfileBehaviors = updated.profiles.find(p => p.id === pendingDeletion.profileId)?.behaviors
+        nextProfileBehaviors = updated.profiles.find(p => p.id === targetDeletion.profileId)?.behaviors
         return updated
       })
-      .then(() => {
-        if (nextProfileBehaviors && historyRef.current.profileId === pendingDeletion.profileId) {
+      .then(savedSnap => {
+        if (nextProfileBehaviors && historyRef.current.profileId === targetDeletion.profileId) {
+          expectedSaveRef.current = {
+            profileId: targetDeletion.profileId,
+            signature: profileBehaviorsSignature(nextProfileBehaviors),
+            baseRevision,
+            minRevision: typeof savedSnap?.store?.revision === 'number' ? savedSnap.store.revision : null,
+          }
           applyHistoryAction({
             type: 'replace',
-            profileId: pendingDeletion.profileId,
+            profileId: targetDeletion.profileId,
             present: nextProfileBehaviors,
           })
         }
         onToast?.('已同步删除切换配置文件行为')
       })
-      .catch(() => {})
+      .catch(error => {
+        onToast?.(`删除切换配置文件行为失败：${formatSaveError(error)}`)
+      })
       .finally(() => {
         pendingSavesRef.current = Math.max(0, pendingSavesRef.current - 1)
       })

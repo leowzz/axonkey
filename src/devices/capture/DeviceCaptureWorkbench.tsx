@@ -260,6 +260,24 @@ export function DeviceCaptureWorkbench({
   const simKeySeqRef = useRef(0)
   const simGyroStepRef = useRef(0)
   const draftApplySeqRef = useRef(0)
+  const draftSvgRef = useRef(draftSvg)
+  draftSvgRef.current = draftSvg
+  const mountedRef = useRef(true)
+  const unmountAbortRef = useRef<AbortController | null>(null)
+  const simLiveTestTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set())
+
+  useEffect(() => {
+    mountedRef.current = true
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+    unmountAbortRef.current = controller
+    return () => {
+      mountedRef.current = false
+      controller?.abort()
+      if (unmountAbortRef.current === controller) unmountAbortRef.current = null
+      for (const timer of simLiveTestTimersRef.current) clearTimeout(timer)
+      simLiveTestTimersRef.current.clear()
+    }
+  }, [])
 
   const selectedCandidate = useMemo(
     () => candidates.find(item => item.targetId === selectedTargetId) ?? candidates[0] ?? null,
@@ -345,7 +363,8 @@ export function DeviceCaptureWorkbench({
       try {
         const stage = sanitizeAndExtractSvgStage(svgText)
         const parsed = await captureParseDraftSvg(svgText, nativeRuntime)
-        if (seq !== draftApplySeqRef.current) return false
+        if (!mountedRef.current || seq !== draftApplySeqRef.current) return false
+        draftSvgRef.current = svgText
         setDraftSvg(svgText)
         setSvgFileName(fileName)
         setSanitizedSvg(stage)
@@ -371,7 +390,7 @@ export function DeviceCaptureWorkbench({
         }
         return true
       } catch (error) {
-        if (seq !== draftApplySeqRef.current) return false
+        if (!mountedRef.current || seq !== draftApplySeqRef.current) return false
         setSvgError(error instanceof Error ? error.message : String(error))
         return false
       }
@@ -416,6 +435,7 @@ export function DeviceCaptureWorkbench({
           captureListCandidates({ includeGatt: effectiveGatt, native: nativeRuntime }),
           captureListBoundDrivers(nativeRuntime).catch(() => []),
         ])
+        if (!mountedRef.current) return
         setCandidates(list)
         setExtraBoundDrivers(boundList)
         if (!baselineSnapshotRef.current) {
@@ -429,9 +449,10 @@ export function DeviceCaptureWorkbench({
           return bound?.targetId ?? list[0]?.targetId ?? null
         })
       } catch (error) {
+        if (!mountedRef.current) return
         setBannerError(error instanceof Error ? error.message : String(error))
       } finally {
-        setLoadingCandidates(false)
+        if (mountedRef.current) setLoadingCandidates(false)
       }
     },
     [includeGatt, nativeRuntime, previewSimulated],
@@ -439,6 +460,7 @@ export function DeviceCaptureWorkbench({
 
   // Pause managed runtime while workbench is active, refresh candidates, and handle editingLocalKind
   useEffect(() => {
+    let cancelled = false
     void captureSetWorkbenchActive(true, nativeRuntime).catch(() => {})
     void refreshCandidates(true)
 
@@ -448,13 +470,16 @@ export function DeviceCaptureWorkbench({
           const existingSvg = nativeRuntime
             ? (await captureReadLocalDeviceSvg(editingLocalKind, true)).svg
             : (getLocalCustomDeviceByKind(editingLocalKind)?.svg ?? null)
+          if (cancelled || !mountedRef.current) return
           if (existingSvg) {
             metaUserEditedRef.current = true
             setBuilderMode('import')
-            await applyDraftSvg(existingSvg, `${editingLocalKind}.svg`, { syncMetadata: true })
+            const applied = await applyDraftSvg(existingSvg, `${editingLocalKind}.svg`, { syncMetadata: true })
+            if (cancelled || !mountedRef.current || !applied) return
             setStep(3)
           }
         } catch (error) {
+          if (cancelled || !mountedRef.current) return
           setBannerError(error instanceof Error ? error.message : String(error))
         }
       })()
@@ -468,6 +493,7 @@ export function DeviceCaptureWorkbench({
     }
 
     return () => {
+      cancelled = true
       clearLiveTestTimers()
       if (latestCandidatesRef.current.length > 0) {
         setTempCaptureSnapshot(latestCandidatesRef.current)
@@ -729,13 +755,14 @@ export function DeviceCaptureWorkbench({
           },
           nativeRuntime,
         )
+        if (!mountedRef.current) return null
         setCompiled(result)
         return result
       } catch (error) {
-        setBannerError(error instanceof Error ? error.message : String(error))
+        if (mountedRef.current) setBannerError(error instanceof Error ? error.message : String(error))
         return null
       } finally {
-        setCompiling(false)
+        if (mountedRef.current) setCompiling(false)
       }
     },
     [draft, draftSvg, metadataOverrides, nativeRuntime, samples, selectedCandidate, targetStatus],
@@ -801,15 +828,16 @@ export function DeviceCaptureWorkbench({
           },
           nativeRuntime,
         )
+        if (!mountedRef.current) return false
         setSessionStatus(status)
         setStreamingReportIds(status.streamingReportIds)
         if (advanceStep) setStep(editingLocalKind ? 3 : 2)
         return true
       } catch (error) {
-        setBannerError(error instanceof Error ? error.message : String(error))
+        if (mountedRef.current) setBannerError(error instanceof Error ? error.message : String(error))
         return false
       } finally {
-        setBusyInstanceId(null)
+        if (mountedRef.current) setBusyInstanceId(null)
       }
     },
     [editingLocalKind, nativeRuntime, previewSimulated],
@@ -837,6 +865,7 @@ export function DeviceCaptureWorkbench({
       setBusyInstanceId(candidate.instanceId)
       try {
         const result = await captureAttachDriver(candidate.instanceId, allowCaution, nativeRuntime)
+        if (!mountedRef.current) return
         if (result.cancelledByUser) {
           onToast?.('已取消管理员授权，设备驱动保持原状')
           return
@@ -849,17 +878,18 @@ export function DeviceCaptureWorkbench({
           prev.includes(candidate.instanceId) ? prev : [...prev, candidate.instanceId],
         )
         await refreshCandidates(includeGatt)
+        if (!mountedRef.current) return
         const updated: CaptureCandidate = { ...candidate, boundToQuarbor: true }
         if (allowCaution) {
           await startSessionForCandidate(updated, passthroughStandardKeys, false)
-          setSafetyDialog({ mode: 'caution-keepalive', candidate: updated })
+          if (mountedRef.current) setSafetyDialog({ mode: 'caution-keepalive', candidate: updated })
         } else {
           await startSessionForCandidate(updated, passthroughStandardKeys, true)
         }
       } catch (error) {
-        setBannerError(error instanceof Error ? error.message : String(error))
+        if (mountedRef.current) setBannerError(error instanceof Error ? error.message : String(error))
       } finally {
-        setBusyInstanceId(null)
+        if (mountedRef.current) setBusyInstanceId(null)
       }
     },
     [includeGatt, nativeRuntime, onToast, previewSimulated, refreshCandidates, startSessionForCandidate],
@@ -884,9 +914,11 @@ export function DeviceCaptureWorkbench({
       try {
         if (sessionStatus?.instanceId === candidate.instanceId) {
           await captureStopSession(nativeRuntime).catch(() => {})
+          if (!mountedRef.current) return
           setSessionStatus(null)
         }
         const result = await captureDetachDriver(candidate.instanceId, nativeRuntime)
+        if (!mountedRef.current) return
         if (result.cancelledByUser) {
           onToast?.('已取消管理员授权，驱动保持原状')
           return
@@ -897,11 +929,12 @@ export function DeviceCaptureWorkbench({
         }
         setSessionInstalledInstances(prev => prev.filter(id => id !== candidate.instanceId))
         await refreshCandidates(includeGatt)
+        if (!mountedRef.current) return
         onToast?.(`已恢复 ${candidate.displayName} 的系统原生驱动`)
       } catch (error) {
-        setBannerError(error instanceof Error ? error.message : String(error))
+        if (mountedRef.current) setBannerError(error instanceof Error ? error.message : String(error))
       } finally {
-        setBusyInstanceId(null)
+        if (mountedRef.current) setBusyInstanceId(null)
       }
     },
     [includeGatt, nativeRuntime, onToast, previewSimulated, refreshCandidates, sessionStatus],
@@ -1012,9 +1045,12 @@ export function DeviceCaptureWorkbench({
     setLoadingPresetSlug(preset.slug)
     setSvgError('')
     try {
-      const response = await fetch(preset.artworkUrl)
+      const signal = unmountAbortRef.current?.signal
+      const response = await fetch(preset.artworkUrl, signal ? { signal } : undefined)
+      if (!mountedRef.current) return
       if (!response.ok) throw new Error(`加载内置图稿失败 (${response.status})`)
       const sourceSvg = await response.text()
+      if (!mountedRef.current) return
       const cloned = cloneBuiltinSvgAsCustom(sourceSvg, {
         displayName: metaUserEditedRef.current ? metaDisplayName : undefined,
         vendor: metaUserEditedRef.current ? metaVendor : undefined,
@@ -1025,12 +1061,14 @@ export function DeviceCaptureWorkbench({
       setMetaDisplayName(cloned.displayName)
       setMetaVendor(cloned.vendor)
       setMetaModel(cloned.model)
-      await applyDraftSvg(cloned.svgContent, `${cloned.deviceId}.svg`, { syncMetadata: false })
+      const applied = await applyDraftSvg(cloned.svgContent, `${cloned.deviceId}.svg`, { syncMetadata: false })
+      if (!mountedRef.current || !applied) return
       onToast?.(`已安全克隆「${preset.label}」外形，不会覆盖内置型号`)
     } catch (error) {
+      if (!mountedRef.current || (error instanceof Error && error.name === 'AbortError')) return
       setSvgError(error instanceof Error ? error.message : String(error))
     } finally {
-      setLoadingPresetSlug(null)
+      if (mountedRef.current) setLoadingPresetSlug(null)
     }
   }
 
@@ -1079,7 +1117,8 @@ export function DeviceCaptureWorkbench({
 
   const handleClearKey = useCallback(
     (inputId: string, options?: { armAfter?: boolean; silent?: boolean }) => {
-      if (!draftSvg) return
+      const currentSvg = draftSvgRef.current
+      if (!currentSvg) return
       const nextSamples = new Map(samplesRef.current)
       nextSamples.delete(inputId)
       samplesRef.current = nextSamples
@@ -1090,32 +1129,43 @@ export function DeviceCaptureWorkbench({
         next.delete(inputId)
         return next
       })
-      const clearedSvg = clearSvgKeyDefinitions(draftSvg, new Set([inputId]))
+      const seq = ++draftApplySeqRef.current
+      const clearedSvg = clearSvgKeyDefinitions(currentSvg, new Set([inputId]))
+      draftSvgRef.current = clearedSvg
       setDraftSvg(clearedSvg)
       void captureParseDraftSvg(clearedSvg, nativeRuntime)
-        .then(parsed => setDraft(parsed))
+        .then(parsed => {
+          if (!mountedRef.current || seq !== draftApplySeqRef.current) return
+          setDraft(parsed)
+        })
         .catch(() => {})
       setCompiled(null)
       if (options?.armAfter) void armKey(inputId)
       if (!options?.silent) onToast?.('已清空该按键定义')
     },
-    [armKey, draftSvg, nativeRuntime, onToast],
+    [armKey, nativeRuntime, onToast],
   )
 
   const handleClearAllKeys = useCallback(() => {
-    if (!draftSvg) return
+    const currentSvg = draftSvgRef.current
+    if (!currentSvg) return
     setSamples(new Map())
     samplesRef.current = new Map()
     setSkippedIds(new Set())
-    const clearedSvg = clearSvgKeyDefinitions(draftSvg)
+    const seq = ++draftApplySeqRef.current
+    const clearedSvg = clearSvgKeyDefinitions(currentSvg)
+    draftSvgRef.current = clearedSvg
     setDraftSvg(clearedSvg)
     void captureParseDraftSvg(clearedSvg, nativeRuntime)
-      .then(parsed => setDraft(parsed))
+      .then(parsed => {
+        if (!mountedRef.current || seq !== draftApplySeqRef.current) return
+        setDraft(parsed)
+      })
       .catch(() => {})
     setCompiled(null)
     void armKey(null)
     onToast?.('已清空全部按键定义')
-  }, [armKey, draftSvg, nativeRuntime, onToast])
+  }, [armKey, nativeRuntime, onToast])
 
   const handleAssignHidEvent = useCallback(
     (inputId: string, eventId: string) => {
@@ -1222,9 +1272,12 @@ export function DeviceCaptureWorkbench({
     const pressHex = sample?.pressHex ?? '01 00 00 A1 00 00'
     const releaseHex = sample?.releaseHex ?? '01 00 00 00 00 00'
     recordStep4KeyTransition(inputId, true, reportId, pressHex)
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      simLiveTestTimersRef.current.delete(timer)
+      if (!mountedRef.current) return
       recordStep4KeyTransition(inputId, false, reportId, releaseHex)
     }, 180)
+    simLiveTestTimersRef.current.add(timer)
   }
 
   // Step 4: Save & install immediately + export
@@ -1266,6 +1319,7 @@ export function DeviceCaptureWorkbench({
         filePath = entry.filePath
       }
 
+      if (!mountedRef.current) return
       if (selectedCandidate?.instanceId) {
         setSessionInstalledInstances(prev => prev.filter(id => id !== selectedCandidate.instanceId))
       }
@@ -1285,15 +1339,15 @@ export function DeviceCaptureWorkbench({
         onBack()
       }
     } catch (error) {
-      setBannerError(error instanceof Error ? error.message : String(error))
+      if (mountedRef.current) setBannerError(error instanceof Error ? error.message : String(error))
     } finally {
-      setInstallingLocal(false)
+      if (mountedRef.current) setInstallingLocal(false)
     }
   }
 
   const handleSaveExport = async () => {
     const result = compiled ?? (await compileCurrentDraft())
-    if (!result || !draft) return
+    if (!mountedRef.current || !result || !draft) return
     setSavingExport(true)
     setBannerError('')
     try {
@@ -1305,38 +1359,31 @@ export function DeviceCaptureWorkbench({
         onToast?.('已下载 SVG 与采集记录 Markdown')
         return
       }
-      const { save } = await import('@tauri-apps/plugin-dialog')
-      const svgPath = await save({
-        title: '保存设备描述 SVG',
-        defaultPath: `${slug}.svg`,
-        filters: [{ name: 'Axonkey Device SVG', extensions: ['svg'] }],
-      })
-      if (!svgPath || typeof svgPath !== 'string') return
-      const markdownPath = svgPath.replace(/\.svg$/i, '') + '.md'
-      await captureSaveExport(
+      const savedPath = await captureSaveExport(
         {
-          svgPath,
+          defaultSvgFilename: `${slug}.svg`,
           svgContent: result.svgContent,
-          markdownPath,
+          defaultMarkdownFilename: `${slug}.md`,
           markdownContent: result.markdownSummary,
         },
         true,
       )
-      setExportedPath(svgPath)
+      if (!mountedRef.current || !savedPath) return
+      setExportedPath(savedPath)
       onToast?.('已保存 SVG 与采集记录')
     } catch (error) {
-      setBannerError(error instanceof Error ? error.message : String(error))
+      if (mountedRef.current) setBannerError(error instanceof Error ? error.message : String(error))
     } finally {
-      setSavingExport(false)
+      if (mountedRef.current) setSavingExport(false)
     }
   }
 
   const handleOpenLocalDir = async () => {
     try {
       const dir = await captureOpenLocalDevicesDir(null, nativeRuntime)
-      if (dir) onToast?.(`已打开本机目录：${dir}`)
+      if (mountedRef.current && dir) onToast?.(`已打开本机目录：${dir}`)
     } catch (error) {
-      setBannerError(error instanceof Error ? error.message : String(error))
+      if (mountedRef.current) setBannerError(error instanceof Error ? error.message : String(error))
     }
   }
 

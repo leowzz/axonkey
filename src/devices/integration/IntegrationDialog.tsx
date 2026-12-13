@@ -192,11 +192,17 @@ export function IntegrationDialog({
   const dialog = useRef<HTMLDialogElement>(null)
   const confirmDeleteDialogRef = useRef<HTMLElement>(null)
   const packageGridRef = useRef<HTMLDivElement>(null)
+  const mountedRef = useRef(true)
+  const identifyAbortRef = useRef<AbortController | null>(null)
   useEffect(() => {
+    mountedRef.current = true
     const modal = dialog.current
     const focus = document.activeElement
     modal?.showModal()
     return () => {
+      mountedRef.current = false
+      identifyAbortRef.current?.abort()
+      identifyAbortRef.current = null
       modal?.close()
       if (focus instanceof HTMLElement && focus.isConnected) focus.focus()
     }
@@ -334,13 +340,21 @@ export function IntegrationDialog({
   }
   async function identifyMobileRemote() {
     if (!binding || !native) return
+    identifyAbortRef.current?.abort()
+    const abortController = typeof AbortController !== 'undefined' ? new AbortController() : null
+    identifyAbortRef.current = abortController
+    const signal = abortController?.signal
+    const isCancelled = () => Boolean(signal?.aborted) || !mountedRef.current
     setRecognizing(true)
     setError('')
     try {
       await controller.refreshInformation(binding)
+      if (isCancelled()) return
       const deadline = Date.now() + 12_000
       while (Date.now() < deadline) {
+        if (isCancelled()) return
         const snapshot = await controller.refresh()
+        if (isCancelled()) return
         const current = snapshot.discovered.find(item => item.id === binding)
         const information = current?.deviceInfo
         if (information?.status === 'ready') {
@@ -352,13 +366,28 @@ export function IntegrationDialog({
           return
         }
         if (information?.status === 'error') break
-        await new Promise(resolve => setTimeout(resolve, 300))
+        await new Promise<void>(resolve => {
+          if (isCancelled()) {
+            resolve()
+            return
+          }
+          const onAbort = () => {
+            clearTimeout(timer)
+            resolve()
+          }
+          const timer = setTimeout(() => {
+            signal?.removeEventListener('abort', onAbort)
+            resolve()
+          }, 300)
+          signal?.addEventListener('abort', onAbort, { once: true })
+        })
       }
-      setError(recognitionError)
+      if (!isCancelled()) setError(recognitionError)
     } catch {
-      setError(recognitionError)
+      if (!isCancelled()) setError(recognitionError)
     } finally {
-      setRecognizing(false)
+      if (identifyAbortRef.current === abortController) identifyAbortRef.current = null
+      if (mountedRef.current) setRecognizing(false)
     }
   }
   async function runWindowsDriverInstall(instanceId: string) {

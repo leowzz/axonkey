@@ -1,4 +1,4 @@
-import { RedoCircle, UndoCircle } from 'reicon-react'
+import { Redo2, Undo2 } from 'lucide-react'
 
 type BehaviorHistoryActionsProps = {
   canUndo: boolean
@@ -18,7 +18,7 @@ export function BehaviorHistoryActions({ canUndo, canRedo, onUndo, onRedo }: Beh
         disabled={!canUndo}
         onClick={onUndo}
       >
-        <UndoCircle size={15} weight="Outline" />
+        <Undo2 size={15} aria-hidden="true" />
       </button>
       <button
         type="button"
@@ -28,7 +28,7 @@ export function BehaviorHistoryActions({ canUndo, canRedo, onUndo, onRedo }: Beh
         disabled={!canRedo}
         onClick={onRedo}
       >
-        <RedoCircle size={15} weight="Outline" />
+        <Redo2 size={15} aria-hidden="true" />
       </button>
     </div>
   )

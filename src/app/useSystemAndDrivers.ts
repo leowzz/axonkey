@@ -37,7 +37,7 @@ export function useSystemAndDrivers({
 }: {
   nativeRuntime: boolean
   deviceInstances: DeviceController
-  setToast: (message: string) => void
+  setToast: (message: string, durationMs?: number) => void
 }) {
   const [platform, setPlatform] = useState<Platform>(detectBrowserPlatform)
   const [platformReady, setPlatformReady] = useState(!nativeRuntime)
@@ -74,12 +74,12 @@ export function useSystemAndDrivers({
     let active = true
     void invoke<Platform>('get_platform')
       .then(detected => {
-        if (active) {
-          setPlatform(detected)
-          setPlatformReady(true)
-        }
+        if (active) setPlatform(detected)
       })
       .catch(error => logError('Failed to detect platform', error))
+      .finally(() => {
+        if (active) setPlatformReady(true)
+      })
     return () => {
       active = false
     }
@@ -109,8 +109,7 @@ export function useSystemAndDrivers({
       return true
     } catch (error) {
       logError(`Failed to open system settings: ${page}`, error)
-      setToast(`浏览器预览无法打开${platform === 'macos' ? '系统设置' : 'Windows 设置'}`)
-      window.setTimeout(() => setToast(''), 2200)
+      setToast(`浏览器预览无法打开${platform === 'macos' ? '系统设置' : 'Windows 设置'}`, 2200)
       return false
     }
   }
@@ -318,13 +317,11 @@ export function useSystemAndDrivers({
       const message = managedDriverInstallMessage(result)
       if (result.installationState === 'restart_before_install') {
         setManagedDriverAction({ instanceId, status: 'restartRequired', message })
-        setToast(message)
-        window.setTimeout(() => setToast(''), 3200)
+        setToast(message, 3200)
         return { ok: false, status: 'restartRequired' as const, message }
       }
       setManagedDriverAction(null)
-      setToast(message)
-      window.setTimeout(() => setToast(''), 3200)
+      setToast(message, 3200)
       return { ok: true, status: 'installed' as const, message }
     } catch (error) {
       const errorMessage = String(error)
@@ -341,11 +338,9 @@ export function useSystemAndDrivers({
         await deviceInstances.update(instanceId, item => ({ ...item, binding: null }))
       }
       await deviceInstances.refresh()
-      setToast('物理设备已解除绑定')
-      window.setTimeout(() => setToast(''), 3200)
+      setToast('物理设备已解除绑定', 3200)
     } catch (error) {
-      setToast(String(error))
-      window.setTimeout(() => setToast(''), 4200)
+      setToast(String(error), 4200)
       throw error
     }
   }
@@ -355,11 +350,9 @@ export function useSystemAndDrivers({
     try {
       await deviceInstances.remove(instanceId)
       await deviceInstances.refresh()
-      setToast('设备已移除')
-      window.setTimeout(() => setToast(''), 3200)
+      setToast('设备已移除', 3200)
     } catch (error) {
-      setToast(String(error))
-      window.setTimeout(() => setToast(''), 4200)
+      setToast(String(error), 4200)
       throw error
     }
   }
@@ -381,22 +374,21 @@ export function useSystemAndDrivers({
       logInfo(`Requesting macOS permission: ${kind}`)
       granted = await invoke<boolean>('request_macos_permission', { kind })
       if (granted) {
-        setToast(`${permissionName}权限已授权`)
+        setToast(`${permissionName}权限已授权`, 1800)
       } else {
         const opened = await openSystemSettings(kind)
-        if (opened) setToast(`已打开${permissionName}设置`)
+        if (opened) setToast(`已打开${permissionName}设置`, 2600)
       }
     } catch (error) {
       logError(`Failed to request macOS permission: ${kind}`, error)
       const browserPreview = typeof window !== 'undefined' && !('__TAURI_INTERNALS__' in window)
       if (browserPreview) {
-        setToast('浏览器预览不会打开系统设置')
+        setToast('浏览器预览不会打开系统设置', 2600)
       } else {
-        setToast(`无法请求系统权限：${String(error)}`)
+        setToast(`无法请求系统权限：${String(error)}`, 2600)
         await openSystemSettings(kind)
       }
     }
-    window.setTimeout(() => setToast(''), granted ? 1800 : 2600)
     window.setTimeout(() => void probeSystemState(false), 900)
   }
 
@@ -417,19 +409,17 @@ export function useSystemAndDrivers({
     try {
       logInfo('Revealing the current Axonkey app in Finder')
       await invoke('reveal_current_app')
-      setToast('已在 Finder 中定位 Axonkey')
+      setToast('已在 Finder 中定位 Axonkey', 2400)
     } catch (error) {
       logError('Failed to reveal the current Axonkey app', error)
       const browserPreview = typeof window !== 'undefined' && !('__TAURI_INTERNALS__' in window)
-      setToast(browserPreview ? '桌面版会在 Finder 中定位 Axonkey' : `无法定位 Axonkey：${String(error)}`)
+      setToast(browserPreview ? '桌面版会在 Finder 中定位 Axonkey' : `无法定位 Axonkey：${String(error)}`, 2400)
     }
-    window.setTimeout(() => setToast(''), 2400)
   }
 
   const startCurrentAppDrag = async () => {
     if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) {
-      setToast('桌面版支持直接拖动 Axonkey.app')
-      window.setTimeout(() => setToast(''), 2000)
+      setToast('桌面版支持直接拖动 Axonkey.app', 2000)
       return
     }
     try {
@@ -444,12 +434,11 @@ export function useSystemAndDrivers({
     try {
       const info = await invoke<{ directory: string; currentFile: string }>('open_log_directory')
       logInfo('User opened the runtime log directory')
-      setToast(`日志目录已打开：${info.directory}`)
+      setToast(`日志目录已打开：${info.directory}`, 2600)
     } catch (error) {
       logError('Failed to open the runtime log directory', error)
-      setToast(nativeRuntime ? `无法打开日志目录：${String(error)}` : '浏览器预览不会打开日志目录')
+      setToast(nativeRuntime ? `无法打开日志目录：${String(error)}` : '浏览器预览不会打开日志目录', 2600)
     }
-    window.setTimeout(() => setToast(''), 2600)
   }
 
   const dismissMicrophoneDriverWarning = async () => {
@@ -457,8 +446,7 @@ export function useSystemAndDrivers({
       setMicrophoneDriverWarningSuppressed(await invoke<boolean>('dismiss_microphone_driver_warning'))
     } catch (error) {
       logError('Failed to dismiss microphone driver warning', error)
-      setToast(`无法关闭提醒：${String(error)}`)
-      window.setTimeout(() => setToast(''), 2400)
+      setToast(`无法关闭提醒：${String(error)}`, 2400)
     }
   }
 

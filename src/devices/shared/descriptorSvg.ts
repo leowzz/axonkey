@@ -12,6 +12,7 @@ export const maxRuntimeDescriptorSvgBytes = 768 * 1024
 
 const forbiddenElementNames = new Set([
   'script',
+  'handler',
   'foreignobject',
   'iframe',
   'object',
@@ -111,30 +112,49 @@ export function createDescriptorView<Name extends DescriptorName>(name: Name): R
   }
 }
 
-export function parseRuntimeDescriptorSvg(
+type SafeSvgScanCallbacks = {
+  forbidStyle?: boolean
+  onOpenTag?: (
+    tagName: string,
+    localName: string,
+    attrs: Record<string, string>,
+    selfClosing: boolean,
+    depth: number,
+  ) => void
+  onCloseTag?: (tagName: string) => void
+}
+
+function utf8ByteLength(value: string): number {
+  if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(value).byteLength
+  let bytes = 0
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i)
+    if (code < 0x80) bytes += 1
+    else if (code < 0x800) bytes += 2
+    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < value.length) {
+      bytes += 4
+      i += 1
+    } else bytes += 3
+  }
+  return bytes
+}
+
+function scanSafeSvg(
   svg: string,
-  options: RuntimeDescriptorOptions = {},
-): ParsedRuntimeDescriptor {
+  callbacks: SafeSvgScanCallbacks = {},
+): { svgContent: string; rootAttrs: Record<string, string> } {
   if (typeof svg !== 'string') throw new Error('SVG 描述符必须是字符串')
   const trimmed = svg.trim()
   if (!trimmed) throw new Error('SVG 描述符不能为空')
-  if (new TextEncoder().encode(trimmed).byteLength > maxRuntimeDescriptorSvgBytes) {
+  if (utf8ByteLength(trimmed) > maxRuntimeDescriptorSvgBytes) {
     throw new Error('SVG 描述符体积超出限制')
   }
-  if (/<!DOCTYPE\b/i.test(trimmed)) throw new Error('SVG 描述符不允许包含 DOCTYPE')
-  if (/<!ENTITY\b/i.test(trimmed)) throw new Error('SVG 描述符不允许包含 ENTITY')
+  if (/<!\s*DOCTYPE\b/i.test(trimmed)) throw new Error('SVG 描述符不允许包含 DOCTYPE')
+  if (/<!\s*ENTITY\b/i.test(trimmed)) throw new Error('SVG 描述符不允许包含 ENTITY')
 
   let rootAttrs: Record<string, string> | null = null
-  let deviceAttrs: Record<string, string> | null = null
-  const matchTags: Record<string, string>[] = []
-  const reportIds = new Set<string>()
-  const voiceTags: Record<string, string>[] = []
-  const rawInputs: RawInputEntry[] = []
-  const regions = new Map<string, RemoteKeyRegion>()
-  const svgIds = new Set<string>()
   const stack: string[] = []
   let rootSeen = false
-  let openInput: RawInputEntry | null = null
   let styleBuffer: string | null = null
 
   let cursor = 0
@@ -142,7 +162,7 @@ export function parseRuntimeDescriptorSvg(
     const lt = trimmed.indexOf('<', cursor)
     if (lt < 0) {
       const tail = trimmed.slice(cursor)
-      if (tail.trim() && !rootSeen) throw new Error('SVG 根元素前存在非法文本')
+      if (tail.trim()) throw new Error(rootSeen ? 'SVG 根元素外存在非法文本' : 'SVG 根元素前存在非法文本')
       decodeXmlEntities(tail)
       break
     }
@@ -191,11 +211,11 @@ export function parseRuntimeDescriptorSvg(
       const closeName = closeMatch[1]
       const expected = stack.pop()
       if (expected !== closeName) throw new Error(`SVG 标签不匹配：${closeName}`)
-      if (closeName === 'ak:input') openInput = null
       if (localTagName(closeName) === 'style' && styleBuffer !== null) {
         assertSafeCssValue(styleBuffer)
         styleBuffer = null
       }
+      callbacks.onCloseTag?.(closeName)
       continue
     }
 
@@ -205,75 +225,22 @@ export function parseRuntimeDescriptorSvg(
     if (!nameMatch) throw new Error('SVG 元素名称无效')
     const tagName = nameMatch[1]
     const localName = localTagName(tagName)
-    if (forbiddenElementNames.has(localName) || forbiddenElementNames.has(tagName.toLowerCase())) {
-      throw new Error(`SVG 不允许使用危险元素：<${tagName}>`)
+    if (
+      forbiddenElementNames.has(localName) ||
+      forbiddenElementNames.has(tagName.toLowerCase()) ||
+      (callbacks.forbidStyle && localName === 'style')
+    ) {
+      throw new Error(`SVG 包含不允许的标签：<${tagName}>`)
     }
 
     const attrs = parseStrictAttributes(nameMatch[2])
-    if (attrs.id) svgIds.add(attrs.id)
-
-    if (stack.length === 0) {
+    const depth = stack.length
+    if (depth === 0) {
       if (rootSeen || tagName !== 'svg') throw new Error('SVG 根元素必须是单个 <svg>')
       rootSeen = true
       rootAttrs = attrs
-    } else if (tagName.startsWith('ak:')) {
-      switch (localName) {
-        case 'device':
-          if (deviceAttrs) throw new Error('重复的 ak:device 声明')
-          deviceAttrs = attrs
-          break
-        case 'match':
-          matchTags.push(attrs)
-          break
-        case 'report': {
-          const reportId = requiredAttr(attrs, 'id', 'ak:report')
-          const direction = requiredAttr(attrs, 'direction', 'ak:report')
-          const encoding = requiredAttr(attrs, 'encoding', 'ak:report')
-          if (direction !== 'input' && direction !== 'output') {
-            throw new Error(`不支持的报文方向：${direction}`)
-          }
-          if (!supportedReportEncodings.has(encoding)) {
-            throw new Error(`不支持的报文编码：${encoding}`)
-          }
-          if (reportIds.has(reportId)) throw new Error(`重复的报文 ID：${reportId}`)
-          reportIds.add(reportId)
-          break
-        }
-        case 'voice':
-          voiceTags.push(attrs)
-          break
-        case 'input': {
-          const entry: RawInputEntry = {
-            attrs,
-            sources: attrs.report ? [attrs] : [],
-            orderFallback: rawInputs.length,
-          }
-          rawInputs.push(entry)
-          if (!selfClosing) openInput = entry
-          break
-        }
-        case 'source':
-          if (openInput) openInput.sources.push(attrs)
-          break
-      }
-    } else if (localName === 'path' && 'data-ak-region' in attrs) {
-      const regionId = attrs['data-ak-region']?.trim() ?? ''
-      const anchorParts = (attrs['data-ak-anchor'] ?? '').trim().split(/\s+/).map(Number)
-      if (
-        !regionId ||
-        regions.has(regionId) ||
-        !attrs.d?.trim() ||
-        anchorParts.length !== 2 ||
-        !anchorParts.every(Number.isFinite)
-      ) {
-        throw new Error(`无效或重复的按键热区：${regionId || 'unknown'}`)
-      }
-      regions.set(regionId, {
-        path: attrs.d,
-        anchor: { x: anchorParts[0], y: anchorParts[1] },
-        ...(attrs.transform ? { transform: attrs.transform } : {}),
-      })
     }
+    callbacks.onOpenTag?.(tagName, localName, attrs, selfClosing, depth)
 
     if (!selfClosing) {
       stack.push(tagName)
@@ -284,6 +251,93 @@ export function parseRuntimeDescriptorSvg(
   if (!rootSeen || !rootAttrs || stack.length > 0) {
     throw new Error('SVG XML 结构不完整')
   }
+  return { svgContent: trimmed, rootAttrs }
+}
+
+export function assertSafeSvgMarkup(svg: string): { svgContent: string; rootAttrs: Record<string, string> } {
+  return scanSafeSvg(svg)
+}
+
+export function parseRuntimeDescriptorSvg(
+  svg: string,
+  options: RuntimeDescriptorOptions = {},
+): ParsedRuntimeDescriptor {
+  const collected: { deviceAttrs: Record<string, string> | null } = { deviceAttrs: null }
+  const matchTags: Record<string, string>[] = []
+  const reportIds = new Set<string>()
+  const voiceTags: Record<string, string>[] = []
+  const rawInputs: RawInputEntry[] = []
+  const regions = new Map<string, RemoteKeyRegion>()
+  const svgIds = new Set<string>()
+  let openInput: RawInputEntry | null = null
+
+  const { svgContent: trimmed, rootAttrs } = scanSafeSvg(svg, {
+    onOpenTag(tagName, localName, attrs, selfClosing, depth) {
+      if (attrs.id) svgIds.add(attrs.id)
+      if (depth === 0) return
+      if (tagName.startsWith('ak:')) {
+        switch (localName) {
+          case 'device':
+            if (collected.deviceAttrs) throw new Error('重复的 ak:device 声明')
+            collected.deviceAttrs = attrs
+            break
+          case 'match':
+            matchTags.push(attrs)
+            break
+          case 'report': {
+            const reportId = requiredAttr(attrs, 'id', 'ak:report')
+            const direction = requiredAttr(attrs, 'direction', 'ak:report')
+            const encoding = requiredAttr(attrs, 'encoding', 'ak:report')
+            if (direction !== 'input' && direction !== 'output') {
+              throw new Error(`不支持的报文方向：${direction}`)
+            }
+            if (!supportedReportEncodings.has(encoding)) {
+              throw new Error(`不支持的报文编码：${encoding}`)
+            }
+            if (reportIds.has(reportId)) throw new Error(`重复的报文 ID：${reportId}`)
+            reportIds.add(reportId)
+            break
+          }
+          case 'voice':
+            voiceTags.push(attrs)
+            break
+          case 'input': {
+            const entry: RawInputEntry = {
+              attrs,
+              sources: attrs.report ? [attrs] : [],
+              orderFallback: rawInputs.length,
+            }
+            rawInputs.push(entry)
+            if (!selfClosing) openInput = entry
+            break
+          }
+          case 'source':
+            if (openInput) openInput.sources.push(attrs)
+            break
+        }
+      } else if (localName === 'path' && 'data-ak-region' in attrs) {
+        const regionId = attrs['data-ak-region']?.trim() ?? ''
+        const anchorParts = (attrs['data-ak-anchor'] ?? '').trim().split(/\s+/).map(Number)
+        if (
+          !regionId ||
+          regions.has(regionId) ||
+          !attrs.d?.trim() ||
+          anchorParts.length !== 2 ||
+          !anchorParts.every(Number.isFinite)
+        ) {
+          throw new Error(`无效或重复的按键热区：${regionId || 'unknown'}`)
+        }
+        regions.set(regionId, {
+          path: attrs.d,
+          anchor: { x: anchorParts[0], y: anchorParts[1] },
+          ...(attrs.transform ? { transform: attrs.transform } : {}),
+        })
+      }
+    },
+    onCloseTag(closeName) {
+      if (closeName === 'ak:input') openInput = null
+    },
+  })
   if (rootAttrs.xmlns !== svgNamespace || rootAttrs['xmlns:ak'] !== akNamespace) {
     throw new Error('SVG 命名空间声明无效')
   }
@@ -307,6 +361,7 @@ export function parseRuntimeDescriptorSvg(
   }
   const viewBox = { width: box[2], height: box[3] }
 
+  const deviceAttrs = collected.deviceAttrs
   if (!deviceAttrs) throw new Error('缺少 ak:device 元数据')
   if ((deviceAttrs.status ?? '').trim().toLowerCase() === 'draft') {
     throw new Error('不支持加载待采集草稿（draft）SVG 描述符')
@@ -536,6 +591,7 @@ function localTagName(tagName: string): string {
 
 function parseStrictAttributes(raw: string): Record<string, string> {
   const result: Record<string, string> = {}
+  const seenLowerKeys = new Set<string>()
   let rest = raw.trim()
   while (rest.length > 0) {
     const match = rest.match(/^([A-Za-z_:][\w:.-]*)\s*=\s*(["'])([\s\S]*?)\2/)
@@ -545,14 +601,24 @@ function parseStrictAttributes(raw: string): Record<string, string> {
     const key = match[1]
     const lowerKey = key.toLowerCase()
     const lowerLocal = localTagName(key)
+    if (seenLowerKeys.has(lowerKey)) {
+      throw new Error(`SVG 不允许重复属性：${key}`)
+    }
+    seenLowerKeys.add(lowerKey)
     if (lowerKey.startsWith('on') || lowerLocal.startsWith('on')) {
-      throw new Error(`SVG 不允许使用事件属性：${key}`)
+      throw new Error(`SVG 不允许使用事件处理属性：${key}`)
     }
     const value = decodeXmlEntities(match[3])
-    if (lowerKey === 'href' || lowerKey === 'xlink:href' || lowerLocal === 'href') {
+    if (
+      lowerKey === 'href' ||
+      lowerKey === 'xlink:href' ||
+      lowerLocal === 'href' ||
+      lowerKey === 'src' ||
+      lowerLocal === 'src'
+    ) {
       const target = value.trim()
       if (!target.startsWith('#') || target.length <= 1 || /\s/.test(target)) {
-        throw new Error(`SVG 不允许外部或非片段引用：${key}`)
+        throw new Error(`SVG 不允许外部资源或非片段引用：${key}`)
       }
     }
     if (cssUrlAttributes.has(lowerKey) || cssUrlAttributes.has(lowerLocal)) {
@@ -566,10 +632,17 @@ function parseStrictAttributes(raw: string): Record<string, string> {
 
 function assertSafeCssValue(css: string) {
   const normalized = css.replace(/\/\*[\s\S]*?\*\//g, '')
-  if (/@import\b|expression\s*\(|javascript\s*:|vbscript\s*:/i.test(normalized)) {
+  if (/\\/.test(normalized)) {
+    throw new Error('SVG 样式不允许使用 CSS 转义序列')
+  }
+  if (
+    /@(?:import|font-face|charset|namespace)\b|expression\s*\(|javascript\s*:|vbscript\s*:|behavior\s*:|-moz-binding\s*:/i.test(
+      normalized,
+    )
+  ) {
     throw new Error('SVG 样式包含不安全指令')
   }
-  for (const match of normalized.matchAll(/url\(\s*([^)]*?)\s*\)/gi)) {
+  for (const match of normalized.matchAll(/url\s*\(\s*([^)]*?)\s*\)/gi)) {
     const rawTarget = match[1]
       .trim()
       .replace(/^(["'])(.*)\1$/, '$2')
@@ -580,7 +653,7 @@ function assertSafeCssValue(css: string) {
   }
 }
 
-function decodeXmlEntities(value: string): string {
+export function decodeXmlEntities(value: string): string {
   return value.replace(/&(#x[0-9a-fA-F]+|#\d+|[A-Za-z][\w.-]*|[^;\s]*);?/g, (full, body: string) => {
     if (!full.endsWith(';')) {
       return full
@@ -596,7 +669,12 @@ function decodeXmlEntities(value: string): string {
     if (body.startsWith('#')) {
       const codePoint =
         body[1]?.toLowerCase() === 'x' ? Number.parseInt(body.slice(2), 16) : Number.parseInt(body.slice(1), 10)
-      if (!Number.isInteger(codePoint) || codePoint <= 0 || codePoint > 0x10ffff) {
+      if (
+        !Number.isInteger(codePoint) ||
+        codePoint < 0x1 ||
+        codePoint > 0x10ffff ||
+        (codePoint >= 0xd800 && codePoint <= 0xdfff)
+      ) {
         throw new Error(`无效的 XML 字符实体：${full}`)
       }
       return String.fromCodePoint(codePoint)

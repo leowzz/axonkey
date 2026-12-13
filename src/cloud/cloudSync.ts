@@ -1,7 +1,17 @@
 import { RelayClient, RelayError } from './relayClient.ts'
 import type { CloudDeviceModel } from './deviceModelCatalog.ts'
 
-export type CloudDocument = { key: string; kind: string; config: Record<string, unknown> }
+export type CloudDocument = {
+  key: string
+  kind: string
+  config: Record<string, unknown>
+  localCustom?: boolean
+}
+export type UploadCloudResult = {
+  uploadedDocuments: number
+  skippedCustomDevices: number
+  skippedCustomKinds: string[]
+}
 export type SourcePlatform = 'windows' | 'macos' | 'unknown'
 export type CloudSource = {
   source_platform: SourcePlatform
@@ -71,22 +81,41 @@ export async function uploadCloud(
   memory: SyncMemory,
   saveMemory: (memory: SyncMemory) => void,
   overwrite = false,
-) {
+): Promise<UploadCloudResult> {
   if (!snapshot.source || snapshot.source.source_platform === 'unknown' || !snapshot.source.source_installation_id)
     throw new Error('无法确认本机系统，暂不能上传配置')
   const cloud = await readCloud(client)
   const owned = cloud.documents.filter(doc => doc.source_installation_id === snapshot.source!.source_installation_id)
+  const plans: {
+    local: CloudDocument
+    model: CloudState['models'][number]
+    remote: RemoteDocument | undefined
+    key: string
+  }[] = []
+  const skippedCustomKinds: string[] = []
+  let skippedCustomDevices = 0
+  const matchedDocuments: { local: CloudDocument; model: CloudState['models'][number]; key: string }[] = []
+  for (const local of snapshot.documents) {
+    const model = cloud.models.find(item => item.code === local.kind)
+    if (!model) {
+      if (local.localCustom || cloud.models.length > 0) {
+        skippedCustomDevices += 1
+        if (!skippedCustomKinds.includes(local.kind)) skippedCustomKinds.push(local.kind)
+        continue
+      }
+      throw new Error(`云端尚未配置型号 ${local.kind}，请先更新 Relay 设备目录`)
+    }
+    matchedDocuments.push({ local, model, key: `${local.kind}/${local.key}` })
+  }
   const details = await Promise.all(
     owned
-      .filter(doc => snapshot.documents.some(local => local.key === doc.instance_key))
+      .filter(doc => matchedDocuments.some(({ local }) => local.key === doc.instance_key))
       .map(doc => readCloudDocument(client, doc.id)),
   )
-  const plans = snapshot.documents.map(local => {
-    const model = cloud.models.find(model => model.code === local.kind)
-    if (!model) throw new Error(`云端尚未配置型号 ${local.kind}，请先更新 Relay 设备目录`)
+  for (const { local, model, key } of matchedDocuments) {
     const remote = details.find(doc => doc.model_id === model.id && doc.instance_key === local.key)
-    return { local, model, remote, key: `${local.kind}/${local.key}` }
-  })
+    plans.push({ local, model, remote, key })
+  }
   // Check every document before the first write so a known conflict never causes a partial upload.
   for (const { local, remote, key } of plans)
     checkConflict(local.config, remote?.config, remote?.revision, memory[key], overwrite)
@@ -146,6 +175,7 @@ export async function uploadCloud(
     )
     remember('settings', saved.revision)
   }
+  return { uploadedDocuments: plans.length, skippedCustomDevices, skippedCustomKinds }
 }
 
 function checkConflict(

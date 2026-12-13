@@ -215,13 +215,15 @@ export function requiresNewBehaviorVersion(behaviors: readonly Behavior[]): bool
   return Boolean(minAppVersionForBehaviors(behaviors))
 }
 
+export const highRiskBehaviorTypes = ['runCommand', 'httpRequest', 'openApp', 'openPath'] as const
+export type HighRiskBehaviorType = (typeof highRiskBehaviorTypes)[number]
+
+export function isHighRiskBehavior(behavior: Pick<Behavior, 'type'>): boolean {
+  return (highRiskBehaviorTypes as readonly string[]).includes(behavior.type)
+}
+
 export function isCommunityShareableBehavior(behavior: Pick<Behavior, 'type'>): boolean {
-  return (
-    behavior.type !== 'quickOverlay' &&
-    behavior.type !== 'clipboardOverlay' &&
-    behavior.type !== 'runCommand' &&
-    behavior.type !== 'httpRequest'
-  )
+  return behavior.type !== 'quickOverlay' && behavior.type !== 'clipboardOverlay' && !isHighRiskBehavior(behavior)
 }
 
 export function normalizeBehaviorTitle(value: unknown): string | undefined {
@@ -286,18 +288,35 @@ export function normalizeClipboardOverlayAction(value: unknown): ClipboardOverla
   return value === 'paste' || value === 'copyText' ? value : null
 }
 
-export function normalizeFilePath(value: unknown): string | null {
+const blockedOpenPathExtensionPattern = /\.(?:exe|com|bat|cmd|ps1|vbs|js|hta|scr|msi|lnk|cpl)$/i
+
+function normalizeLocalAbsolutePath(value: unknown): string | null {
   if (typeof value !== 'string') return null
-  const path = value.trim().replace(/^"(.*)"$/, '$1')
-  if (/[\u0000-\u001f\u007f]/.test(path)) return null
-  return /^(?:[a-z]:[\\/]|\\\\[^\\]+\\|\/)/i.test(path) ? path : null
+  const path = value
+    .trim()
+    .replace(/^"(.*)"$/, '$1')
+    .trim()
+  if (!path || /[\u0000-\u001f\u007f]/.test(path)) return null
+  // Reject UNC and Windows device path prefixes (\\, //, \\?\, \\.\) to prevent SMB credential leaks and device access.
+  if (/^(?:\\\\|\/\/)/.test(path)) return null
+  return /^(?:[a-z]:[\\/]|\/(?!\/))/i.test(path) ? path : null
+}
+
+export function normalizeDirectoryPath(value: unknown): string | null {
+  return normalizeLocalAbsolutePath(value)
+}
+
+export function normalizeFilePath(value: unknown): string | null {
+  const path = normalizeLocalAbsolutePath(value)
+  if (!path) return null
+  const trimmedTrailingDots = path.replace(/[. ]+$/, '')
+  if (blockedOpenPathExtensionPattern.test(trimmedTrailingDots)) return null
+  return path
 }
 
 export function normalizeApplicationPath(value: unknown): string | null {
-  if (typeof value !== 'string') return null
-  const path = value.trim().replace(/^"(.*)"$/, '$1')
-  if (/[\u0000-\u001f\u007f]/.test(path)) return null
-  if (!/^(?:[a-z]:[\\/]|\\\\[^\\]+\\|\/)/i.test(path)) return null
+  const path = normalizeLocalAbsolutePath(value)
+  if (!path) return null
   return /\.(?:exe|com|lnk|app)$/i.test(path) ? path : null
 }
 
@@ -400,7 +419,7 @@ export function createBehavior(options: CreateBehaviorOptions): Behavior {
     case 'openWebsite':
       return { ...base, type: 'openWebsite', url: normalizeWebsiteUrl(options.url) ?? '' }
     case 'runCommand': {
-      const workingDirectory = normalizeFilePath(options.workingDirectory)
+      const workingDirectory = normalizeDirectoryPath(options.workingDirectory)
       const title = normalizeBehaviorTitle(options.title)
       return {
         ...base,
@@ -560,7 +579,7 @@ export function normalizeBehavior(value: unknown, fallbackId?: string): Behavior
       if (value.workingDirectory !== undefined && typeof value.workingDirectory !== 'string') return null
       const workingDirectory =
         typeof value.workingDirectory === 'string' && value.workingDirectory.trim()
-          ? normalizeFilePath(value.workingDirectory)
+          ? normalizeDirectoryPath(value.workingDirectory)
           : undefined
       if (typeof value.workingDirectory === 'string' && value.workingDirectory.trim() && !workingDirectory) return null
       if (value.title !== undefined && typeof value.title !== 'string') return null

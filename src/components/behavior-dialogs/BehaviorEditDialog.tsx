@@ -129,32 +129,83 @@ export function BehaviorEditDialog({
   onSave,
 }: BehaviorEditDialogProps) {
   const titleId = useId()
-  // Existing behaviors autosave; keep an incomplete manual selection local.
-  const [emptyShortcut, setEmptyShortcut] = useState(false)
-  const [launchTarget, setLaunchTarget] = useState(
+  const savedLaunchTarget =
     savedBehavior.type === 'openApp' || savedBehavior.type === 'openPath'
       ? savedBehavior.path
       : savedBehavior.type === 'openWebsite' || savedBehavior.type === 'httpRequest'
         ? savedBehavior.url
-        : '',
-  )
-  const [cwdTarget, setCwdTarget] = useState(
-    savedBehavior.type === 'runCommand' ? (savedBehavior.workingDirectory ?? '') : '',
-  )
-  const [headersText, setHeadersText] = useState(() =>
-    savedBehavior.type === 'httpRequest' ? formatHttpHeaderLines(savedBehavior.headers) : '',
-  )
+        : ''
+  const savedCwdTarget = savedBehavior.type === 'runCommand' ? (savedBehavior.workingDirectory ?? '') : ''
+  const savedHeadersText = savedBehavior.type === 'httpRequest' ? formatHttpHeaderLines(savedBehavior.headers) : ''
+  const savedShortcutSignature =
+    savedBehavior.type === 'key'
+      ? `key:${savedBehavior.key}`
+      : savedBehavior.type === 'shortcut'
+        ? `shortcut:${savedBehavior.keys.join('+')}`
+        : ''
+
+  // Existing behaviors autosave; keep an incomplete manual selection local.
+  const [emptyShortcut, setEmptyShortcut] = useState(false)
+  const [launchTarget, setLaunchTarget] = useState(savedLaunchTarget)
+  const [cwdTarget, setCwdTarget] = useState(savedCwdTarget)
+  const [headersText, setHeadersText] = useState(savedHeadersText)
+  const launchTargetRef = useRef(launchTarget)
+  launchTargetRef.current = launchTarget
+  const cwdTargetRef = useRef(cwdTarget)
+  cwdTargetRef.current = cwdTarget
+  const headersTextRef = useRef(headersText)
+  headersTextRef.current = headersText
+  const syncedIdentityRef = useRef({ id: savedBehavior.id, type: savedBehavior.type })
+
   useEffect(() => {
-    setLaunchTarget(
-      savedBehavior.type === 'openApp' || savedBehavior.type === 'openPath'
-        ? savedBehavior.path
-        : savedBehavior.type === 'openWebsite' || savedBehavior.type === 'httpRequest'
-          ? savedBehavior.url
-          : '',
-    )
-    setCwdTarget(savedBehavior.type === 'runCommand' ? (savedBehavior.workingDirectory ?? '') : '')
-    setHeadersText(savedBehavior.type === 'httpRequest' ? formatHttpHeaderLines(savedBehavior.headers) : '')
-  }, [savedBehavior.id])
+    const identityChanged =
+      syncedIdentityRef.current.id !== savedBehavior.id || syncedIdentityRef.current.type !== savedBehavior.type
+    syncedIdentityRef.current = { id: savedBehavior.id, type: savedBehavior.type }
+
+    if (identityChanged) {
+      setEmptyShortcut(false)
+      setLaunchTarget(savedLaunchTarget)
+      setCwdTarget(savedCwdTarget)
+      setHeadersText(savedHeadersText)
+      return
+    }
+
+    if (savedBehavior.type === 'key' || savedBehavior.type === 'shortcut') {
+      setEmptyShortcut(false)
+    }
+    if (
+      savedBehavior.type === 'openApp' ||
+      savedBehavior.type === 'openPath' ||
+      savedBehavior.type === 'openWebsite' ||
+      savedBehavior.type === 'httpRequest'
+    ) {
+      const normalizer =
+        savedBehavior.type === 'openPath'
+          ? normalizeFilePath
+          : savedBehavior.type === 'openApp'
+            ? normalizeApplicationPath
+            : normalizeWebsiteUrl
+      const currentNormalized = normalizer(launchTargetRef.current) ?? ''
+      if (currentNormalized !== savedLaunchTarget) setLaunchTarget(savedLaunchTarget)
+    }
+    if (savedBehavior.type === 'runCommand') {
+      const trimmed = cwdTargetRef.current.trim()
+      const currentNormalized = trimmed ? (normalizeFilePath(trimmed) ?? null) : ''
+      if (currentNormalized !== savedCwdTarget) setCwdTarget(savedCwdTarget)
+    }
+    if (savedBehavior.type === 'httpRequest') {
+      const parsed = parseHttpHeaderLines(headersTextRef.current)
+      const currentNormalized = parsed.invalid ? null : formatHttpHeaderLines(parsed.headers)
+      if (currentNormalized !== savedHeadersText) setHeadersText(savedHeadersText)
+    }
+  }, [
+    savedBehavior.id,
+    savedBehavior.type,
+    savedCwdTarget,
+    savedHeadersText,
+    savedLaunchTarget,
+    savedShortcutSignature,
+  ])
   const [pickerError, setPickerError] = useState('')
   const [picking, setPicking] = useState(false)
   const [applicationDragOver, setApplicationDragOver] = useState(false)

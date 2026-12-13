@@ -27,62 +27,116 @@ function sameForegroundSnapshot(prev: ForegroundApplications, next: ForegroundAp
   return true
 }
 
-export function useForegroundApplications(native: boolean) {
-  const [snapshot, setSnapshot] = useState<ForegroundApplications>({
-    supported: native,
-    current: null,
-    recent: [],
-    error: null,
-  })
-  useEffect(() => {
-    if (!native) return
-    let active = true
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const clearTimer = () => {
-      if (timer !== undefined) {
-        clearTimeout(timer)
-        timer = undefined
-      }
+const UNSUPPORTED_SNAPSHOT: ForegroundApplications = {
+  supported: false,
+  current: null,
+  recent: [],
+  error: null,
+}
+
+type Listener = (snapshot: ForegroundApplications) => void
+
+let sharedSnapshot: ForegroundApplications = {
+  supported: true,
+  current: null,
+  recent: [],
+  error: null,
+}
+const listeners = new Set<Listener>()
+let pollTimer: ReturnType<typeof setTimeout> | undefined
+let inFlight = false
+let visibilityBound = false
+
+function notifyListeners(next: ForegroundApplications) {
+  if (sameForegroundSnapshot(sharedSnapshot, next)) return
+  sharedSnapshot = next
+  for (const listener of listeners) {
+    listener(sharedSnapshot)
+  }
+}
+
+function clearPollTimer() {
+  if (pollTimer !== undefined) {
+    clearTimeout(pollTimer)
+    pollTimer = undefined
+  }
+}
+
+function scheduleNextPoll() {
+  clearPollTimer()
+  if (listeners.size === 0) return
+  if (typeof document !== 'undefined' && document.hidden) return
+  pollTimer = setTimeout(() => void refreshSharedForeground(), 1000)
+}
+
+async function refreshSharedForeground() {
+  if (listeners.size === 0 || inFlight) return
+  clearPollTimer()
+  inFlight = true
+  try {
+    const next = await invoke<ForegroundApplications>('foreground_applications')
+    if (listeners.size > 0) notifyListeners(next)
+  } catch (error) {
+    if (listeners.size > 0) {
+      const message = `无法读取前台应用：${String(error)}`
+      notifyListeners({ ...sharedSnapshot, current: null, error: message })
     }
-    const schedule = () => {
-      clearTimer()
-      if (!active) return
-      if (typeof document !== 'undefined' && document.hidden) return
-      timer = setTimeout(() => void refresh(), 1000)
-    }
-    const refresh = async () => {
-      clearTimer()
-      try {
-        const next = await invoke<ForegroundApplications>('foreground_applications')
-        if (active) setSnapshot(prev => (sameForegroundSnapshot(prev, next) ? prev : next))
-      } catch (error) {
-        if (active) {
-          const message = `无法读取前台应用：${String(error)}`
-          setSnapshot(prev =>
-            prev.current === null && prev.error === message ? prev : { ...prev, current: null, error: message },
-          )
-        }
-      }
-      schedule()
-    }
-    const onVisibilityChange = () => {
-      if (typeof document !== 'undefined' && !document.hidden) {
-        void refresh()
-      } else {
-        clearTimer()
-      }
-    }
-    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  } finally {
+    inFlight = false
+    scheduleNextPoll()
+  }
+}
+
+function onVisibilityChange() {
+  if (typeof document !== 'undefined' && !document.hidden) {
+    void refreshSharedForeground()
+  } else {
+    clearPollTimer()
+  }
+}
+
+function subscribeForeground(listener: Listener): () => void {
+  const firstSubscriber = listeners.size === 0
+  listeners.add(listener)
+  listener(sharedSnapshot)
+  if (firstSubscriber) {
+    if (!visibilityBound && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
       document.addEventListener('visibilitychange', onVisibilityChange)
+      visibilityBound = true
     }
-    void refresh()
-    return () => {
-      active = false
-      clearTimer()
-      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+    void refreshSharedForeground()
+  }
+  return () => {
+    listeners.delete(listener)
+    if (listeners.size === 0) {
+      clearPollTimer()
+      inFlight = false
+      sharedSnapshot = {
+        supported: true,
+        current: null,
+        recent: [],
+        error: null,
+      }
+      if (visibilityBound && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
         document.removeEventListener('visibilitychange', onVisibilityChange)
+        visibilityBound = false
       }
     }
+  }
+}
+
+export function useForegroundApplications(native: boolean) {
+  const [snapshot, setSnapshot] = useState<ForegroundApplications>(() =>
+    native ? sharedSnapshot : UNSUPPORTED_SNAPSHOT,
+  )
+  useEffect(() => {
+    if (!native) {
+      setSnapshot(UNSUPPORTED_SNAPSHOT)
+      return
+    }
+    return subscribeForeground(next => {
+      setSnapshot(prev => (sameForegroundSnapshot(prev, next) ? prev : next))
+    })
   }, [native])
   return snapshot
 }

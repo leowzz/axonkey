@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type MutableRefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type MutableRefObject } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { save } from '@tauri-apps/plugin-dialog'
 import appPackage from '../../package.json'
 import {
   audioSettingsStorageKey,
@@ -11,10 +10,17 @@ import {
   uiStateStorageKey,
   type StoredUiState,
 } from '../appConfig'
-import { appStorage, flushAppStorage } from '../appStorage'
+import { appStorage, flushAppStorage, getAppStorageRevision } from '../appStorage'
 import type { Platform } from '../appTypes'
 import { createMappingExport, parseMappingImport, type ImportedMapping } from '../behaviorModel'
-import { createCloudSnapshot, prepareCloudRestore } from '../cloud/cloudData'
+import {
+  cloudExcludeHighRiskStorageKey,
+  collectHighRiskBehaviorsFromMap,
+  createCloudSnapshot,
+  formatHighRiskBehaviorWarning,
+  inspectBackupHighRiskBehaviors,
+  prepareCloudRestore,
+} from '../cloud/cloudData'
 import { annotateSnapshot, cloudSource, saveProfileMetadata } from '../cloud/cloudMetadata'
 import type { CatalogDeviceModel } from '../cloud/deviceModelCatalog'
 import { useCloudSync } from '../cloud/useCloudSync'
@@ -70,12 +76,13 @@ export function useAppBackup({
   mouseProfiles: MouseProfilesController
   uiStateRef: MutableRefObject<StoredUiState>
   catalogModelsRef: MutableRefObject<ReadonlyMap<string, CatalogDeviceModel>>
-  setToast: (message: string) => void
+  setToast: (message: string, durationMs?: number) => void
   showBehaviorToast: (message: string) => void
 }) {
   const mappingFileInputRef = useRef<HTMLInputElement>(null)
   const [pendingProfileImport, setPendingProfileImport] = useState<PendingProfileImport | null>(null)
   const cloudMetadataInitialized = useRef(false)
+  const cloudStateVersionRef = useRef(0)
 
   const {
     profiles,
@@ -123,17 +130,16 @@ export function useAppBackup({
 
     if (nativeRuntime) {
       try {
-        const path = await save({
-          defaultPath: filename,
-          filters: [{ name: 'Axonkey 映射规则', extensions: ['json'] }],
+        const path = await invoke<string | null>('save_mapping_file', {
+          defaultFilename: filename,
+          filterName: 'Axonkey 映射规则',
+          content: serialized,
         })
         if (!path) return
-        await invoke('write_mapping_file', { path, content: serialized })
         showBehaviorToast(`映射规则已保存：${path.split(/[\\/]/).pop() ?? filename}`)
       } catch (error) {
         logError('Failed to export mapping file', error)
-        setToast(`导出失败：${String(error)}`)
-        window.setTimeout(() => setToast(''), 3200)
+        setToast(`导出失败：${String(error)}`, 3200)
       }
       return
     }
@@ -182,7 +188,18 @@ export function useAppBackup({
     )
   }
 
-  const restoreDataBackup = async (backup: ParsedBackup) => {
+  const restoreDataBackup = async (backup: ParsedBackup, options?: { skipHighRiskConfirm?: boolean }) => {
+    if (!options?.skipHighRiskConfirm) {
+      const highRiskFindings = inspectBackupHighRiskBehaviors(backup)
+      if (
+        highRiskFindings.length > 0 &&
+        typeof window !== 'undefined' &&
+        typeof window.confirm === 'function' &&
+        !window.confirm(formatHighRiskBehaviorWarning(highRiskFindings, '备份文件'))
+      ) {
+        throw new Error('已取消导入包含外部执行行为的备份')
+      }
+    }
     restoreBackupStorage(
       appStorage,
       backup,
@@ -207,10 +224,49 @@ export function useAppBackup({
   }
 
   useEffect(() => {
+    cloudStateVersionRef.current += 1
+  }, [
+    deviceInstances.snapshot.store,
+    profiles,
+    activeProfileIds,
+    behaviors,
+    sidebarCollapsed,
+    audioGain,
+    stretchCompensation,
+    enabled,
+    mouseEnabled,
+    cmiotA15RecordingMode,
+    showRecordingOverlay,
+    showRemoteKeyGrid,
+    showMouseKeyGrid,
+    mouseKeyHoldMs,
+    mouseScrollSensitivity,
+    mouseIgnoreScrollAcceleration,
+    mouseVerticalScrollIntervalMs,
+    mouseHorizontalScrollIntervalMs,
+    mouseEdgeWidth,
+    mouseApplicationProfileSwitching,
+  ])
+
+  const getCloudChangeVersion = useCallback(
+    () => cloudStateVersionRef.current + getAppStorageRevision() + deviceInstances.snapshot.store.revision,
+    [deviceInstances.snapshot.store.revision],
+  )
+
+  useEffect(() => {
     if (!deviceInstances.loaded || !platformReady) return
     try {
+      const excludeHighRiskBehaviors = appStorage.getItem(cloudExcludeHighRiskStorageKey) === '1'
       annotateSnapshot(
-        createCloudSnapshot(createBackup(), deviceInstances.snapshot.store.instances),
+        createCloudSnapshot(
+          createBackup(),
+          deviceInstances.snapshot.store.instances,
+          {},
+          {
+            stripSensitiveHeaders: true,
+            excludeHighRiskBehaviors,
+          },
+        ),
         cloudSource(platform === 'windows' || platform === 'macos' ? platform : 'unknown'),
         appPackage.version,
         !cloudMetadataInitialized.current,
@@ -224,13 +280,18 @@ export function useAppBackup({
   const cloud = useCloudSync({
     native: nativeRuntime,
     ready: platformReady && deviceInstances.loaded && !deviceInstances.busy && !deviceInstances.snapshot.error,
+    changeVersion: getCloudChangeVersion,
     snapshot: memory => {
       const source = cloudSource(platform === 'windows' || platform === 'macos' ? platform : 'unknown')
       const localMemory = Object.fromEntries(
         Object.entries(memory).map(([key, value]) => [key.replace(`/${source.source_installation_id}:`, '/'), value]),
       )
+      const excludeHighRiskBehaviors = appStorage.getItem(cloudExcludeHighRiskStorageKey) === '1'
       return annotateSnapshot(
-        createCloudSnapshot(createBackup(), deviceInstances.snapshot.store.instances, localMemory),
+        createCloudSnapshot(createBackup(), deviceInstances.snapshot.store.instances, localMemory, {
+          stripSensitiveHeaders: true,
+          excludeHighRiskBehaviors,
+        }),
         source,
         appPackage.version,
       )
@@ -249,8 +310,14 @@ export function useAppBackup({
         deviceInstances.snapshot.store.instances,
         selection,
       )
-      saveProfileMetadata(restored.metadata)
-      await flushAppStorage()
+      if (
+        restored.highRiskBehaviors.length > 0 &&
+        typeof window !== 'undefined' &&
+        typeof window.confirm === 'function' &&
+        !window.confirm(formatHighRiskBehaviorWarning(restored.highRiskBehaviors, '云端配置'))
+      ) {
+        throw new Error('已取消恢复包含外部执行行为的云端配置')
+      }
       let restoredCount = 0
       try {
         for (const instance of restored.instances) {
@@ -259,12 +326,15 @@ export function useAppBackup({
           else await deviceInstances.put(instance)
           restoredCount++
         }
+        // Commit profile metadata only after every device instance write has succeeded.
+        saveProfileMetadata(restored.metadata)
+        await flushAppStorage()
         if (
           selection.settings ||
           selection.savedBehaviors ||
           selection.devices.some(item => item.targetId.startsWith('legacy:'))
         )
-          await restoreDataBackup(restored.backup)
+          await restoreDataBackup(restored.backup, { skipHighRiskConfirm: true })
       } catch (error) {
         throw new Error(`恢复未完成（已恢复 ${restoredCount} 个设备）：${String(error)}。请重试。`)
       }
@@ -303,14 +373,22 @@ export function useAppBackup({
       })
     } catch (error) {
       logError('Failed to import mapping file', error)
-      setToast('导入失败：请选择属于当前设备的 Axonkey 映射 JSON 文件')
-      window.setTimeout(() => setToast(''), 3000)
+      setToast('导入失败：请选择属于当前设备的 Axonkey 映射 JSON 文件', 3000)
     }
   }
 
   const saveImportedProfile = (name: string) => {
     const pending = pendingProfileImport
     if (!pending) return
+    const highRiskFindings = collectHighRiskBehaviorsFromMap(pending.behaviors, pending.fileName)
+    if (
+      highRiskFindings.length > 0 &&
+      typeof window !== 'undefined' &&
+      typeof window.confirm === 'function' &&
+      !window.confirm(formatHighRiskBehaviorWarning(highRiskFindings, '映射文件'))
+    ) {
+      return
+    }
     const next = createMappingProfile(
       normalizeUniqueProfileName(
         name,
@@ -327,8 +405,7 @@ export function useAppBackup({
     setPendingProfileImport(null)
     clearBehaviorEditingState()
     setAutoSaveState('saving')
-    setToast(`已导入并切换到“${next.name}”`)
-    window.setTimeout(() => setToast(''), 2200)
+    setToast(`已导入并切换到“${next.name}”`, 2200)
   }
 
   return {

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import { Download, FileJson, FolderOpen, Upload } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
-import { save } from '@tauri-apps/plugin-dialog'
 import { backupFilename, parseDataBackup } from '../dataBackup'
 import type { BackupDocument, ParsedBackup } from '../dataBackup'
 import { parseBackupImport } from '../backupImport'
@@ -53,12 +52,12 @@ export function DataBackupSettings({
       const filename = backupFilename(new Date(backup.exportedAt))
       let displayedFilename = filename
       if (nativeRuntime) {
-        const path = await save({
-          defaultPath: filename,
-          filters: [{ name: 'Axonkey 数据备份', extensions: ['json'] }],
+        const path = await invoke<string | null>('save_mapping_file', {
+          defaultFilename: filename,
+          filterName: 'Axonkey 数据备份',
+          content,
         })
         if (!path) return
-        await invoke('write_mapping_file', { path, content })
         displayedFilename = path.split(/[\\/]/).pop() || filename
         if (active.current) setExportedPath(path)
       } else {

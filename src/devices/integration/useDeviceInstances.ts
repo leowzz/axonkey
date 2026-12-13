@@ -46,15 +46,20 @@ export function useDeviceInstances(native: boolean) {
   const [busy, setBusy] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const current = useRef(snapshot)
-  const currentSignature = useRef<string | null>(null)
+  const hasAccepted = useRef(false)
   const queue = useRef<Promise<unknown>>(Promise.resolve())
   const pendingInformation = useRef(new Set<Map<string, InformationUpdate>>())
   const accept = useCallback((value: DeviceSnapshot, updates: Iterable<InformationUpdate> = []) => {
     if (value.store.revision < current.current.store.revision) return current.current
-    const next = applyInformation(value, updates)
-    const signature = JSON.stringify(next)
-    if (signature === currentSignature.current) return current.current
-    currentSignature.current = signature
+    const applied = applyInformation(value, updates)
+    if (hasAccepted.current && deviceSnapshotsEqual(current.current, applied)) {
+      return current.current
+    }
+    const next =
+      hasAccepted.current && storeUnchanged(current.current.store, applied.store)
+        ? { ...applied, store: current.current.store }
+        : applied
+    hasAccepted.current = true
     current.current = next
     setSnapshot(next)
     return next
@@ -327,4 +332,144 @@ function applyInformation(snapshot: DeviceSnapshot, updates: Iterable<Informatio
         : device
     }),
   }
+}
+
+function storeUnchanged(prev: DeviceSnapshot['store'], next: DeviceSnapshot['store']): boolean {
+  if (prev === next) return true
+  if (prev.version !== next.version || prev.revision !== next.revision) return false
+  if (prev.instances.length !== next.instances.length) return false
+  for (let i = 0; i < prev.instances.length; i++) {
+    const a = prev.instances[i]
+    const b = next.instances[i]
+    if (a === b) continue
+    if (
+      a.id !== b.id ||
+      a.kind !== b.kind ||
+      a.name !== b.name ||
+      a.binding !== b.binding ||
+      a.bindingQuality !== b.bindingQuality ||
+      a.bindingPairingId !== b.bindingPairingId ||
+      a.audioGainDb !== b.audioGainDb ||
+      a.cmiotA15RecordingMode !== b.cmiotA15RecordingMode ||
+      a.quarborTarget !== b.quarborTarget ||
+      a.hideDriverMissingReminder !== b.hideDriverMissingReminder ||
+      a.enabled !== b.enabled ||
+      a.activeProfileId !== b.activeProfileId ||
+      a.appProfileSwitching !== b.appProfileSwitching ||
+      a.profiles.length !== b.profiles.length ||
+      (a.applicationProfiles?.length ?? 0) !== (b.applicationProfiles?.length ?? 0)
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+function deviceInfoEqual(a: DeviceInformation | undefined, b: DeviceInformation | undefined): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return (
+    a.status === b.status &&
+    a.bluetoothName === b.bluetoothName &&
+    a.batteryLevel === b.batteryLevel &&
+    a.manufacturer === b.manufacturer &&
+    a.modelNumber === b.modelNumber &&
+    a.serialNumber === b.serialNumber &&
+    a.hardwareRevision === b.hardwareRevision &&
+    a.firmwareRevision === b.firmwareRevision &&
+    a.softwareRevision === b.softwareRevision &&
+    a.detectedKind === b.detectedKind &&
+    a.updatedAt === b.updatedAt &&
+    a.error === b.error
+  )
+}
+
+function discoveredEqual(prev: DeviceSnapshot['discovered'], next: DeviceSnapshot['discovered']): boolean {
+  if (prev === next) return true
+  if (prev.length !== next.length) return false
+  for (let i = 0; i < prev.length; i++) {
+    const a = prev[i]
+    const b = next[i]
+    if (a === b) continue
+    if (
+      a.id !== b.id ||
+      a.kind !== b.kind ||
+      a.name !== b.name ||
+      a.transport !== b.transport ||
+      a.identityQuality !== b.identityQuality ||
+      a.vendorId !== b.vendorId ||
+      a.productId !== b.productId ||
+      a.connected !== b.connected ||
+      a.paired !== b.paired ||
+      a.bluetoothAddress !== b.bluetoothAddress ||
+      a.pairingId !== b.pairingId ||
+      !deviceInfoEqual(a.deviceInfo, b.deviceInfo)
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+function mappingErrorsEqual(
+  a: Record<string, Record<string, string>> | undefined,
+  b: Record<string, Record<string, string>> | undefined,
+): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  const aKeys = Object.keys(a)
+  const bKeys = Object.keys(b)
+  if (aKeys.length !== bKeys.length) return false
+  for (const profileId of aKeys) {
+    const aProfile = a[profileId]
+    const bProfile = b[profileId]
+    if (aProfile === bProfile) continue
+    if (!aProfile || !bProfile) return false
+    const aInputs = Object.keys(aProfile)
+    const bInputs = Object.keys(bProfile)
+    if (aInputs.length !== bInputs.length) return false
+    for (const inputId of aInputs) {
+      if (aProfile[inputId] !== bProfile[inputId]) return false
+    }
+  }
+  return true
+}
+
+function runtimeEqual(prev: DeviceSnapshot['runtime'], next: DeviceSnapshot['runtime']): boolean {
+  if (prev === next) return true
+  const prevKeys = Object.keys(prev)
+  const nextKeys = Object.keys(next)
+  if (prevKeys.length !== nextKeys.length) return false
+  for (const key of prevKeys) {
+    const a = prev[key]
+    const b = next[key]
+    if (a === b) continue
+    if (!a || !b) return false
+    if (
+      a.state !== b.state ||
+      a.error !== b.error ||
+      a.reports !== b.reports ||
+      a.recording !== b.recording ||
+      a.effectiveProfileId !== b.effectiveProfileId ||
+      a.driverInstalled !== b.driverInstalled ||
+      a.standaloneDriverInstalled !== b.standaloneDriverInstalled ||
+      a.driverState !== b.driverState ||
+      !mappingErrorsEqual(a.mappingErrors, b.mappingErrors)
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+function deviceSnapshotsEqual(prev: DeviceSnapshot, next: DeviceSnapshot): boolean {
+  if (prev === next) return true
+  return (
+    prev.error === next.error &&
+    prev.scanError === next.scanError &&
+    prev.scanning === next.scanning &&
+    storeUnchanged(prev.store, next.store) &&
+    discoveredEqual(prev.discovered, next.discovered) &&
+    runtimeEqual(prev.runtime, next.runtime)
+  )
 }

@@ -21,6 +21,7 @@ import type {
   MappingEditorStyle,
   Platform,
 } from '../../appTypes'
+import { AppErrorBoundary } from '../../components/AppErrorBoundary'
 import { BehaviorLibraryContext } from '../../cloud/BehaviorLibraryContext'
 import {
   applyLocalCustomDevices,
@@ -55,7 +56,6 @@ import {
 import type { DeviceController } from './useDeviceInstances'
 import './DeviceHub.css'
 import './DeviceCards.css'
-import '../capture/DeviceCaptureWorkbench.css'
 
 export { DeviceDiscoverySection, type DeviceDiscoveryProps }
 
@@ -306,6 +306,7 @@ export function DeviceHub(props: Props) {
   const [dragOverInstanceId, setDragOverInstanceId] = useState<string | null>(null)
   const [savedCardOrder, setSavedCardOrder] = useState<string[]>(getStoredDeviceCardOrder)
   const didDragRef = useRef(false)
+  const reorderSeqRef = useRef(0)
   const pointerDragRef = useRef<{
     id: string
     pointerId: number
@@ -341,6 +342,7 @@ export function DeviceHub(props: Props) {
   }, [orderedCardIdsKey])
   function reorderCards(sourceId: string, targetId: string) {
     if (sourceId === targetId) return
+    const previousOrder = [...orderedCardIds]
     const ids = [...orderedCardIds]
     const sourceIndex = ids.indexOf(sourceId)
     const targetIndex = ids.indexOf(targetId)
@@ -353,7 +355,17 @@ export function DeviceHub(props: Props) {
     props.onDeviceOrderChange?.()
     const managedIds = ids.filter(id => id !== systemMouseCardId && instanceById.has(id))
     const currentManagedIds = snapshot.store.instances.map(item => item.id)
-    if (managedIds.some((id, index) => id !== currentManagedIds[index])) void controller.reorder(managedIds)
+    if (managedIds.some((id, index) => id !== currentManagedIds[index])) {
+      const seq = ++reorderSeqRef.current
+      void controller.reorder(managedIds).catch(error => {
+        if (reorderSeqRef.current === seq) {
+          setSavedCardOrder(previousOrder)
+          saveDeviceCardOrder(previousOrder)
+          props.onDeviceOrderChange?.()
+        }
+        props.onToast?.(`保存设备顺序失败：${error instanceof Error ? error.message : String(error)}`)
+      })
+    }
   }
   function finishDevicePointerDrag(targetId?: string) {
     const drag = pointerDragRef.current
@@ -385,6 +397,8 @@ export function DeviceHub(props: Props) {
       active: false,
     }
   }
+  const finishDevicePointerDragRef = useRef(finishDevicePointerDrag)
+  finishDevicePointerDragRef.current = finishDevicePointerDrag
   useEffect(() => {
     const trackPointer = (event: PointerEvent) => {
       const drag = pointerDragRef.current
@@ -405,7 +419,7 @@ export function DeviceHub(props: Props) {
     const finishOutsideCard = (event: PointerEvent) => {
       if (pointerDragRef.current?.pointerId === event.pointerId) {
         event.preventDefault()
-        finishDevicePointerDrag()
+        finishDevicePointerDragRef.current()
       }
     }
     window.addEventListener('pointermove', trackPointer)
@@ -416,7 +430,7 @@ export function DeviceHub(props: Props) {
       window.removeEventListener('pointerup', finishOutsideCard)
       window.removeEventListener('pointercancel', finishOutsideCard)
     }
-  })
+  }, [])
   const localCloudOverrides = getLocalCloudDescriptorOverrides()
   const banner = (
     <>
@@ -447,34 +461,38 @@ export function DeviceHub(props: Props) {
           />
         </>
       ) : captureOpen ? (
-        <Suspense fallback={null}>
-          <DeviceCaptureWorkbench
-            native={native}
-            platform={props.platform}
-            editingLocalKind={editingLocalKind}
-            onBack={() => setCaptureOpen(false)}
-            onDevicesChanged={() => {
-              void refreshHubCatalog().catch(() => {})
-              void controller.refresh()
-            }}
-            onInstalledLocalDevice={(installedKind, handoff) => {
-              void handleInstalledLocalDevice(installedKind, handoff)
-            }}
-            onToast={props.onToast}
-          />
-        </Suspense>
+        <AppErrorBoundary>
+          <Suspense fallback={null}>
+            <DeviceCaptureWorkbench
+              native={native}
+              platform={props.platform}
+              editingLocalKind={editingLocalKind}
+              onBack={() => setCaptureOpen(false)}
+              onDevicesChanged={() => {
+                void refreshHubCatalog().catch(() => {})
+                void controller.refresh()
+              }}
+              onInstalledLocalDevice={(installedKind, handoff) => {
+                void handleInstalledLocalDevice(installedKind, handoff)
+              }}
+              onToast={props.onToast}
+            />
+          </Suspense>
+        </AppErrorBoundary>
       ) : troubleshootOpen ? (
-        <Suspense fallback={null}>
-          <ConnectionTroubleshootPage
-            native={native}
-            platform={props.platform}
-            onBack={() => setTroubleshootOpen(false)}
-            onOpenBluetoothSettings={props.onOpenBluetoothSettings}
-            onOpenDeviceManager={props.onOpenDeviceManager}
-            onOpenLogs={props.onOpenLogs}
-            onToast={props.onToast}
-          />
-        </Suspense>
+        <AppErrorBoundary>
+          <Suspense fallback={null}>
+            <ConnectionTroubleshootPage
+              native={native}
+              platform={props.platform}
+              onBack={() => setTroubleshootOpen(false)}
+              onOpenBluetoothSettings={props.onOpenBluetoothSettings}
+              onOpenDeviceManager={props.onOpenDeviceManager}
+              onOpenLogs={props.onOpenLogs}
+              onToast={props.onToast}
+            />
+          </Suspense>
+        </AppErrorBoundary>
       ) : (
         <>
           <ContextBar

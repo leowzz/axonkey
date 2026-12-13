@@ -124,12 +124,12 @@ export function useMouseProfiles({
   activePage: AppPage
   behaviorEditorRef: RefObject<HTMLElement>
   rowRefs: MutableRefObject<Partial<Record<InputId, HTMLElement>>>
-  setToast: (message: string) => void
+  setToast: (message: string, durationMs?: number) => void
   showBehaviorToast: (message: string) => void
 }) {
   const [selectedDeviceId, setSelectedDeviceId] = useState<DeviceId>(initialUiState.selectedDeviceId)
   const selectedDevice = devices.find(device => device.id === selectedDeviceId)!
-  const editableButtons = selectedDevice.buttons ? [...selectedDevice.buttons] : []
+  const editableButtons = useMemo(() => (selectedDevice.buttons ? [...selectedDevice.buttons] : []), [selectedDevice])
   const isMouse = selectedDevice.inputKind === 'mouse'
   const [activeId, setActiveId] = useState<ButtonId>(initialUiState.activeId)
 
@@ -150,7 +150,10 @@ export function useMouseProfiles({
   const [mouseEditingApplicationId, setMouseEditingApplicationId] = useState('')
 
   const activeProfileId = activeProfileIds[selectedDeviceId]
-  const deviceProfiles = profiles.filter(profile => profile.deviceId === selectedDeviceId)
+  const deviceProfiles = useMemo(
+    () => profiles.filter(profile => profile.deviceId === selectedDeviceId),
+    [profiles, selectedDeviceId],
+  )
 
   const [behaviorHistory, dispatchBehaviorHistory] = useReducer(behaviorHistoryReducer, null, () =>
     createBehaviorHistory(composeActiveProfileBehaviors(storedProfiles.profiles, storedProfiles.activeProfileIds)),
@@ -213,25 +216,26 @@ export function useMouseProfiles({
   const canUndoBehavior = behaviorHistory.past.length > 0
   const canRedoBehavior = behaviorHistory.future.length > 0
 
-  const [enabled, setEnabled] = useState(() => getStoredSettings().enabled)
-  const [cmiotA15RecordingMode, setCmiotA15RecordingMode] = useState(() => getStoredSettings().cmiotA15RecordingMode)
-  const [mouseEnabled, setMouseEnabled] = useState(() => getStoredSettings().mouseEnabled)
+  const [initialSettings] = useState(getStoredSettings)
+  const [enabled, setEnabled] = useState(initialSettings.enabled)
+  const [cmiotA15RecordingMode, setCmiotA15RecordingMode] = useState(initialSettings.cmiotA15RecordingMode)
+  const [mouseEnabled, setMouseEnabled] = useState(initialSettings.mouseEnabled)
   const [mouseIgnoreScrollAcceleration, setMouseIgnoreScrollAcceleration] = useState(
-    () => getStoredSettings().mouseIgnoreScrollAcceleration,
+    initialSettings.mouseIgnoreScrollAcceleration,
   )
-  const [mouseScrollSensitivity, setMouseScrollSensitivity] = useState(() => getStoredSettings().mouseScrollSensitivity)
+  const [mouseScrollSensitivity, setMouseScrollSensitivity] = useState(initialSettings.mouseScrollSensitivity)
   const [mouseVerticalScrollIntervalMs, setMouseVerticalScrollIntervalMs] = useState(
-    () => getStoredSettings().mouseVerticalScrollIntervalMs,
+    initialSettings.mouseVerticalScrollIntervalMs,
   )
-  const [mouseEdgeWidth, setMouseEdgeWidth] = useState(() => getStoredSettings().mouseEdgeWidth)
+  const [mouseEdgeWidth, setMouseEdgeWidth] = useState(initialSettings.mouseEdgeWidth)
   const [mouseHorizontalScrollIntervalMs, setMouseHorizontalScrollIntervalMs] = useState(
-    () => getStoredSettings().mouseHorizontalScrollIntervalMs,
+    initialSettings.mouseHorizontalScrollIntervalMs,
   )
-  const [mouseKeyHoldMs, setMouseKeyHoldMs] = useState(() => getStoredSettings().mouseKeyHoldMs)
-  const [theme, setTheme] = useState(() => getStoredSettings().theme ?? 'light')
-  const [showRecordingOverlay, setShowRecordingOverlay] = useState(() => getStoredSettings().showRecordingOverlay)
-  const [showRemoteKeyGrid, setShowRemoteKeyGrid] = useState(() => getStoredSettings().showRemoteKeyGrid)
-  const [showMouseKeyGrid, setShowMouseKeyGrid] = useState(() => getStoredSettings().showMouseKeyGrid)
+  const [mouseKeyHoldMs, setMouseKeyHoldMs] = useState(initialSettings.mouseKeyHoldMs)
+  const [theme, setTheme] = useState(initialSettings.theme ?? 'light')
+  const [showRecordingOverlay, setShowRecordingOverlay] = useState(initialSettings.showRecordingOverlay)
+  const [showRemoteKeyGrid, setShowRemoteKeyGrid] = useState(initialSettings.showRemoteKeyGrid)
+  const [showMouseKeyGrid, setShowMouseKeyGrid] = useState(initialSettings.showMouseKeyGrid)
 
   const [autoSaveState, setAutoSaveState] = useState<'saved' | 'saving' | 'error'>('saved')
   const [applyRetry, setApplyRetry] = useState(0)
@@ -278,6 +282,44 @@ export function useMouseProfiles({
     mouseHorizontalScrollIntervalMs,
     mouseEdgeWidth,
   }
+
+  type NativeInputSettingsPayload = typeof inputSettingsRef.current
+  const settingsQueueRef = useRef<{
+    flushing: boolean
+    pending: NativeInputSettingsPayload | null
+    waiters: Array<{ resolve: () => void; reject: (error: unknown) => void }>
+  }>({ flushing: false, pending: null, waiters: [] })
+
+  const syncInputSettings = useCallback((settings: NativeInputSettingsPayload): Promise<void> => {
+    inputSettingsRef.current = settings
+    const queue = settingsQueueRef.current
+    return new Promise<void>((resolve, reject) => {
+      queue.pending = settings
+      queue.waiters.push({ resolve, reject })
+      if (queue.flushing) return
+      queue.flushing = true
+      void (async () => {
+        try {
+          while (queue.pending !== null) {
+            const payload = queue.pending
+            const waiters = queue.waiters
+            queue.pending = null
+            queue.waiters = []
+            try {
+              if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+                await invoke('update_input_settings', { settings: payload })
+              }
+              for (const waiter of waiters) waiter.resolve()
+            } catch (error) {
+              for (const waiter of waiters) waiter.reject(error)
+            }
+          }
+        } finally {
+          queue.flushing = false
+        }
+      })()
+    })
+  }, [])
 
   const updateBehaviorState = useCallback(
     (next: BehaviorMap) => {
@@ -333,8 +375,7 @@ export function useMouseProfiles({
         to: target.name,
       }).catch(error => logError('Failed to show profile switch notification', error))
     }
-    setToast(`已切换到“${target.name}”`)
-    window.setTimeout(() => setToast(''), 1800)
+    setToast(`已切换到“${target.name}”`, 1800)
   }
 
   useEffect(() => {
@@ -446,8 +487,7 @@ export function useMouseProfiles({
     )
     activateNewProfile(next)
     setAutoSaveState('saving')
-    setToast(`已新增“${next.name}”`)
-    window.setTimeout(() => setToast(''), 1800)
+    setToast(`已新增“${next.name}”`, 1800)
   }
 
   const createQuickMappingProfileFromToolbar = () => {
@@ -459,8 +499,7 @@ export function useMouseProfiles({
     )
     activateNewProfile(next)
     setAutoSaveState('saving')
-    setToast(`已新增快捷交互配置“${next.name}”`)
-    window.setTimeout(() => setToast(''), 1800)
+    setToast(`已新增快捷交互配置“${next.name}”`, 1800)
   }
 
   const createQuickMappingProfileInline = (name: string): string => {
@@ -491,8 +530,7 @@ export function useMouseProfiles({
     )
     activateNewProfile(next)
     setAutoSaveState('saving')
-    setToast(`已复制为“${next.name}”`)
-    window.setTimeout(() => setToast(''), 1800)
+    setToast(`已复制为“${next.name}”`, 1800)
   }
 
   const toggleQuickMappingPromptMode = (promptMode: boolean) => {
@@ -515,8 +553,7 @@ export function useMouseProfiles({
     setProfiles(current =>
       current.map(profile => (profile.id === activeProfileId ? { ...profile, name: nextName } : profile)),
     )
-    setToast(`配置文件已重命名为“${nextName}”`)
-    window.setTimeout(() => setToast(''), 1800)
+    setToast(`配置文件已重命名为“${nextName}”`, 1800)
   }
 
   const deleteMappingProfile = () => {
@@ -563,8 +600,7 @@ export function useMouseProfiles({
     setDraftBehavior(null)
     setTextInputDraft(null)
     setAutoSaveState('saving')
-    setToast(`已删除“${current.name}”`)
-    window.setTimeout(() => setToast(''), 1800)
+    setToast(`已删除“${current.name}”`, 1800)
   }
 
   const requestProfileSwitch = useCallback(
@@ -611,8 +647,7 @@ export function useMouseProfiles({
       recordLibraryAdditions([pendingProfileSwitch.additionItemId])
     setPendingProfileSwitch(null)
     setAutoSaveState('saving')
-    setToast('已应用到此设备的所有配置文件')
-    window.setTimeout(() => setToast(''), 2200)
+    setToast('已应用到此设备的所有配置文件', 2200)
   }
 
   const confirmPendingProfileSwitchDeletion = () => {
@@ -623,8 +658,7 @@ export function useMouseProfiles({
     dispatchBehaviorHistory({ type: 'replace', present: next.behaviors })
     setPendingProfileSwitchDeletion(null)
     setAutoSaveState('saving')
-    setToast('已同步删除切换配置文件行为')
-    window.setTimeout(() => setToast(''), 2200)
+    setToast('已同步删除切换配置文件行为', 2200)
   }
 
   useEffect(() => {
@@ -651,24 +685,20 @@ export function useMouseProfiles({
     saveRevisionRef.current = revision
     const syncNativeSettings = async () => {
       try {
-        if ('__TAURI_INTERNALS__' in window) {
-          await invoke('update_input_settings', {
-            settings: {
-              showRecordingOverlay,
-              cmiotA15RecordingMode,
-              behaviors: runtimeBehaviors,
-              quickProfiles: runtimeQuickProfiles,
-              enabled,
-              mouseEnabled,
-              mouseKeyHoldMs,
-              mouseScrollSensitivity,
-              mouseIgnoreScrollAcceleration,
-              mouseVerticalScrollIntervalMs,
-              mouseHorizontalScrollIntervalMs,
-              mouseEdgeWidth,
-            },
-          })
-        }
+        await syncInputSettings({
+          showRecordingOverlay,
+          cmiotA15RecordingMode,
+          behaviors: runtimeBehaviors,
+          quickProfiles: runtimeQuickProfiles,
+          enabled,
+          mouseEnabled,
+          mouseKeyHoldMs,
+          mouseScrollSensitivity,
+          mouseIgnoreScrollAcceleration,
+          mouseVerticalScrollIntervalMs,
+          mouseHorizontalScrollIntervalMs,
+          mouseEdgeWidth,
+        })
         if (saveRevisionRef.current === revision) {
           setAutoSaveState('saved')
         }
@@ -676,11 +706,12 @@ export function useMouseProfiles({
         if (saveRevisionRef.current !== revision) return
         logError('Failed to apply input mapping settings', error)
         setAutoSaveState('error')
-        setToast(`映射已保存，但尚未应用：${String(error)}`)
+        setToast(`映射已保存，但尚未应用：${String(error)}`, 4000)
       }
     }
     void syncNativeSettings()
   }, [
+    behaviors,
     cmiotA15RecordingMode,
     showRecordingOverlay,
     showRemoteKeyGrid,
@@ -697,6 +728,8 @@ export function useMouseProfiles({
     mouseEdgeWidth,
     theme,
     applyRetry,
+    syncInputSettings,
+    setToast,
   ])
 
   useEffect(() => {
@@ -763,8 +796,7 @@ export function useMouseProfiles({
       ...Object.fromEntries(selectedDevice.inputIds.map(id => [id, defaults[id]])),
     }))
     setAutoSaveState('saving')
-    setToast('已恢复默认映射，将自动保存')
-    window.setTimeout(() => setToast(''), 2200)
+    setToast('已恢复默认映射，将自动保存', 2200)
   }
 
   const revealBehaviorEditor = () => {
@@ -1267,8 +1299,15 @@ export function useMouseProfiles({
       }
       return changed ? { ...candidate, behaviors: updatedBehaviors } : candidate
     })
-    profileStateRef.current = { ...current, profiles: nextProfiles }
+    const activeProfileAfter = nextProfiles.find(item => item.id === current.activeProfileIds[selectedDeviceId])
+    const nextBehaviors = activeProfileAfter
+      ? mergeDeviceBehaviors(current.behaviors, selectedDeviceId, activeProfileAfter.behaviors)
+      : current.behaviors
+    profileStateRef.current = { ...current, profiles: nextProfiles, behaviors: nextBehaviors }
     setProfiles(nextProfiles)
+    if (activeProfileAfter && current.activeProfileIds[selectedDeviceId] === targetId) {
+      dispatchBehaviorHistory({ type: 'replace', present: nextBehaviors })
+    }
     setAutoSaveState('saving')
     if (!nextInputId) {
       showBehaviorToast('已解除快捷交互窗唤起按键')
@@ -1284,8 +1323,7 @@ export function useMouseProfiles({
     if (!target) return
     const triggerInput = explicitTriggerInput ?? findDeviceQuickTrigger(target.id)?.inputId ?? ''
     if (!nativeRuntime) {
-      setToast('桌面应用中可打开顶层快捷交互窗预览')
-      window.setTimeout(() => setToast(''), 2000)
+      setToast('桌面应用中可打开顶层快捷交互窗预览', 2000)
       return
     }
     const scoped: Record<string, TriggerBehaviors> = {}
@@ -1305,15 +1343,13 @@ export function useMouseProfiles({
       behaviors: scoped,
       promptMode: Boolean(target.quick && target.promptMode),
     }).catch(() => {
-      setToast('无法打开快捷交互窗预览')
-      window.setTimeout(() => setToast(''), 2000)
+      setToast('无法打开快捷交互窗预览', 2000)
     })
   }
 
   const previewDeviceClipboardOverlay = (triggerInputId: string, action: ClipboardOverlayAction = 'paste') => {
     if (!nativeRuntime) {
-      setToast('桌面应用中可打开剪贴板浮窗预览')
-      window.setTimeout(() => setToast(''), 2000)
+      setToast('桌面应用中可打开剪贴板浮窗预览', 2000)
       return
     }
     void invoke('preview_clipboard_overlay', {
@@ -1323,32 +1359,46 @@ export function useMouseProfiles({
       triggerInput: triggerInputId,
       action,
     }).catch(() => {
-      setToast('无法打开剪贴板浮窗预览')
-      window.setTimeout(() => setToast(''), 2000)
+      setToast('无法打开剪贴板浮窗预览', 2000)
     })
   }
 
-  const mappingQuickOverlayContext: QuickOverlayEditorContext = {
-    currentProfileId: activeProfileId,
-    profiles: snapshotDeviceProfiles(profiles, activeProfileIds, behaviors)
-      .filter(item => item.deviceId === selectedDeviceId)
-      .map(item => ({
-        id: item.id,
-        name: item.name,
-        quick: item.quick,
-        promptMode: item.promptMode,
-        configuredCount: countDeviceConfiguredInputs(item.behaviors, selectedDeviceId, item.quick),
-      })),
-    onCreateQuickProfile: name => createQuickMappingProfileInline(name),
-    onEditProfile: setQuickProfileEditRequest,
-    onPreviewProfile: (targetId, triggerInputId) => previewDeviceQuickProfile(targetId, triggerInputId),
-    onPreviewClipboard: (triggerInputId, action) => previewDeviceClipboardOverlay(triggerInputId, action),
+  const quickOverlayActionsRef = useRef({
+    createQuickMappingProfileInline,
+    previewDeviceQuickProfile,
+    previewDeviceClipboardOverlay,
+  })
+  quickOverlayActionsRef.current = {
+    createQuickMappingProfileInline,
+    previewDeviceQuickProfile,
+    previewDeviceClipboardOverlay,
   }
 
-  const mappingInputWarnings = inspectBehaviorMapWarnings(
-    behaviors,
-    selectedDevice.inputIds,
-    new Set(deviceProfiles.map(item => item.id)),
+  const mappingQuickOverlayContext: QuickOverlayEditorContext = useMemo(
+    () => ({
+      currentProfileId: activeProfileId,
+      profiles: snapshotDeviceProfiles(profiles, activeProfileIds, behaviors)
+        .filter(item => item.deviceId === selectedDeviceId)
+        .map(item => ({
+          id: item.id,
+          name: item.name,
+          quick: item.quick,
+          promptMode: item.promptMode,
+          configuredCount: countDeviceConfiguredInputs(item.behaviors, selectedDeviceId, item.quick),
+        })),
+      onCreateQuickProfile: name => quickOverlayActionsRef.current.createQuickMappingProfileInline(name),
+      onEditProfile: setQuickProfileEditRequest,
+      onPreviewProfile: (targetId, triggerInputId) =>
+        quickOverlayActionsRef.current.previewDeviceQuickProfile(targetId, triggerInputId),
+      onPreviewClipboard: (triggerInputId, action) =>
+        quickOverlayActionsRef.current.previewDeviceClipboardOverlay(triggerInputId, action),
+    }),
+    [activeProfileId, activeProfileIds, behaviors, profiles, selectedDeviceId],
+  )
+
+  const mappingInputWarnings = useMemo(
+    () => inspectBehaviorMapWarnings(behaviors, selectedDevice.inputIds, new Set(deviceProfiles.map(item => item.id))),
+    [behaviors, deviceProfiles, selectedDevice.inputIds],
   )
 
   const editingBehavior = editingBehaviorId
@@ -1359,24 +1409,32 @@ export function useMouseProfiles({
   const selectedButton =
     [...editableButtons, ...mouseInputs].find(button => button.id === selectedBehavior.buttonId) ?? editableButtons[0]
 
-  const pendingProfileSwitchTargets = pendingProfileSwitch
-    ? profileSwitchTargets(
-        { profiles, activeProfileIds, behaviors },
-        pendingProfileSwitch.inputId,
-        pendingProfileSwitch.trigger,
-      )
-    : []
+  const pendingProfileSwitchTargets = useMemo(
+    () =>
+      pendingProfileSwitch
+        ? profileSwitchTargets(
+            { profiles, activeProfileIds, behaviors },
+            pendingProfileSwitch.inputId,
+            pendingProfileSwitch.trigger,
+          )
+        : [],
+    [activeProfileIds, behaviors, pendingProfileSwitch, profiles],
+  )
 
-  const pendingProfileSwitchDeletionTargets = pendingProfileSwitchDeletion
-    ? pendingProfileSwitchDeletion.triggers.map(trigger => ({
-        trigger,
-        profiles: profileSwitchTargets(
-          { profiles, activeProfileIds, behaviors },
-          pendingProfileSwitchDeletion.inputId,
-          trigger,
-        ).filter(profile => profile.behaviors.some(behavior => behavior.type === 'switchProfile')),
-      }))
-    : []
+  const pendingProfileSwitchDeletionTargets = useMemo(
+    () =>
+      pendingProfileSwitchDeletion
+        ? pendingProfileSwitchDeletion.triggers.map(trigger => ({
+            trigger,
+            profiles: profileSwitchTargets(
+              { profiles, activeProfileIds, behaviors },
+              pendingProfileSwitchDeletion.inputId,
+              trigger,
+            ).filter(profile => profile.behaviors.some(behavior => behavior.type === 'switchProfile')),
+          }))
+        : [],
+    [activeProfileIds, behaviors, pendingProfileSwitchDeletion, profiles],
+  )
 
   return {
     selectedDeviceId,
@@ -1397,6 +1455,7 @@ export function useMouseProfiles({
     profileStateRef,
     mouseGlobalProfileRef,
     inputSettingsRef,
+    syncInputSettings,
     canUndoBehavior,
     canRedoBehavior,
     enabled,

@@ -4,7 +4,7 @@ import { AppErrorBoundary } from './components/AppErrorBoundary'
 import './designSystem.css'
 import './styles.css'
 import { appStorage, bootstrapAppStorage } from './appStorage'
-import { installRuntimeLogging, logInfo } from './runtimeLogging'
+import { installRuntimeLogging, logError, logInfo } from './runtimeLogging'
 import { applyTheme, parseThemePreference, subscribeSystemTheme, themeStorageKey } from './theme'
 
 // The remote voice button sends F5; cancel refresh without blocking key handlers.
@@ -76,8 +76,8 @@ async function mount() {
       import('./appConfig'),
       import('./telemetry'),
     ])
-    initializeTencentRum(import.meta.env.TENCENT_RUM_ID)
     await bootstrapAppStorage()
+    void initializeTencentRum(import.meta.env.TENCENT_RUM_ID)
     const hydratedTheme = getStoredSettings().theme ?? 'light'
     syncActiveTheme(hydratedTheme)
     try {
@@ -88,7 +88,9 @@ async function mount() {
     }
     RootComponent = App
   }
-  const root = createRoot(document.getElementById('root')!)
+  const container = document.getElementById('root')
+  if (!container) throw new Error('Missing #root mount container')
+  const root = createRoot(container)
   root.render(
     <StrictMode>
       <AppErrorBoundary>
@@ -98,4 +100,30 @@ async function mount() {
   )
 }
 
-void mount()
+function renderStartupRecovery(error: unknown) {
+  logError('Failed to mount frontend application', error)
+  const container = document.getElementById('root') ?? document.body
+  if (!container) return
+  container.replaceChildren()
+  const main = document.createElement('main')
+  main.className = 'app-recovery'
+  main.setAttribute('role', 'alert')
+
+  const heading = document.createElement('h1')
+  heading.textContent = '界面启动失败'
+
+  const description = document.createElement('p')
+  description.textContent = '已保存的本地配置不会丢失，可以尝试重新加载界面。'
+
+  const retryButton = document.createElement('button')
+  retryButton.type = 'button'
+  retryButton.textContent = '重新加载'
+  retryButton.addEventListener('click', () => {
+    window.location.reload()
+  })
+
+  main.append(heading, description, retryButton)
+  container.append(main)
+}
+
+void mount().catch(renderStartupRecovery)

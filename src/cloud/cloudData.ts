@@ -1,13 +1,181 @@
-import { createDefaultBehaviorMap, normalizeBehavior, triggerTypes } from '../behaviorModel.ts'
-import type { TriggerBehaviors } from '../behaviorModel.ts'
+import {
+  createDefaultBehaviorMap,
+  isHighRiskBehavior,
+  normalizeBehavior,
+  parseSequenceImport,
+  triggerTypes,
+} from '../behaviorModel.ts'
+import type { Behavior, HighRiskBehaviorType, TriggerBehaviors } from '../behaviorModel.ts'
 import { parseDataBackupDocument } from '../dataBackup.ts'
-import type { BackupDocument } from '../dataBackup.ts'
+import type { BackupDocument, ParsedBackup } from '../dataBackup.ts'
 import { defaultDeviceDisplaySettings, getSupportPackages } from '../devices/integration/model.ts'
 import type { DeviceDisplaySettings, DeviceInstance, ProfileDisplayConfig } from '../devices/integration/model.ts'
 import { profileContent, profileMetadataKey, readProfileMetadata } from './cloudMetadata.ts'
 import type { ProfileMetadata, RestoreSource } from './cloudMetadata.ts'
 import { fingerprint } from './cloudSync.ts'
 import type { CloudSnapshot, CloudState, SyncMemory } from './cloudSync.ts'
+import { getLocalCustomDeviceByKind } from './deviceModelCatalog.ts'
+
+export const cloudExcludeHighRiskStorageKey = 'axonkey.cloud-exclude-high-risk.v1'
+
+export type CloudSnapshotOptions = {
+  stripSensitiveHeaders?: boolean
+  excludeHighRiskBehaviors?: boolean
+}
+
+export type HighRiskBehaviorFinding = {
+  location: string
+  type: HighRiskBehaviorType
+  detail: string
+}
+
+const sensitiveHttpHeaderPattern =
+  /^(?:authorization|proxy-authorization|cookie|set-cookie)$|(?:api[-_]?key|token|secret|password|passwd|credential|private[-_]?key)/i
+
+export function isSensitiveHttpHeaderName(name: string): boolean {
+  return sensitiveHttpHeaderPattern.test(name.trim())
+}
+
+export function stripSensitiveHttpHeaders(headers: Record<string, string> | undefined): {
+  headers?: Record<string, string>
+  strippedKeys: string[]
+} {
+  if (!headers) return { headers: undefined, strippedKeys: [] }
+  const cleaned: Record<string, string> = {}
+  const strippedKeys: string[] = []
+  for (const [key, value] of Object.entries(headers)) {
+    if (isSensitiveHttpHeaderName(key)) strippedKeys.push(key)
+    else cleaned[key] = value
+  }
+  return {
+    headers: Object.keys(cleaned).length > 0 ? cleaned : undefined,
+    strippedKeys,
+  }
+}
+
+function sanitizeBehaviorForCloud(behavior: Behavior, options: CloudSnapshotOptions): Behavior | null {
+  if (options.excludeHighRiskBehaviors && isHighRiskBehavior(behavior)) return null
+  if (behavior.type === 'httpRequest' && options.stripSensitiveHeaders !== false && behavior.headers) {
+    const { headers } = stripSensitiveHttpHeaders(behavior.headers)
+    if (headers) return { ...behavior, headers }
+    const { headers: _removed, ...rest } = behavior
+    return rest
+  }
+  return behavior
+}
+
+function sanitizeBehaviorListForCloud(list: readonly Behavior[], options: CloudSnapshotOptions): Behavior[] {
+  const result: Behavior[] = []
+  for (const item of list) {
+    const sanitized = sanitizeBehaviorForCloud(item, options)
+    if (sanitized) result.push(sanitized)
+  }
+  return result
+}
+
+function sanitizeBehaviorMapForCloud(
+  map: Record<string, TriggerBehaviors>,
+  options: CloudSnapshotOptions,
+): Record<string, TriggerBehaviors> {
+  const next: Record<string, TriggerBehaviors> = {}
+  for (const [inputId, triggers] of Object.entries(map)) {
+    next[inputId] = {
+      click: sanitizeBehaviorListForCloud(triggers.click, options),
+      doubleClick: sanitizeBehaviorListForCloud(triggers.doubleClick, options),
+      longPress: sanitizeBehaviorListForCloud(triggers.longPress, options),
+    }
+  }
+  return next
+}
+
+function describeHighRiskBehavior(behavior: Behavior): string {
+  switch (behavior.type) {
+    case 'runCommand':
+      return behavior.command.length > 80 ? `${behavior.command.slice(0, 80)}…` : behavior.command
+    case 'httpRequest':
+      return `${behavior.method} ${behavior.url}`
+    case 'openApp':
+    case 'openPath':
+      return behavior.path
+    default:
+      return ''
+  }
+}
+
+export function collectHighRiskBehaviors(
+  behaviors: readonly Behavior[],
+  locationPrefix: string,
+): HighRiskBehaviorFinding[] {
+  const findings: HighRiskBehaviorFinding[] = []
+  for (const behavior of behaviors) {
+    if (!isHighRiskBehavior(behavior)) continue
+    findings.push({
+      location: locationPrefix,
+      type: behavior.type as HighRiskBehaviorType,
+      detail: describeHighRiskBehavior(behavior),
+    })
+  }
+  return findings
+}
+
+export function collectHighRiskBehaviorsFromMap(
+  map: Partial<Record<string, TriggerBehaviors>>,
+  locationPrefix: string,
+): HighRiskBehaviorFinding[] {
+  const findings: HighRiskBehaviorFinding[] = []
+  for (const [inputId, triggers] of Object.entries(map)) {
+    if (!triggers) continue
+    for (const trigger of triggerTypes) {
+      findings.push(...collectHighRiskBehaviors(triggers[trigger], `${locationPrefix} · ${inputId}/${trigger}`))
+    }
+  }
+  return findings
+}
+
+export function inspectBackupHighRiskBehaviors(backup: ParsedBackup): HighRiskBehaviorFinding[] {
+  const findings: HighRiskBehaviorFinding[] = []
+  for (const profile of backup.profiles) {
+    findings.push(...collectHighRiskBehaviorsFromMap(profile.behaviors, `${profile.deviceId}/${profile.name}`))
+  }
+  for (const saved of backup.savedSequences) {
+    const parsed = parseSequenceImport(saved.sequence)
+    if (parsed) findings.push(...collectHighRiskBehaviors(parsed, `已保存行为/${saved.name}`))
+  }
+  return findings
+}
+
+export function inspectCloudRestoreHighRiskBehaviors(restored: {
+  backup: ParsedBackup
+  instances: DeviceInstance[]
+}): HighRiskBehaviorFinding[] {
+  const findings: HighRiskBehaviorFinding[] = []
+  for (const instance of restored.instances) {
+    for (const profile of instance.profiles) {
+      findings.push(...collectHighRiskBehaviorsFromMap(profile.behaviors, `${instance.name}/${profile.name}`))
+    }
+  }
+  findings.push(...inspectBackupHighRiskBehaviors(restored.backup))
+  return findings
+}
+
+const highRiskTypeLabels: Record<HighRiskBehaviorType, string> = {
+  runCommand: '执行命令',
+  httpRequest: 'HTTP 请求',
+  openApp: '打开应用',
+  openPath: '打开路径',
+}
+
+export function formatHighRiskBehaviorWarning(
+  findings: readonly HighRiskBehaviorFinding[],
+  sourceLabel: string,
+): string {
+  const preview = findings
+    .slice(0, 8)
+    .map(item => `• [${highRiskTypeLabels[item.type]}] ${item.location}：${item.detail}`)
+    .join('\n')
+  const extra = findings.length > 8 ? `\n… 另有 ${findings.length - 8} 项高危行为` : ''
+  return `${sourceLabel}包含 ${findings.length} 项外部执行行为，恢复后按键将直接触发：\n\n${preview}${extra}\n\n确认来源可信并继续恢复吗？`
+}
 
 const legacyKeys = { rc003: 'legacy-rc003', cmiotA15: 'legacy-cmiotA15', mouse: 'system-mouse' } as const
 
@@ -15,8 +183,13 @@ export function createCloudSnapshot(
   backup: BackupDocument,
   instances: DeviceInstance[],
   memory: SyncMemory = {},
+  options: CloudSnapshotOptions = {},
 ): CloudSnapshot {
   const { cmiotA15RecordingMode: _mode, ...settings } = backup.settings
+  const sanitizeOptions: CloudSnapshotOptions = {
+    stripSensitiveHeaders: options.stripSensitiveHeaders !== false,
+    excludeHighRiskBehaviors: options.excludeHighRiskBehaviors === true,
+  }
   return {
     documents: [
       ...instances
@@ -29,7 +202,15 @@ export function createCloudSnapshot(
             instance.applicationProfiles?.length ||
             hasNonDefaultDeviceDisplay(instance.display),
         )
-        .map(instance => ({ key: instance.id, kind: instance.kind, config: portableInstance(instance) })),
+        .map(instance => {
+          const isLocalCustom = Boolean(getLocalCustomDeviceByKind(instance.kind))
+          return {
+            key: instance.id,
+            kind: instance.kind,
+            ...(isLocalCustom ? { localCustom: true } : {}),
+            config: portableInstance(instance, sanitizeOptions),
+          }
+        }),
       // Keep previously synced documents so clearing a mapping still reaches the cloud.
       ...(['rc003', 'cmiotA15', 'mouse'] as const)
         .filter(kind => memory[`${kind}/${legacyKeys[kind]}`] || hasLegacyData(backup, kind))
@@ -48,7 +229,7 @@ export function createCloudSnapshot(
                 ...(profile.applicationIds ? { applicationIds: [...profile.applicationIds] } : {}),
                 ...(profile.quick ? { quick: true } : {}),
                 ...(profile.quick && profile.promptMode ? { promptMode: true } : {}),
-                behaviors: profile.keys,
+                behaviors: sanitizeBehaviorMapForCloud(profile.keys, sanitizeOptions),
               })),
             ...(kind === 'mouse' && backup.applicationProfileSwitching
               ? { appProfileSwitching: backup.applicationProfileSwitching.mouse }
@@ -62,7 +243,12 @@ export function createCloudSnapshot(
       ...settings,
       sidebarCollapsed: backup.preferences.sidebarCollapsed,
       audioStretchCompensation: backup.audio.stretchCompensation,
-      savedBehaviors: backup.savedBehaviors,
+      savedBehaviors: backup.savedBehaviors
+        .map(saved => ({
+          ...saved,
+          behaviors: sanitizeBehaviorListForCloud(saved.behaviors, sanitizeOptions),
+        }))
+        .filter(saved => saved.behaviors.length > 0 || !sanitizeOptions.excludeHighRiskBehaviors),
     },
   }
 }
@@ -119,11 +305,17 @@ function isValidDisplayLine(value: string): boolean {
   return true
 }
 
-function portableInstance(instance: DeviceInstance): Record<string, unknown> {
+function portableInstance(instance: DeviceInstance, sanitizeOptions?: CloudSnapshotOptions): Record<string, unknown> {
+  const profiles = sanitizeOptions
+    ? instance.profiles.map(profile => ({
+        ...profile,
+        behaviors: sanitizeBehaviorMapForCloud(profile.behaviors, sanitizeOptions),
+      }))
+    : instance.profiles
   return {
     name: instance.name,
     enabled: instance.enabled,
-    profiles: instance.profiles,
+    profiles,
     activeProfileId: instance.activeProfileId,
     ...(instance.appProfileSwitching === undefined ? {} : { appProfileSwitching: instance.appProfileSwitching }),
     ...(instance.applicationProfiles === undefined ? {} : { applicationProfiles: instance.applicationProfiles }),
@@ -331,7 +523,13 @@ export function prepareCloudRestore(
     if (selection.savedBehaviors && savedBehaviors !== undefined)
       backup.savedBehaviors = savedBehaviors as BackupDocument['savedBehaviors']
   }
-  return { backup: parseDataBackupDocument(backup), instances: [...targets.values()], metadata, imported }
+  const parsedBackup = parseDataBackupDocument(backup)
+  const restoredInstances = [...targets.values()]
+  const highRiskBehaviors = inspectCloudRestoreHighRiskBehaviors({
+    backup: parsedBackup,
+    instances: restoredInstances,
+  })
+  return { backup: parsedBackup, instances: restoredInstances, metadata, imported, highRiskBehaviors }
 }
 
 function parseInstanceConfig(value: Record<string, unknown>, inputs: string[]) {
