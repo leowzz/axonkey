@@ -84,7 +84,7 @@ fn collect_report() -> Result<ConnectionTroubleshootReport, String> {
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         Ok(ConnectionTroubleshootReport {
-            platform: crate::commands::system::current_platform().into(),
+            platform: crate::commands::system::get_platform().into(),
             checked_at_ms: crate::now_ms(),
             summary_kind: "ok".into(),
             headline: "当前平台暂无系统级蓝牙事件日志分析".into(),

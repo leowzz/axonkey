@@ -473,8 +473,12 @@ fn with_icon_extractor_context<T: Send + Default>(work: impl FnOnce() -> T + Sen
         }
     }
 
-    // SHGetFileInfoW requires an STA apartment; Tokio blocking threads that ran
-    // WinRT/Bluetooth queries are already bound to MTA (RPC_E_CHANGED_MODE).
+    static SHELL_ICON_LOCK: Mutex<()> = Mutex::new(());
+    let _shell_guard = lock_or_recover(&SHELL_ICON_LOCK);
+
+    // SHGetFileInfoW requires an STA apartment and serializes poorly during first-time
+    // Shell image-list initialization; Tokio blocking threads that ran WinRT/Bluetooth
+    // queries are already bound to MTA (RPC_E_CHANGED_MODE).
     let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     if hr == RPC_E_CHANGED_MODE {
         return thread::scope(|scope| {
@@ -632,9 +636,6 @@ fn platform_application_icon(id: &str, path: &str) -> Option<String> {
             std::mem::size_of::<ShFileInfoW>() as u32,
             SHGFI_ICON | SHGFI_LARGEICON | SHGFI_SYSICONINDEX,
         );
-        if resolved == 0 || file_info.h_icon.0.is_null() {
-            return windows_packaged_app_icon(file_path);
-        }
         let embedded_icons = PrivateExtractIconsW(
             wide.as_ptr(),
             0,
@@ -645,14 +646,35 @@ fn platform_application_icon(id: &str, path: &str) -> Option<String> {
             0,
             0,
         );
-        if Some(file_info.i_icon) == default_windows_exe_icon_index()
-            && (embedded_icons == 0 || embedded_icons == u32::MAX)
-        {
-            let _ = DestroyIcon(file_info.h_icon);
+        let hicon = if resolved != 0 && !file_info.h_icon.0.is_null() {
+            if Some(file_info.i_icon) == default_windows_exe_icon_index()
+                && (embedded_icons == 0 || embedded_icons == u32::MAX)
+            {
+                let _ = DestroyIcon(file_info.h_icon);
+                return windows_packaged_app_icon(file_path);
+            }
+            file_info.h_icon
+        } else if embedded_icons > 0 && embedded_icons != u32::MAX {
+            let icon_size = GetSystemMetrics(SM_CXICON).clamp(32, 64);
+            let mut extracted = windows::Win32::UI::WindowsAndMessaging::HICON::default();
+            let mut icon_id = 0u32;
+            let count = PrivateExtractIconsW(
+                wide.as_ptr(),
+                0,
+                icon_size,
+                icon_size,
+                &mut extracted,
+                &mut icon_id,
+                1,
+                0,
+            );
+            if count == 0 || count == u32::MAX || extracted.0.is_null() {
+                return windows_packaged_app_icon(file_path);
+            }
+            extracted
+        } else {
             return windows_packaged_app_icon(file_path);
-        }
-
-        let hicon = file_info.h_icon;
+        };
         let size = GetSystemMetrics(SM_CXICON).clamp(32, 64) as u32;
         let pixel_bytes = (size as usize) * (size as usize) * 4;
         let render_on_bg = |bg: u8| -> Option<Vec<u8>> {

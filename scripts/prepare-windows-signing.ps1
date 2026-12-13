@@ -30,7 +30,7 @@ $config = @{
         windows = @{
             certificateThumbprint = $certificate.Thumbprint
             digestAlgorithm = 'sha256'
-            timestampUrl = 'https://timestamp.digicert.com'
+            timestampUrl = 'http://timestamp.digicert.com'
             tsp = $true
         }
     }

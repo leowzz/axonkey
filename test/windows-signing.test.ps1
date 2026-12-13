@@ -36,7 +36,7 @@ try {
     $jsonBytes = [IO.File]::ReadAllBytes($configPath)
     if ($jsonBytes[0] -eq 0xef) { throw 'Signing JSON must not have a UTF-8 BOM, including under Windows PowerShell 5.1.' }
     if ($windows.certificateThumbprint -ne $certificate.Thumbprint -or $windows.digestAlgorithm -ne 'sha256' -or
-        -not $windows.tsp -or $windows.timestampUrl -ne 'https://timestamp.digicert.com') {
+        -not $windows.tsp -or $windows.timestampUrl -ne 'http://timestamp.digicert.com') {
         throw 'Signing configuration does not describe the imported certificate and SHA-256 timestamping.'
     }
     if (-not (Get-Item "Cert:\CurrentUser\My\$($certificate.Thumbprint)").HasPrivateKey) { throw 'Signing key was not imported.' }
