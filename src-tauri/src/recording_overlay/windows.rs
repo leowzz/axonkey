@@ -365,7 +365,11 @@ mod tests {
     fn recording_overlay_setting_hides_and_restores_an_active_indicator() {
         use crate::recording_overlay::{axonkey_show_recording_overlay, set_enabled};
 
-        assert!(axonkey_show_recording_overlay());
+        assert!(!axonkey_show_recording_overlay());
+        refresh_window(true);
+        assert!(WINDOW.with(|slot| slot.borrow().is_none()));
+
+        set_enabled(true).unwrap();
         refresh_window(true);
         let window = WINDOW.with(|slot| slot.borrow().as_ref().unwrap().0);
         assert!(unsafe { IsWindowVisible(window).as_bool() });
@@ -379,6 +383,7 @@ mod tests {
         assert!(unsafe { IsWindowVisible(window).as_bool() });
         refresh_window(false);
         assert!(!unsafe { IsWindowVisible(window).as_bool() });
+        set_enabled(false).unwrap();
     }
 
     #[test]

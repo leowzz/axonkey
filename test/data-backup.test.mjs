@@ -274,9 +274,9 @@ test('full backup import honors per-device skip choices while still restoring sa
 })
 
 
-test('older backups default recording overlay on and new backups preserve disabling it', () => {
+test('older backups default recording overlay off and new backups preserve enabling it', () => {
   const document = createDataBackup(sampleData(), '1.7.13')
-  assert.equal(parseDataBackup(JSON.stringify(document)).settings.showRecordingOverlay, false)
-  delete document.settings.showRecordingOverlay
   assert.equal(parseDataBackup(JSON.stringify(document)).settings.showRecordingOverlay, true)
+  delete document.settings.showRecordingOverlay
+  assert.equal(parseDataBackup(JSON.stringify(document)).settings.showRecordingOverlay, false)
 })

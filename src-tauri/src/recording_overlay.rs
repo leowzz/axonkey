@@ -15,7 +15,7 @@ mod windows;
 
 const WIDTH: i32 = 160;
 const HEIGHT: i32 = 36;
-static SHOW_RECORDING_OVERLAY: AtomicBool = AtomicBool::new(true);
+static SHOW_RECORDING_OVERLAY: AtomicBool = AtomicBool::new(false);
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 static ON_CLICK: OnceLock<fn()> = OnceLock::new();
 static ACTIVE: LazyLock<Mutex<ActiveRecordings>> =

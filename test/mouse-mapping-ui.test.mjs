@@ -194,15 +194,19 @@ test('mouse status presents permission, switch, and settings action in order', (
 test('mouse key list defaults off for new and older settings and restores an explicit choice', () => {
   const { getStoredSettings } = load('src/appConfig.tsx')
   try {
-    for (const stored of [null, '{}', '{invalid', JSON.stringify({ showMouseKeyGrid: 'true' })]) {
+    for (const stored of [null, '{}', '{invalid', JSON.stringify({ showMouseKeyGrid: 'true', showRecordingOverlay: 'true' })]) {
       testWindow.localStorage = { getItem: () => stored }
       assert.equal(getStoredSettings().showMouseKeyGrid, false)
+      assert.equal(getStoredSettings().showRecordingOverlay, false)
     }
     for (const enabled of [true, false]) {
-      testWindow.localStorage = { getItem: () => JSON.stringify({ showMouseKeyGrid: enabled, showRemoteKeyGrid: !enabled }) }
+      testWindow.localStorage = {
+        getItem: () => JSON.stringify({ showMouseKeyGrid: enabled, showRemoteKeyGrid: !enabled, showRecordingOverlay: enabled }),
+      }
       const settings = getStoredSettings()
       assert.equal(settings.showMouseKeyGrid, enabled)
       assert.equal(settings.showRemoteKeyGrid, !enabled)
+      assert.equal(settings.showRecordingOverlay, enabled)
     }
   } finally {
     delete testWindow.localStorage

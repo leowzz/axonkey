@@ -35,7 +35,7 @@ pub struct InputServiceStatus {
 
 #[derive(Clone, Default, Deserialize)]
 pub struct NativeSettings {
-    #[serde(rename = "showRecordingOverlay", default = "enabled_by_default")]
+    #[serde(rename = "showRecordingOverlay", default)]
     pub(crate) show_recording_overlay: bool,
     #[serde(rename = "cmiotA15RecordingMode", default)]
     pub(super) cmiot_a15_recording_mode: crate::devices::cmiot_a15::recording::RecordingMode,
@@ -863,14 +863,14 @@ mod settings_tests {
     }
 
     #[test]
-    fn recording_overlay_defaults_on_without_invalidating_input_settings() {
+    fn recording_overlay_defaults_off_without_invalidating_input_settings() {
         let legacy: NativeSettings = serde_json::from_str("{}").unwrap();
-        assert!(legacy.show_recording_overlay);
-        let hidden: NativeSettings =
-            serde_json::from_str(r#"{"showRecordingOverlay":false}"#).unwrap();
-        assert!(!hidden.show_recording_overlay);
-        assert!(!legacy.remote_settings_changed(&hidden));
-        assert!(!legacy.mouse_settings_changed(&hidden));
+        assert!(!legacy.show_recording_overlay);
+        let shown: NativeSettings =
+            serde_json::from_str(r#"{"showRecordingOverlay":true}"#).unwrap();
+        assert!(shown.show_recording_overlay);
+        assert!(!legacy.remote_settings_changed(&shown));
+        assert!(!legacy.mouse_settings_changed(&shown));
     }
 
     #[test]
