@@ -11,6 +11,8 @@ RUN if [ -f website/package-lock.json ]; then \
     fi
 COPY website/ ./website/
 COPY docs/images/ ./docs/images/
+COPY public/device-descriptors/ ./public/device-descriptors/
+COPY public/mouse-device.svg ./public/mouse-device.svg
 RUN npm --prefix website run build
 
 FROM nginx:stable-alpine AS runtime
