@@ -140,7 +140,7 @@
     padding: 4px;
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-md);
-    background: var(--surface);
+    background: var(--surface-popover);
     box-shadow: var(--shadow-popover);
   }
   .application-select-scroll {
@@ -273,7 +273,7 @@
     padding: 24px;
     border: 1px solid var(--line-strong);
     border-radius: 14px;
-    background: var(--surface-panel);
+    background: var(--surface-dialog);
     color: var(--ink);
     box-shadow: var(--shadow-popover);
   }

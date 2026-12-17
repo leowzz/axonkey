@@ -217,7 +217,7 @@
     padding: 0;
     border: 1px solid var(--border-default);
     border-radius: var(--radius-lg);
-    background: var(--surface-elevated);
+    background: var(--surface-dialog);
     color: var(--text-primary);
     box-shadow: var(--shadow-dialog);
     overflow: hidden;
@@ -582,7 +582,7 @@
     padding: 10px 13px;
     border: 1px solid var(--border-default);
     border-radius: var(--radius-md);
-    background: var(--surface-elevated);
+    background: var(--surface-popover);
     color: var(--text-secondary);
     font-size: 12.5px;
     line-height: 1.6;

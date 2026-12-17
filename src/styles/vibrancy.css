@@ -17,7 +17,8 @@
     --surface-hover: rgb(15 23 42 / 7%);
     --surface-active: rgb(15 23 42 / 10%);
     --surface-elevated: rgb(255 255 255 / 90%);
-    --surface-dialog: rgb(255 255 255 / 96%);
+    --surface-popover: rgb(255 255 255 / 96%);
+    --surface-dialog: rgb(255 255 255 / 97%);
     --surface-chrome: rgb(255 255 255 / 54%);
     --surface-slot: rgb(15 23 42 / 8%);
     --surface-track: rgb(15 23 42 / 14%);
@@ -43,7 +44,8 @@
     --surface-hover: rgb(255 255 255 / 8%);
     --surface-active: rgb(255 255 255 / 12%);
     --surface-elevated: rgb(30 34 44 / 92%);
-    --surface-dialog: rgb(30 34 44 / 96%);
+    --surface-popover: rgb(30 34 44 / 96%);
+    --surface-dialog: rgb(30 34 44 / 97%);
     --surface-chrome: rgb(20 23 30 / 48%);
     --surface-slot: rgb(255 255 255 / 9%);
     --surface-track: rgb(255 255 255 / 16%);
@@ -70,7 +72,8 @@
       --surface-hover: rgb(255 255 255 / 8%);
       --surface-active: rgb(255 255 255 / 12%);
       --surface-elevated: rgb(30 34 44 / 92%);
-      --surface-dialog: rgb(30 34 44 / 96%);
+      --surface-popover: rgb(30 34 44 / 96%);
+      --surface-dialog: rgb(30 34 44 / 97%);
       --surface-chrome: rgb(20 23 30 / 48%);
       --surface-slot: rgb(255 255 255 / 9%);
       --surface-track: rgb(255 255 255 / 16%);
@@ -148,5 +151,42 @@
     background: transparent;
     border: 0;
     box-shadow: none;
+  }
+
+  /* Keep floating menus, popovers, dialogs, and drawers legible over underlying UI under macOS vibrancy. */
+  .macos-vibrancy
+    :is(
+      .application-select-popover,
+      .profile-manager-popover,
+      .mapping-options-menu,
+      .mapping-key-grid-disclosure > .mapping-key-grid,
+      .behavior-summary-popover,
+      .device-binding-menu,
+      .quick-overlay-step-menu,
+      .sqd-theme-light.sqd-context-menu,
+      .settings-help-popover,
+      .workflow-trash,
+      .workflow-lane-status,
+      .toast,
+      .managed-saving,
+      .skip-link,
+      .ax-dialog,
+      .behavior-dialog,
+      .device-settings-drawer,
+      dialog.troubleshoot-dialog,
+      .audio-test-dialog,
+      .application-add-dialog,
+      .preset-profile-dialog,
+      .config-migration-dialog,
+      .driver-migration-dialog,
+      .managed-driver-cleanup-dialog,
+      .managed-discovery-help-dialog,
+      .agent-config-dialog,
+      .user-guide-dialog,
+      .windows-audio-driver-dialog,
+      .capture-safety-dialog
+    ) {
+    -webkit-backdrop-filter: blur(20px);
+    backdrop-filter: blur(20px);
   }
 }

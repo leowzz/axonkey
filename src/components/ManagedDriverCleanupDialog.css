@@ -7,7 +7,7 @@
     border: 1px solid var(--line-strong);
     border-radius: 14px;
     color: var(--ink);
-    background: var(--surface-panel);
+    background: var(--surface-dialog);
     box-shadow: var(--shadow-popover);
   }
   .managed-driver-cleanup-dialog::backdrop {

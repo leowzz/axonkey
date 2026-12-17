@@ -22,6 +22,7 @@
     border-radius: var(--radius-xl);
     color: var(--text-primary);
     background: var(--hud-surface);
+    -webkit-backdrop-filter: blur(22px) saturate(140%);
     backdrop-filter: blur(22px) saturate(140%);
     box-shadow:
       var(--hud-shadow),

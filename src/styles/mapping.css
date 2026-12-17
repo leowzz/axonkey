@@ -949,7 +949,7 @@
     padding: 4px;
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-md);
-    background: var(--surface);
+    background: var(--surface-popover);
     box-shadow: var(--shadow-popover);
   }
   .profile-manager-popover {
@@ -1170,7 +1170,7 @@
     padding: 10px;
     border: 1px solid var(--line-strong);
     border-radius: 10px;
-    background: var(--surface-panel);
+    background: var(--surface-popover);
     box-shadow: var(--shadow-popover);
   }
   .mapping-key {
@@ -1542,7 +1542,7 @@
   .mapping-active .behavior-dialog {
     border-color: var(--line-strong);
     border-radius: var(--radius-xl);
-    background: var(--surface);
+    background: var(--surface-dialog);
     box-shadow: var(--shadow-dialog);
   }
   .mapping-active .behavior-dialog-head {
@@ -1753,7 +1753,7 @@
     padding: 12px 14px;
     border: 1px solid var(--line-strong);
     border-radius: 10px;
-    background: var(--surface-panel);
+    background: var(--surface-popover);
     color: var(--ink);
     box-shadow: var(--shadow-popover);
     -webkit-user-select: text;
