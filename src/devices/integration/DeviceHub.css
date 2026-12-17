@@ -83,7 +83,7 @@
     border: 1px solid var(--line-strong);
     border-radius: 14px;
     color: var(--ink-secondary);
-    background: var(--surface-panel);
+    background: var(--surface-dialog);
     box-shadow: var(--shadow-popover);
     overscroll-behavior: contain;
   }
@@ -280,7 +280,8 @@
     border: 1px solid var(--line);
     border-radius: 999px;
     padding: 5px 12px;
-    background: var(--surface-elevated);
+    background: var(--surface-popover);
+    -webkit-backdrop-filter: blur(8px);
     backdrop-filter: blur(8px);
     box-shadow: var(--shadow-card);
     color: var(--ink-secondary);
@@ -1510,10 +1511,6 @@
     background: var(--backdrop);
     -webkit-backdrop-filter: blur(6px);
     backdrop-filter: blur(6px);
-  }
-  .macos-vibrancy .agent-config-dialog {
-    -webkit-backdrop-filter: blur(20px);
-    backdrop-filter: blur(20px);
   }
   .agent-config-shell {
     display: flex;

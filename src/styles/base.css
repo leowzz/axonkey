@@ -130,7 +130,7 @@
     padding: 7px 12px;
     border: 1px solid var(--accent);
     border-radius: var(--radius-sm);
-    background: var(--surface-elevated);
+    background: var(--surface-popover);
     color: var(--accent);
     font-size: var(--text-base);
     font-weight: 600;
@@ -155,7 +155,7 @@
     padding: 28px;
     border: 1px solid var(--border-default);
     border-radius: var(--radius-lg);
-    background: var(--surface-panel);
+    background: var(--surface-dialog);
     box-shadow: var(--shadow-dialog);
   }
 

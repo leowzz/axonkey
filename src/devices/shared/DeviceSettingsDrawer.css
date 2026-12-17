@@ -11,7 +11,7 @@
     border: 0;
     border-left: 1px solid var(--border-default);
     color: var(--text-primary);
-    background: var(--surface-canvas);
+    background: var(--surface-dialog);
     box-shadow: var(--shadow-dialog);
     overflow: hidden;
   }

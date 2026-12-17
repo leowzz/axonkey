@@ -2391,7 +2391,7 @@
     padding: 0;
     border: 1px solid var(--border-default);
     border-radius: var(--radius-lg);
-    background: var(--surface-elevated);
+    background: var(--surface-dialog);
     color: var(--text-primary);
     box-shadow: var(--shadow-dialog);
     max-width: 480px;

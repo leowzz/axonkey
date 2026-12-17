@@ -537,7 +537,7 @@
     padding: 0;
     border: 1px solid var(--line);
     border-radius: 14px;
-    background: var(--bg-soft, var(--surface-subtle));
+    background: var(--surface-dialog);
     box-shadow: var(--shadow-dialog, 0 24px 60px var(--border-strong));
     overflow: hidden;
   }

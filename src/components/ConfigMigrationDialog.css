@@ -7,7 +7,7 @@
     overflow-y: auto;
     border: 1px solid var(--line-strong);
     border-radius: 16px;
-    background: var(--surface-panel);
+    background: var(--surface-dialog);
     color: var(--ink);
     box-shadow: var(--shadow-popover);
   }

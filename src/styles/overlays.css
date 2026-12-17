@@ -19,7 +19,7 @@
     overflow: hidden;
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-xl);
-    background: var(--surface);
+    background: var(--surface-dialog);
     box-shadow: var(--shadow-dialog);
   }
   .behavior-dialog-head {
@@ -1051,7 +1051,7 @@
     border: 1px solid var(--line-strong);
     border-radius: 14px;
     color: var(--ink);
-    background: var(--surface-panel);
+    background: var(--surface-dialog);
     box-shadow: var(--shadow-popover);
   }
   :root:has(.audio-test-dialog[open]),

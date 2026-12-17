@@ -560,7 +560,8 @@
     border: 1px solid var(--border-default);
     border-radius: var(--radius-pill);
     color: var(--text-primary);
-    background: var(--surface-elevated);
+    background: var(--surface-popover);
+    -webkit-backdrop-filter: blur(12px);
     backdrop-filter: blur(12px);
     box-shadow: var(--shadow-popover);
     font-size: var(--text-sm);

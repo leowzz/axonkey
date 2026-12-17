@@ -5,7 +5,7 @@
     padding: 0;
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-xl);
-    background: var(--surface);
+    background: var(--surface-dialog);
     color: var(--ink);
     box-shadow: var(--shadow-dialog);
     overflow: hidden;

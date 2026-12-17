@@ -46,6 +46,7 @@
     border: 1px solid var(--hud-border);
     color: var(--text-primary);
     background: var(--hud-surface);
+    -webkit-backdrop-filter: blur(24px) saturate(145%);
     backdrop-filter: blur(24px) saturate(145%);
     box-shadow:
       var(--hud-shadow),
