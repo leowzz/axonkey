@@ -3,65 +3,328 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#f2f3f4" />
-    <meta name="description" content="Axonkey，把遥控器、鼠标和手柄变成电脑快捷控制器。自定义按键与组合动作，支持 macOS 和 Windows，本地运行。" />
-    <title>Axonkey — 把掌控，握在手里。</title>
+    <meta name="theme-color" content="#f5f6f8" />
+    <meta
+      name="description"
+      content="Axonkey 把遥控器、机械小键盘、手机、游戏手柄与系统鼠标变成 Vibe Coding 与桌面快捷控制器，支持虚拟麦克风与按应用自动切换，macOS 与 Windows 本地运行。"
+    />
+    <title>Axonkey — 多设备快捷键与语音输入控制台</title>
     <link rel="icon" type="image/svg+xml" href="./assets/app-icon.svg" />
     <link rel="stylesheet" href="./style.css" />
     <script type="module" src="./main.js"></script>
   </head>
   <body>
     <a class="skip-link" href="#main">跳到主要内容</a>
-    <header class="header wrap">
-      <a class="brand" href="#" aria-label="Axonkey 首页"><img class="brand-symbol" src="./assets/app-icon.svg" alt="" width="34" height="34" />axonkey<span class="brand-period">®</span></a>
-      <nav aria-label="主导航"><a href="#features">功能</a><a href="#experience">使用体验</a><a href="https://github.com/leowzz/axonkey" target="_blank" rel="noopener noreferrer">GitHub <span aria-hidden="true">↗</span></a></nav>
-      <a class="button button-small button-dark" href="https://github.com/leowzz/axonkey/releases" target="_blank" rel="noopener noreferrer">下载 Axonkey <span aria-hidden="true">↗</span></a>
+
+    <header class="site-header">
+      <div class="wrap header-inner">
+        <a class="brand" href="#" aria-label="Axonkey 首页">
+          <img class="brand-icon" src="./assets/app-icon.svg" alt="" width="30" height="30" />
+          <span>axonkey</span>
+        </a>
+
+        <nav class="site-nav" aria-label="主导航">
+          <a href="#workbench">设备交互</a>
+          <a href="#devices">支持形态</a>
+          <a href="#capabilities">工作流</a>
+          <a href="#console">桌面端</a>
+        </nav>
+
+        <div class="header-actions">
+          <button
+            type="button"
+            class="icon-btn"
+            id="theme-toggle"
+            aria-label="切换浅色或深色主题"
+            aria-pressed="false"
+          >
+            <svg class="theme-icon theme-icon--sun" viewBox="0 0 20 20" width="17" height="17" aria-hidden="true">
+              <circle cx="10" cy="10" r="3.6" fill="none" stroke="currentColor" stroke-width="1.6" />
+              <path
+                d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+              />
+            </svg>
+            <svg class="theme-icon theme-icon--moon" viewBox="0 0 20 20" width="17" height="17" aria-hidden="true">
+              <path
+                d="M15.8 12.6A6.4 6.4 0 0 1 7.4 4.2a6.6 6.6 0 1 0 8.4 8.4Z"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+          <a
+            class="nav-github"
+            href="https://github.com/leowzz/axonkey"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub <span aria-hidden="true">↗</span>
+          </a>
+          <a
+            class="btn btn-primary btn-sm"
+            href="https://github.com/leowzz/axonkey/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            下载
+          </a>
+        </div>
+      </div>
     </header>
 
     <main id="main">
-      <section class="hero wrap" aria-labelledby="hero-title">
-        <div class="hero-copy">
-          <span class="eyebrow"><span class="short-line"></span> 设备，由你定义。</span>
-          <h1 id="hero-title">把掌控，<br />握在<span class="highlight">手里。</span></h1>
-          <p class="hero-description">手边的设备，更多可能。<br />用 Axonkey，为遥控器、鼠标和手柄配置<br class="desktop-break" />快捷键与组合动作。</p>
-          <div class="hero-actions"><a class="button button-dark" href="https://github.com/leowzz/axonkey/releases" target="_blank" rel="noopener noreferrer">下载 Axonkey <span aria-hidden="true">↗</span></a><a class="text-link" href="#experience">看看它如何工作 <span aria-hidden="true">↓</span></a></div>
-          <div class="platforms"><span>macOS 13+</span><span class="platform-divider"></span><span>Windows 11</span><span class="platform-divider"></span><span>本地运行</span></div>
+      <!-- Hero & Interactive Device Workbench -->
+      <section class="hero wrap" id="workbench" aria-labelledby="hero-title">
+        <div class="hero-head">
+          <div class="hero-copy">
+            <h1 id="hero-title">把遥控器、小键盘与手柄<br />变成 AI 编程控制器</h1>
+            <p class="hero-lead">
+              为 Cursor、Claude Code、Codex 与任意桌面应用映射快捷键、提示词、命令序列及虚拟麦克风。
+            </p>
+          </div>
+          <div class="hero-cta">
+            <div class="cta-row">
+              <a
+                class="btn btn-primary"
+                href="https://github.com/leowzz/axonkey/releases"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                下载桌面端 <span aria-hidden="true">↗</span>
+              </a>
+              <a
+                class="btn btn-ghost"
+                href="https://github.com/leowzz/axonkey"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                源码 · GPL-3.0
+              </a>
+            </div>
+            <div class="meta-strip" aria-label="系统与运行说明">
+              <span>macOS 13+</span>
+              <span class="dot" aria-hidden="true"></span>
+              <span>Windows 11 x64</span>
+              <span class="dot" aria-hidden="true"></span>
+              <span>本地运行 · 无需登录</span>
+            </div>
+          </div>
         </div>
-        <div class="hero-visual" aria-label="遥控器与 Axonkey 按键和语音功能示例">
-          <div class="visual-topline"><span>遥控器映射示例</span><span>01 / 03</span></div>
-          <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
-          <img class="remote-image" src="./assets/rc003-remote-cutout.png" alt="银色小米 RC003 蓝牙遥控器" width="289" height="838" fetchpriority="high" />
-          <div class="floating-label shortcut-label"><span class="label-icon" aria-hidden="true">⌘</span><span><small>一个按键</small><strong>你的专属快捷方式</strong></span></div>
-          <div class="floating-label voice-label"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span><small>按住语音键</small><strong>让想法，自然说出来</strong></span></div>
-          <div class="visual-bottom"><span class="visual-caption">SMALL DEVICE.<br />BIG POSSIBILITIES.</span><span class="visual-plus" aria-hidden="true">+</span></div>
+
+        <div class="workbench" aria-label="多设备按键交互演示台">
+          <div class="workbench-bar">
+            <div class="device-tabs" role="tablist" aria-label="切换演示设备" id="device-tabs"></div>
+            <div class="device-specs" id="device-specs" aria-live="polite"></div>
+          </div>
+
+          <div class="workbench-body">
+            <div class="stage-panel">
+              <div class="stage-canvas" id="device-stage"></div>
+              <div class="stage-footer">
+                <span class="stage-status" id="stage-status">点击设备按键或用键盘聚焦试按</span>
+                <span class="stage-legend">
+                  <i class="legend-dot legend-dot--mapped" aria-hidden="true"></i>选中
+                  <i class="legend-dot legend-dot--fired" aria-hidden="true"></i>触发
+                </span>
+              </div>
+            </div>
+
+            <aside class="inspector" aria-label="当前按键映射详情">
+              <div class="inspector-head">
+                <div>
+                  <div class="inspector-key" id="inspector-key">—</div>
+                  <div class="inspector-id" id="inspector-id"></div>
+                </div>
+                <button type="button" class="btn-fire" id="btn-fire">试按触发</button>
+              </div>
+
+              <div class="trigger-tabs" role="tablist" aria-label="触发方式" id="trigger-tabs">
+                <button type="button" role="tab" data-trigger="click" aria-selected="true">单击</button>
+                <button type="button" role="tab" data-trigger="double" aria-selected="false">双击</button>
+                <button type="button" role="tab" data-trigger="hold" aria-selected="false">长按</button>
+              </div>
+
+              <div class="action-card" id="action-card" aria-live="polite"></div>
+
+              <div class="voice-meter" id="voice-meter" hidden>
+                <div class="voice-meter-top">
+                  <span class="voice-badge">VIRTUAL MIC</span>
+                  <span class="voice-channel" id="voice-channel"></span>
+                </div>
+                <div class="voice-bars" aria-hidden="true">
+                  <span></span><span></span><span></span><span></span><span></span>
+                  <span></span><span></span><span></span><span></span><span></span>
+                  <span></span><span></span><span></span><span></span><span></span>
+                  <span></span>
+                </div>
+              </div>
+
+              <div class="signal-log" id="signal-log" aria-live="polite">
+                <span class="signal-dot" aria-hidden="true"></span>
+                <span class="signal-text" id="signal-text">就绪 · 等待按键输入</span>
+              </div>
+            </aside>
+          </div>
         </div>
       </section>
 
-      <div class="principles wrap"><p>手边的设备。<span>刚刚好的控制力。</span></p><div><span>自定义按键</span><span>语音输入</span><span>跨平台支持</span></div></div>
+      <!-- Device Ecosystem Gallery -->
+      <section class="section wrap" id="devices" aria-labelledby="devices-title">
+        <div class="section-head">
+          <h2 id="devices-title">18+ 内置设备与任意 HID 扩展</h2>
+          <p>原生解析 <code>axonkey.device/1</code> 矢量描述符；Windows 应用内支持 4 步 Studio 自主学习未知设备。</p>
+        </div>
+        <div class="gallery-grid" id="gallery-grid"></div>
+      </section>
 
-      <section class="features wrap section" id="features" aria-labelledby="features-title">
-        <div class="section-heading"><div><span class="eyebrow">LESS REACHING. MORE DOING.</span><h2 id="features-title">顺手，才是好工具。</h2></div><p>把重复的操作交给按键，<br />把注意力留给正在做的事。</p></div>
-        <div class="feature-grid">
-          <article class="feature-card mapping-card"><div class="card-top"><span class="feature-index">01 / 按键映射</span><span aria-hidden="true">↗</span></div><div class="key-demo" aria-hidden="true"><kbd>⌘</kbd><kbd>⇧</kbd><kbd>K</kbd><span class="key-plus">+</span></div><h3>你的按键，你来定义。</h3><p>单击、双击、长按，分别设置专属行为。<br />从常用快捷键到媒体控制，按你的习惯来。</p></article>
-          <article class="feature-card voice-card"><div class="card-top"><span class="feature-index">02 / 语音转发</span><span aria-hidden="true">↗</span></div><div class="audio-demo" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div><h3>想说的，随时说。</h3><p>将支持语音的遥控器变成电脑麦克风。安装虚拟音频驱动后，在语音应用中选择对应输入即可使用。</p></article>
-          <article class="feature-card sequence-card"><div class="card-top"><span class="feature-index">03 / 组合动作</span><span aria-hidden="true">↗</span></div><div class="sequence-demo" aria-hidden="true"><span>粘贴文本</span><b>→</b><span>等待</span><b>→</b><span>↵</span></div><h3>多个步骤，一键完成。</h3><p>把文本、等待与按键串成一个动作。<br />修改自动保存，下次按下即刻生效。</p></article>
+      <!-- Core Capabilities Bento -->
+      <section class="section wrap" id="capabilities" aria-labelledby="capabilities-title">
+        <div class="section-head">
+          <h2 id="capabilities-title">面向高频操作的底层能力</h2>
+        </div>
+
+        <div class="bento">
+          <!-- Card 1: Per-app auto switch -->
+          <article class="bento-card bento-wide">
+            <div class="bento-head">
+              <h3>按前台应用自动切换方案</h3>
+              <div class="profile-pills" role="tablist" aria-label="示例应用方案" id="app-profile-tabs"></div>
+            </div>
+            <div class="profile-table" id="app-profile-table"></div>
+          </article>
+
+          <!-- Card 2: Workflows & Overlays -->
+          <article class="bento-card">
+            <h3>三态触发与组合动作</h3>
+            <div class="flow-chain" aria-label="组合动作示例">
+              <span class="flow-node">粘贴提示词</span>
+              <span class="flow-arrow" aria-hidden="true">→</span>
+              <span class="flow-node">延时 120ms</span>
+              <span class="flow-arrow" aria-hidden="true">→</span>
+              <span class="flow-node flow-node--accent">Enter</span>
+            </div>
+            <ul class="spec-list">
+              <li>快捷键、媒体键、模拟输入 / 粘贴 / 写剪贴板</li>
+              <li>打开应用或网页、<code>runCommand</code> 与 <code>httpRequest</code></li>
+              <li>快捷交互窗（含纯 Prompt 模式）与内存级剪贴板历史浮窗</li>
+            </ul>
+          </article>
+
+          <!-- Card 3: Voice & Audio -->
+          <article class="bento-card">
+            <h3>遥控器与手机直连虚拟麦克风</h3>
+            <div class="mic-routes">
+              <div class="mic-route">
+                <span>macOS</span>
+                <code>MiRemoteV 2ch</code>
+              </div>
+              <div class="mic-route">
+                <span>Windows</span>
+                <code>Quarbor Virtual Microphone</code>
+              </div>
+            </div>
+            <p class="bento-note">
+              按住语音键实时输出 16 kHz 音频流，在所用语音输入或录音应用的音频设置中选择对应虚拟麦克风即可。
+            </p>
+          </article>
+
+          <!-- Card 4: Agent CLI -->
+          <article class="bento-card bento-wide">
+            <div class="bento-head">
+              <h3>终端与 AI Agent 原生集成</h3>
+              <span class="mono-tag">axonkey-cli</span>
+            </div>
+            <pre class="cli-block"><code><span class="cli-prompt">$</span> axonkey-cli capabilities --json
+<span class="cli-prompt">$</span> axonkey-cli profile create --device mouse --name "浏览器" --json
+<span class="cli-prompt">$</span> axonkey-cli mapping set --device rc003 --button confirm --trigger click \
+    --sequence '[{"type":"paste","text":"先阅读相关代码"},{"type":"key","key":"Enter"}]'</code></pre>
+            <p class="bento-note">
+              随桌面安装包一同提供，支持 <code>--dry-run</code> 预览、批量配置与终端采集新设备。
+            </p>
+          </article>
         </div>
       </section>
 
-      <section class="experience wrap section" id="experience" aria-labelledby="experience-title">
-        <div class="experience-copy"><span class="eyebrow">MADE TO FEEL SIMPLE.</span><h2 id="experience-title">能力很丰富。<br />设置很直觉。</h2><p>选一个按键，设一种行为。<br />设备状态、按键映射、语音通道，<br />都在一个清晰的本地控制台里。</p><div class="preview-switch" role="group" aria-label="界面预览"><button type="button" data-preview="home" aria-pressed="true">主页</button><button type="button" data-preview="mapping" aria-pressed="false">映射</button></div></div>
-        <button type="button" class="app-preview" id="open-screenshot" aria-label="放大查看当前应用截图" aria-haspopup="dialog"><div class="window-chrome" aria-hidden="true"><span></span><span></span><span></span><p>Axonkey</p></div><img id="app-screenshot" alt="Axonkey 主页，展示设备卡片、连接状态和发现设备" width="1771" height="1381" loading="lazy" /><span class="zoom-hint">点击查看大图 ↗</span></button>
+      <!-- Desktop Console Screenshots -->
+      <section class="section wrap" id="console" aria-labelledby="console-title">
+        <div class="console-head">
+          <h2 id="console-title">桌面控制台</h2>
+          <div class="segmented" role="group" aria-label="切换控制台界面截图">
+            <button type="button" data-preview="home" aria-pressed="true">设备总览</button>
+            <button type="button" data-preview="mapping" aria-pressed="false">按键配置</button>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="console-frame"
+          id="open-screenshot"
+          aria-label="放大查看当前桌面控制台截图"
+          aria-haspopup="dialog"
+        >
+          <img
+            id="app-screenshot"
+            alt="Axonkey 设备总览界面"
+            width="2000"
+            height="1344"
+            loading="lazy"
+          />
+          <span class="zoom-badge">查看大图 ↗</span>
+        </button>
       </section>
 
-      <section class="local-section wrap"><div class="local-mark" aria-hidden="true">⌁</div><div><h2>你的控制，留在你的电脑。</h2><p>核心功能完全本地运行，无需登录即可使用。云端配置同步与匿名使用遥测默认关闭，仅在你主动开启后启用。</p></div><a class="text-link" href="https://github.com/leowzz/axonkey" target="_blank" rel="noopener noreferrer">查看源代码 <span aria-hidden="true">↗</span></a></section>
-
+      <!-- Local-first Strip -->
+      <section class="trust wrap" aria-label="本地运行与开源说明">
+        <div class="trust-items">
+          <div>
+            <strong>本地运行</strong>
+            <span>全部核心映射离线生效，无需注册登录。</span>
+          </div>
+          <div>
+            <strong>云同步可选</strong>
+            <span>云端配置同步默认关闭，断网或登出不影响使用。</span>
+          </div>
+          <div>
+            <strong>GPL-3.0 开源</strong>
+            <span>源码透明可审计，支持 macOS 13+ 与 Windows 11。</span>
+          </div>
+        </div>
+        <a
+          class="btn btn-primary"
+          href="https://github.com/leowzz/axonkey/releases"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          前往 Releases 下载 <span aria-hidden="true">↗</span>
+        </a>
+      </section>
     </main>
 
-    <dialog class="image-viewer" id="image-viewer" aria-label="应用截图大图">
+    <dialog class="image-viewer" id="image-viewer" aria-label="桌面控制台截图大图">
       <button type="button" class="viewer-close" aria-label="关闭大图" autofocus>关闭 ×</button>
       <img id="viewer-image" alt="" />
     </dialog>
 
-    <footer class="footer wrap"><a class="brand" href="#" aria-label="回到首页"><img class="brand-symbol" src="./assets/app-icon.svg" alt="" width="34" height="34" />axonkey</a><span>少一点操作，多一点专注。</span><a href="https://github.com/leowzz/axonkey" target="_blank" rel="noopener noreferrer">GitHub ↗</a></footer>
+    <footer class="site-footer">
+      <div class="wrap footer-inner">
+        <a class="brand brand-sm" href="#" aria-label="回到顶部">
+          <img class="brand-icon" src="./assets/app-icon.svg" alt="" width="24" height="24" />
+          <span>axonkey</span>
+        </a>
+        <div class="footer-links">
+          <a href="https://github.com/leowzz/axonkey/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+          <a href="https://github.com/leowzz/axonkey/blob/main/docs/USAGE.md" target="_blank" rel="noopener noreferrer">使用指南</a>
+          <a href="https://github.com/leowzz/axonkey/blob/main/docs/CLI.md" target="_blank" rel="noopener noreferrer">Agent CLI</a>
+          <a href="https://github.com/leowzz/axonkey/blob/main/docs/DEVICE_INTEGRATION.md" target="_blank" rel="noopener noreferrer">设备接入</a>
+          <a href="https://github.com/timeStarry/axonkey-mobile" target="_blank" rel="noopener noreferrer">Axonkey Mobile ↗</a>
+          <a href="https://github.com/leowzz/axonkey" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+        </div>
+      </div>
+    </footer>
   </body>
 </html>

@@ -6,6 +6,10 @@
 !docs/
 !docs/images/
 !docs/images/**
+!public/
+!public/mouse-device.svg
+!public/device-descriptors/
+!public/device-descriptors/**
 website/node_modules/
 website/dist/
 website/.env*
