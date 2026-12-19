@@ -58,3 +58,39 @@ test('imports without an optional device switch show no switch application notic
   try { assert.ok(!text(view.toJSON()).includes('保存后会一并应用')) }
   finally { await act(async () => view.unmount()) }
 })
+
+test('managed device profile import dialog previews custom inputs and offers overwrite or save-as-new', async () => {
+  let savedName = null
+  let overwritten = 0
+  let view
+  await act(async () => { view = Renderer.create(React.createElement(module.exports.ProfileImportDialog, {
+    fileName: 'remote.json',
+    suggestedName: '办公映射',
+    deviceName: '小米遥控器',
+    inputs: [{ id: 'volumeUp', label: '音量加' }, { id: 'home', label: '主页键' }],
+    activeProfileName: '默认配置',
+    behaviors: {
+      volumeUp: { click: [createBehavior({ type: 'key', key: 'Up' })], doubleClick: [], longPress: [] },
+      home: { click: [], doubleClick: [], longPress: [] },
+    },
+    platform: 'windows',
+    onCancel() {},
+    onSave(name) { savedName = name },
+    onOverwriteCurrent() { overwritten += 1 },
+  })) })
+  try {
+    const content = text(view.toJSON())
+    assert.ok(content.includes('小米遥控器'))
+    assert.ok(content.includes('1个已配按键'))
+    assert.ok(content.includes('音量加：Up'))
+    const buttons = view.root.findAllByType('button')
+    const overwriteBtn = buttons.find(btn => text(btn) === '覆盖「默认配置」')
+    const saveBtn = buttons.find(btn => text(btn) === '保存为新配置')
+    assert.ok(overwriteBtn)
+    assert.ok(saveBtn)
+    await act(async () => overwriteBtn.props.onClick())
+    await act(async () => saveBtn.props.onClick())
+    assert.equal(overwritten, 1)
+    assert.equal(savedName, '办公映射')
+  } finally { await act(async () => view.unmount()) }
+})

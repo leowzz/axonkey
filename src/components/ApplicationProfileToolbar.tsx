@@ -344,6 +344,8 @@ export function ApplicationProfileToolbar({
   onOpenQuickOverlay,
   quickProfileCount,
   onOpenPresets,
+  onImportProfile,
+  onExportProfile,
   onDuplicateProfile,
   onRenameProfile,
   onDeleteProfile,
@@ -362,6 +364,8 @@ export function ApplicationProfileToolbar({
   onOpenQuickOverlay?: () => void
   quickProfileCount?: number
   onOpenPresets?: () => void
+  onImportProfile?: () => void
+  onExportProfile?: () => void
   onDuplicateProfile: () => void
   onRenameProfile: (name: string) => void
   onDeleteProfile: () => void
@@ -424,6 +428,8 @@ export function ApplicationProfileToolbar({
           onCreate={onCreateProfile}
           onCreateQuick={onCreateQuickProfile}
           onOpenPresets={onOpenPresets}
+          onImport={onImportProfile}
+          onExport={onExportProfile}
           onDuplicate={onDuplicateProfile}
           onRename={onRenameProfile}
           onDelete={onDeleteProfile}
