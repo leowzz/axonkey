@@ -10,6 +10,7 @@ pub const DEFAULT_LEASE_TTL_MS: u64 = 750;
 pub const DEFAULT_IDLE_DISCONNECT_MS: u64 = 4_500;
 pub const MAX_WS_FRAME_BYTES: usize = 128 * 1024;
 pub const UDP_DISCOVERY_PORT: u16 = 49_671;
+pub const DEFAULT_WSS_PORT: u16 = 49_672;
 
 pub const AKP1_MAGIC: &[u8; 4] = b"AKP1";
 pub const AKP1_FRAME_BYTES: usize = 40;

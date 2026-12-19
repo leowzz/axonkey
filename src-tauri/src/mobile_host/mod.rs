@@ -17,7 +17,9 @@ use deck::DeckUpdateError;
 use pairing::{PairedPeerSummary, PairingStore};
 #[cfg(test)]
 use protocol::DeckLayoutPatch;
-use protocol::{DeckSnapshot, PairingOfferQr, VersionCompatibilityNotice, UDP_DISCOVERY_PORT};
+use protocol::{
+    DeckSnapshot, PairingOfferQr, VersionCompatibilityNotice, DEFAULT_WSS_PORT, UDP_DISCOVERY_PORT,
+};
 use serde::Serialize;
 use session::{ActiveSessionInfo, MobileCoordinator};
 use std::collections::BTreeMap;
@@ -94,7 +96,7 @@ impl MobileHostHandle<SystemMobileBackend> {
         Self::start_with_backend_and_discovery(
             app_data_dir,
             Arc::new(MobileInputController::default()),
-            0,
+            DEFAULT_WSS_PORT,
             Some(UDP_DISCOVERY_PORT),
         )
     }
@@ -156,10 +158,7 @@ impl<B: MobileInputBackend + 'static> MobileHostHandle<B> {
                 .map_err(|e| format!("Failed to build mobile host runtime: {e}"))?,
         );
 
-        let bind_addr = format!("0.0.0.0:{bind_port}");
-        let listener = runtime
-            .block_on(tokio::net::TcpListener::bind(&bind_addr))
-            .map_err(|e| format!("Failed to bind mobile host on {bind_addr}: {e}"))?;
+        let listener = runtime.block_on(bind_wss_listener(bind_port))?;
         let port = listener
             .local_addr()
             .map_err(|e| format!("Failed to inspect mobile host local_addr: {e}"))?
@@ -703,6 +702,25 @@ impl<B: MobileInputBackend + 'static> MobileHostHandle<B> {
 impl<B: MobileInputBackend + 'static> Drop for MobileHostHandle<B> {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+async fn bind_wss_listener(preferred_port: u16) -> Result<tokio::net::TcpListener, String> {
+    let bind_addr = format!("0.0.0.0:{preferred_port}");
+    match tokio::net::TcpListener::bind(&bind_addr).await {
+        Ok(listener) => Ok(listener),
+        Err(err) if preferred_port != 0 => {
+            log::warn!(
+                target: "axonkey::mobile",
+                "Preferred mobile WSS port {preferred_port} unavailable ({err}); falling back to ephemeral port"
+            );
+            tokio::net::TcpListener::bind("0.0.0.0:0")
+                .await
+                .map_err(|fallback_err| {
+                    format!("Failed to bind mobile host fallback port: {fallback_err}")
+                })
+        }
+        Err(err) => Err(format!("Failed to bind mobile host on {bind_addr}: {err}")),
     }
 }
 
@@ -1500,5 +1518,26 @@ mod tests {
 
         host.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bind_wss_listener_prefers_stable_port_and_falls_back_when_occupied() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let probe = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
+            let occupied_port = probe.local_addr().unwrap().port();
+
+            // Occupied preferred port falls back cleanly to a different ephemeral port.
+            let fallback = bind_wss_listener(occupied_port).await.unwrap();
+            let fallback_port = fallback.local_addr().unwrap().port();
+            assert_ne!(fallback_port, 0);
+            assert_ne!(fallback_port, occupied_port);
+            drop(fallback);
+
+            // Once released, the preferred port is bound directly.
+            drop(probe);
+            let stable = bind_wss_listener(occupied_port).await.unwrap();
+            assert_eq!(stable.local_addr().unwrap().port(), occupied_port);
+        });
     }
 }
