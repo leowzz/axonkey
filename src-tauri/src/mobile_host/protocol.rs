@@ -65,13 +65,14 @@ impl HostCapabilities {
         } else {
             "unknown"
         };
+        let desktop_supported = cfg!(any(windows, target_os = "macos"));
         Self {
-            relative_pointer: cfg!(windows),
-            absolute_pointer: cfg!(windows),
-            binary_pointer_v1: cfg!(windows),
-            binary_audio_v1: cfg!(windows),
-            text_commit: cfg!(any(windows, target_os = "macos")),
-            audio_pcm16: cfg!(windows),
+            relative_pointer: desktop_supported,
+            absolute_pointer: desktop_supported,
+            binary_pointer_v1: desktop_supported,
+            binary_audio_v1: desktop_supported,
+            text_commit: desktop_supported,
+            audio_pcm16: desktop_supported,
             udp_discovery_port: UDP_DISCOVERY_PORT,
             platform: platform.into(),
             host_version: HOST_APP_VERSION.into(),

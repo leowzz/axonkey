@@ -36,6 +36,7 @@ import { reportTencentEvent } from '../../telemetry'
 import { useForegroundApplications } from '../../useForegroundApplications'
 import { getPresetsForDevice, pickDefaultPreset } from '../bundledPresets.ts'
 import { KivoScreenEditor } from '../kivo-k18-lite/KivoScreenEditor'
+import { MobileAppDownloadCard } from '../axonkey-mobile/MobileAppDownloadCard'
 import { DeviceSettingsDrawer } from '../shared/DeviceSettingsDrawer'
 import { DeviceWorkspaceHeader } from '../shared/DeviceWorkspaceHeader'
 import { RemoteControl } from '../shared/RemoteControl'
@@ -1042,6 +1043,7 @@ export function InstanceWorkspace({
                     </div>
                   )}
                 </div>
+                {instance.kind === 'axonkeyMobile' && <MobileAppDownloadCard native={native} variant="compact" />}
                 <div className="managed-remove">
                   {confirmRemove ? (
                     <>

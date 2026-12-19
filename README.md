@@ -11,7 +11,7 @@
 [![React 18](https://img.shields.io/badge/React-18-61DAFB?style=flat&logo=react&logoColor=white)](./package.json)
 [![License: GPL-3.0-only](https://img.shields.io/badge/License-GPL--3.0--only-blue?style=flat)](./LICENSE)
 
-[**⬇ 下载 Axonkey（macOS / Windows）**](https://github.com/leowzz/axonkey/releases)
+[**⬇ 下载 Axonkey（macOS / Windows）**](https://github.com/leowzz/axonkey/releases) · [**⬇ 下载 Axonkey Mobile（Android 最新版）**](https://github.com/timeStarry/axonkey-mobile/releases/latest)
 
 ## 界面截图
 
@@ -68,6 +68,16 @@
 仅使用鼠标快捷操作时，直接从首页进入“系统鼠标”并配置操作。
 
 需要语音输入时，在输入法或录音应用中选择麦克风：macOS 选 `MiRemoteV 2ch`，Windows 选 `Quarbor Virtual Microphone`。
+
+### 手机端配套应用（Axonkey Mobile）
+
+配合开源 Android 客户端 [Axonkey Mobile](https://github.com/timeStarry/axonkey-mobile)，无需实体遥控器即可将手机变成 macOS / Windows 的无线遥控器、动态快捷面板、触控板／空中飞鼠与 16 kHz 虚拟麦克风（需与电脑处于同一局域网）。
+
+- **下载最新 APK**：前往 [Axonkey Mobile Latest Release](https://github.com/timeStarry/axonkey-mobile/releases/latest)，或用手机扫描下方二维码直接打开下载页；安装后在桌面端添加 **Axonkey Mobile** 设备并点击「配对」扫码连接。
+
+<p align="center">
+<a href="https://github.com/timeStarry/axonkey-mobile/releases/latest"><img src="./docs/images/axonkey-mobile-latest-qr.png" width="180" alt="扫码前往 Axonkey Mobile 最新 Release 下载 Android APK"></a>
+</p>
 
 详细步骤见 [使用指南](docs/USAGE.md)；无法打开应用、授权失败或按键无响应时，见 [常见问题](docs/TROUBLESHOOTING.md)。
 

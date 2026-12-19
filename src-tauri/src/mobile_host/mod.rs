@@ -372,6 +372,18 @@ impl<B: MobileInputBackend + 'static> MobileHostHandle<B> {
         crate::audio_service::AudioServiceStatus,
         crate::audio_service::AudioLevel,
     ) {
+        #[cfg(target_os = "macos")]
+        let (has_active, voice_active, received_data, fallback_level, mac_audio) = {
+            let guard = self.coordinator.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                guard.active_session_info().is_some(),
+                guard.is_voice_active(),
+                guard.has_received_audio(),
+                guard.audio_level(),
+                guard.mac_audio(),
+            )
+        };
+        #[cfg(not(target_os = "macos"))]
         let (has_active, voice_active, received_data, level) = {
             let guard = self.coordinator.lock().unwrap_or_else(|e| e.into_inner());
             (
@@ -381,32 +393,102 @@ impl<B: MobileInputBackend + 'static> MobileHostHandle<B> {
                 guard.audio_level(),
             )
         };
+
+        #[cfg(target_os = "macos")]
+        {
+            let (driver_installed, output_ready, error, event_version, mac_received, level) =
+                if let Some(audio) = mac_audio {
+                    let mac_status = audio.status();
+                    let ready = mac_status.driver_installed && mac_status.error.is_none();
+                    (
+                        mac_status.driver_installed,
+                        ready,
+                        mac_status.error,
+                        mac_status.event_version,
+                        mac_status.received_data,
+                        audio.level(),
+                    )
+                } else {
+                    (false, false, None, 0, false, fallback_level)
+                };
+            let status = crate::audio_service::AudioServiceStatus {
+                driver_installed,
+                state: if !driver_installed {
+                    "driverMissing".into()
+                } else if voice_active {
+                    "running".into()
+                } else if has_active {
+                    "ready".into()
+                } else {
+                    "idle".into()
+                },
+                bluetooth_connected: has_active,
+                forwarding: voice_active,
+                received_data: voice_active && (received_data || mac_received),
+                output_ready,
+                event_version,
+                error,
+            };
+            return (status, level);
+        }
+
         #[cfg(target_os = "windows")]
         let (driver_installed, output_ready, error) = {
             let snap = crate::windows_vmic::snapshot();
             let ready = snap.installed && !snap.microphone_driver_abnormal;
             (snap.installed, ready, snap.error)
         };
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         let (driver_installed, output_ready, error) = (false, false, None);
 
-        let status = crate::audio_service::AudioServiceStatus {
-            driver_installed,
-            state: if voice_active {
-                "running".into()
-            } else if has_active {
-                "ready".into()
-            } else {
-                "idle".into()
-            },
-            bluetooth_connected: has_active,
-            forwarding: voice_active,
-            received_data: voice_active || received_data,
-            output_ready,
-            event_version: 0,
-            error,
+        #[cfg(not(target_os = "macos"))]
+        {
+            let status = crate::audio_service::AudioServiceStatus {
+                driver_installed,
+                state: if voice_active {
+                    "running".into()
+                } else if has_active {
+                    "ready".into()
+                } else {
+                    "idle".into()
+                },
+                bluetooth_connected: has_active,
+                forwarding: voice_active,
+                received_data: voice_active || received_data,
+                output_ready,
+                event_version: 0,
+                error,
+            };
+            (status, level)
+        }
+    }
+
+    pub fn refresh_audio(&self) {
+        #[cfg(target_os = "macos")]
+        {
+            let mac_audio = self
+                .coordinator
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .mac_audio();
+            if let Some(audio) = mac_audio {
+                audio.refresh();
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn restart_audio_service(&self) -> Result<(), String> {
+        let mac_audio = self
+            .coordinator
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .mac_audio();
+        let Some(audio) = mac_audio else {
+            return Err("无法连接 macOS 音频服务".into());
         };
-        (status, level)
+        audio.set_enabled(true);
+        audio.restart()
     }
 
     /// Enriches `DeviceSnapshot.runtime` for `axonkeyMobile` instances with real WSS & voice status:
@@ -600,6 +682,17 @@ impl<B: MobileInputBackend + 'static> MobileHostHandle<B> {
         {
             let _ = tx.send(true);
         }
+        #[cfg(target_os = "macos")]
+        let mac_audio = {
+            let mut guard = self.coordinator.lock().unwrap_or_else(|e| e.into_inner());
+            guard.revoke_active_session("host_shutdown");
+            guard.mac_audio()
+        };
+        #[cfg(target_os = "macos")]
+        if let Some(audio) = mac_audio {
+            audio.set_enabled(false);
+        }
+        #[cfg(not(target_os = "macos"))]
         self.coordinator
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -889,7 +982,12 @@ mod tests {
                     deck_snapshot,
                     ..
                 } => {
-                    assert_eq!(capabilities.binary_pointer_v1, cfg!(windows));
+                    let desktop_supported = cfg!(any(windows, target_os = "macos"));
+                    assert_eq!(capabilities.relative_pointer, desktop_supported);
+                    assert_eq!(capabilities.absolute_pointer, desktop_supported);
+                    assert_eq!(capabilities.binary_pointer_v1, desktop_supported);
+                    assert_eq!(capabilities.binary_audio_v1, desktop_supported);
+                    assert_eq!(capabilities.audio_pcm16, desktop_supported);
                     assert_eq!(capabilities.udp_discovery_port, UDP_DISCOVERY_PORT);
                     assert_eq!(deck_snapshot.voice_binding_summary.as_deref(), Some("Alt"));
                     assert!(input_generation >= 1);

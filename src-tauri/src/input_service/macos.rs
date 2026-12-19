@@ -8,7 +8,7 @@ use std::{
     ffi::{c_void, CString},
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         Arc, Mutex, OnceLock, RwLock,
     },
     thread::{self, JoinHandle},
@@ -112,11 +112,23 @@ extern "C" {
     fn axonkey_macos_post_system_key(kind: i32, down: bool) -> bool;
     #[cfg(not(test))]
     fn axonkey_macos_post_wheel(vertical: i32, horizontal: i32) -> bool;
+    #[cfg(not(test))]
+    fn axonkey_macos_post_wheel_pixels(vertical: i32, horizontal: i32) -> bool;
+    #[cfg(not(test))]
+    fn axonkey_macos_post_mouse_button(button: i32, down: bool) -> bool;
     fn axonkey_macos_post_mouse_click(button: i32) -> bool;
     #[cfg(not(test))]
     fn axonkey_macos_post_mouse_move(dx: i32, dy: i32) -> bool;
     #[cfg(not(test))]
+    fn axonkey_macos_post_mouse_move_with_buttons(dx: i32, dy: i32, held_buttons: u32) -> bool;
+    #[cfg(not(test))]
     fn axonkey_macos_post_absolute_mouse_move(abs_x: u16, abs_y: u16) -> bool;
+    #[cfg(not(test))]
+    fn axonkey_macos_post_absolute_mouse_move_with_buttons(
+        abs_x: u16,
+        abs_y: u16,
+        held_buttons: u32,
+    ) -> bool;
     fn axonkey_macos_post_text(text: *const u16, length: usize) -> bool;
 }
 
@@ -1940,6 +1952,196 @@ thread_local! {
     static TEST_WHEELS: std::cell::RefCell<Vec<WheelDirection>> = const { std::cell::RefCell::new(Vec::new()) };
     static TEST_MOVES: std::cell::RefCell<Vec<(i32, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
     static TEST_ABSOLUTE_MOVES: std::cell::RefCell<Vec<(u16, u16)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static TEST_MOBILE_WHEEL_PIXELS: std::cell::RefCell<Vec<(i32, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static TEST_MOBILE_MOUSE_BUTTONS: std::cell::RefCell<Vec<(MouseButton, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+static MOBILE_HELD_MOUSE_BUTTONS: AtomicU32 = AtomicU32::new(0);
+
+fn mobile_mouse_button_mask(button: MouseButton) -> u32 {
+    match button {
+        MouseButton::Left => 1 << 0,
+        MouseButton::Right => 1 << 1,
+        MouseButton::Middle => 1 << 2,
+        MouseButton::Back | MouseButton::Forward => 0,
+    }
+}
+
+#[cfg(not(test))]
+fn mouse_button_code(button: MouseButton) -> i32 {
+    match button {
+        MouseButton::Left => 0,
+        MouseButton::Right => 1,
+        MouseButton::Middle => 2,
+        MouseButton::Back => 3,
+        MouseButton::Forward => 4,
+    }
+}
+
+pub(super) fn reset_mobile_mouse_buttons() {
+    MOBILE_HELD_MOUSE_BUTTONS.store(0, Ordering::Release);
+}
+
+pub(super) fn execute_single_mobile_behavior(behavior: &NativeBehavior) -> Result<(), String> {
+    if !behavior.enabled() {
+        return Ok(());
+    }
+    let needs_accessibility = matches!(
+        behavior,
+        NativeBehavior::Key { .. }
+            | NativeBehavior::Shortcut { .. }
+            | NativeBehavior::Mouse { .. }
+            | NativeBehavior::Wheel { .. }
+            | NativeBehavior::CursorMove { .. }
+            | NativeBehavior::TypeText { .. }
+            | NativeBehavior::Paste { .. }
+    );
+    if needs_accessibility && !managed_output_permitted() {
+        return Err("请在 macOS 系统设置中授予 Axonkey 辅助功能权限".into());
+    }
+    execute_single_behavior(
+        behavior,
+        DEFAULT_KEY_HOLD_MS,
+        super::profile_switch::DeviceId::Rc003,
+    );
+    Ok(())
+}
+
+pub(super) fn inject_relative_motion(dx: i32, dy: i32) -> Result<(), String> {
+    if !managed_output_permitted() {
+        return Err("请在 macOS 系统设置中授予 Axonkey 辅助功能权限".into());
+    }
+    #[cfg(test)]
+    {
+        TEST_MOVES.with(|events| events.borrow_mut().push((dx, dy)));
+        return Ok(());
+    }
+    #[cfg(not(test))]
+    {
+        let held = MOBILE_HELD_MOUSE_BUTTONS.load(Ordering::Acquire);
+        if unsafe { axonkey_macos_post_mouse_move_with_buttons(dx, dy, held) } {
+            Ok(())
+        } else {
+            Err(format!("相对光标移动注入失败 (dx={dx}, dy={dy})"))
+        }
+    }
+}
+
+pub(super) fn inject_absolute_pointer(u: f64, v: f64) -> Result<(), String> {
+    if !u.is_finite() || !v.is_finite() {
+        return Err("绝对坐标包含非有限浮点数".into());
+    }
+    if !managed_output_permitted() {
+        return Err("请在 macOS 系统设置中授予 Axonkey 辅助功能权限".into());
+    }
+    let abs_x = (u.clamp(0.0, 1.0) * 65535.0).round() as u16;
+    let abs_y = (v.clamp(0.0, 1.0) * 65535.0).round() as u16;
+    #[cfg(test)]
+    {
+        TEST_ABSOLUTE_MOVES.with(|events| events.borrow_mut().push((abs_x, abs_y)));
+        return Ok(());
+    }
+    #[cfg(not(test))]
+    {
+        let held = MOBILE_HELD_MOUSE_BUTTONS.load(Ordering::Acquire);
+        if unsafe { axonkey_macos_post_absolute_mouse_move_with_buttons(abs_x, abs_y, held) } {
+            Ok(())
+        } else {
+            Err(format!("绝对光标定位失败 (u={u:.3}, v={v:.3})"))
+        }
+    }
+}
+
+pub(super) fn inject_wheel_delta(delta: i32, horizontal: bool) -> Result<(), String> {
+    if delta == 0 {
+        return Ok(());
+    }
+    if !managed_output_permitted() {
+        return Err("请在 macOS 系统设置中授予 Axonkey 辅助功能权限".into());
+    }
+    // MobileInputController scales logical scroll deltas for Windows WHEEL_DELTA (120 per notch).
+    // Convert to smooth Quartz pixel scroll (~1/3 scale) and align horizontal sign (Quartz +axis2 = left).
+    let scaled = (f64::from(delta) / 3.0).round() as i32;
+    let px = if scaled == 0 { delta.signum() } else { scaled };
+    let (vertical, horiz) = if horizontal { (0, -px) } else { (px, 0) };
+    #[cfg(test)]
+    {
+        TEST_MOBILE_WHEEL_PIXELS.with(|events| events.borrow_mut().push((vertical, horiz)));
+        return Ok(());
+    }
+    #[cfg(not(test))]
+    {
+        if unsafe { axonkey_macos_post_wheel_pixels(vertical, horiz) } {
+            Ok(())
+        } else {
+            Err(format!(
+                "滚轮注入失败 (delta={delta}, horizontal={horizontal})"
+            ))
+        }
+    }
+}
+
+pub(super) fn inject_mouse_button_edge(button: MouseButton, down: bool) -> Result<(), String> {
+    if down && !managed_output_permitted() {
+        return Err("请在 macOS 系统设置中授予 Axonkey 辅助功能权限".into());
+    }
+    let mask = mobile_mouse_button_mask(button);
+    if mask != 0 {
+        if down {
+            MOBILE_HELD_MOUSE_BUTTONS.fetch_or(mask, Ordering::AcqRel);
+        } else {
+            MOBILE_HELD_MOUSE_BUTTONS.fetch_and(!mask, Ordering::AcqRel);
+        }
+    }
+    #[cfg(test)]
+    {
+        TEST_MOBILE_MOUSE_BUTTONS.with(|events| events.borrow_mut().push((button, down)));
+        return Ok(());
+    }
+    #[cfg(not(test))]
+    {
+        let code = mouse_button_code(button);
+        if unsafe { axonkey_macos_post_mouse_button(code, down) } {
+            Ok(())
+        } else {
+            Err(format!("鼠标按键注入失败 ({button:?}, down={down})"))
+        }
+    }
+}
+
+pub(super) fn inject_virtual_key_edge(key: &str, down: bool) -> Result<(), String> {
+    if down && !managed_output_permitted() {
+        return Err("请在 macOS 系统设置中授予 Axonkey 辅助功能权限".into());
+    }
+    let Some(keys) = parse_chord(key) else {
+        return Err(format!("不支持的按键: {key}"));
+    };
+    if down {
+        for mac_key in keys {
+            post_managed_held_key(mac_key, true);
+        }
+    } else {
+        for mac_key in keys.into_iter().rev() {
+            post_managed_held_key(mac_key, false);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(super) fn take_test_mobile_events() -> (
+    Vec<(i32, i32)>,
+    Vec<(u16, u16)>,
+    Vec<(i32, i32)>,
+    Vec<(MouseButton, bool)>,
+    Vec<(MacKey, bool, u64, bool)>,
+) {
+    let moves = TEST_MOVES.with(|e| std::mem::take(&mut *e.borrow_mut()));
+    let abs = TEST_ABSOLUTE_MOVES.with(|e| std::mem::take(&mut *e.borrow_mut()));
+    let wheels = TEST_MOBILE_WHEEL_PIXELS.with(|e| std::mem::take(&mut *e.borrow_mut()));
+    let buttons = TEST_MOBILE_MOUSE_BUTTONS.with(|e| std::mem::take(&mut *e.borrow_mut()));
+    let keys = std::mem::take(&mut *lock_or_recover(&TEST_POSTED_KEYS));
+    (moves, abs, wheels, buttons, keys)
 }
 
 #[cfg(test)]

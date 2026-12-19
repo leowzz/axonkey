@@ -4,35 +4,42 @@ use super::{
 };
 use std::collections::HashMap;
 use std::sync::Mutex;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use std::sync::{mpsc, OnceLock};
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use std::time::{Duration, Instant};
 
 const MAX_PRESS_ID_BYTES: usize = 128;
 const MAX_MOTION_DELTA: f64 = 4096.0;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 const MAX_DELAY_MS: u64 = 10_000;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 const MAX_SCHEDULED_DELAYS: usize = 64;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 struct DelayedSequence {
     wake_at: Instant,
     remaining: Vec<NativeBehavior>,
     index: usize,
 }
 
-#[cfg(windows)]
-fn execute_single_windows_behavior(behavior: &NativeBehavior) -> Result<(), String> {
-    #[cfg(not(test))]
-    if super::mobile_quarbor::try_execute_behavior(behavior) {
-        return Ok(());
+#[cfg(any(windows, target_os = "macos"))]
+fn execute_single_platform_behavior(behavior: &NativeBehavior) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        #[cfg(not(test))]
+        if super::mobile_quarbor::try_execute_behavior(behavior) {
+            return Ok(());
+        }
+        return super::windows::try_execute_mouse_behavior(behavior, 0);
     }
-    super::windows::try_execute_mouse_behavior(behavior, 0)
+    #[cfg(target_os = "macos")]
+    {
+        return super::macos::execute_single_mobile_behavior(behavior);
+    }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn delay_scheduler() -> &'static mpsc::SyncSender<DelayedSequence> {
     static SCHEDULER: OnceLock<mpsc::SyncSender<DelayedSequence>> = OnceLock::new();
     SCHEDULER.get_or_init(|| {
@@ -85,7 +92,7 @@ fn delay_scheduler() -> &'static mpsc::SyncSender<DelayedSequence> {
     })
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn run_delayed_sequence(seq: &mut DelayedSequence) -> Option<Instant> {
     while seq.index < seq.remaining.len() {
         let behavior = &seq.remaining[seq.index];
@@ -104,7 +111,7 @@ fn run_delayed_sequence(seq: &mut DelayedSequence) -> Option<Instant> {
             }
             continue;
         }
-        if let Err(err) = execute_single_windows_behavior(behavior) {
+        if let Err(err) = execute_single_platform_behavior(behavior) {
             log::warn!(
                 target: "axonkey::mobile",
                 "Mobile delayed behavior failed: {err}"
@@ -137,7 +144,7 @@ pub struct SystemMobileBackend;
 
 impl MobileInputBackend for SystemMobileBackend {
     fn execute_behaviors(&self, behaviors: &[NativeBehavior]) -> Result<(), String> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         {
             for (index, behavior) in behaviors.iter().enumerate() {
                 if !behavior.enabled() {
@@ -160,15 +167,10 @@ impl MobileInputBackend for SystemMobileBackend {
                         }
                     }
                     _ => {
-                        execute_single_windows_behavior(behavior)?;
+                        execute_single_platform_behavior(behavior)?;
                     }
                 }
             }
-            return Ok(());
-        }
-        #[cfg(target_os = "macos")]
-        {
-            super::macos::execute_behaviors(behaviors);
             return Ok(());
         }
         #[cfg(not(any(windows, target_os = "macos")))]
@@ -187,7 +189,11 @@ impl MobileInputBackend for SystemMobileBackend {
             }
             return super::windows::inject_relative_motion(dx, dy);
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            return super::macos::inject_relative_motion(dx, dy);
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             let _ = (dx, dy);
             Err("当前平台暂不支持相对触控板移动".into())
@@ -199,7 +205,11 @@ impl MobileInputBackend for SystemMobileBackend {
         {
             return super::windows::inject_absolute_virtual_desk(u, v);
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            return super::macos::inject_absolute_pointer(u, v);
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             let _ = (u, v);
             Err("当前平台暂不支持绝对光标映射".into())
@@ -211,7 +221,11 @@ impl MobileInputBackend for SystemMobileBackend {
         {
             return super::windows::inject_wheel_delta(delta, horizontal);
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            return super::macos::inject_wheel_delta(delta, horizontal);
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             let _ = (delta, horizontal);
             Err("当前平台暂不支持相对滚轮注入".into())
@@ -227,7 +241,11 @@ impl MobileInputBackend for SystemMobileBackend {
             }
             return super::windows::inject_mouse_button_edge(button, down);
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            return super::macos::inject_mouse_button_edge(button, down);
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             let _ = (button, down);
             Err("当前平台暂不支持显式鼠标按键边沿".into())
@@ -243,7 +261,11 @@ impl MobileInputBackend for SystemMobileBackend {
             }
             return super::windows::inject_virtual_key_edge(key, down);
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            return super::macos::inject_virtual_key_edge(key, down);
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             let _ = (key, down);
             Err("当前平台暂不支持显式键盘边沿".into())
@@ -483,7 +505,11 @@ impl<B: MobileInputBackend> MobileInputController<B> {
         if all_idle {
             super::mobile_quarbor::reset_all_inputs();
         }
-        #[cfg(not(all(windows, not(test))))]
+        #[cfg(target_os = "macos")]
+        if all_idle {
+            super::macos::reset_mobile_mouse_buttons();
+        }
+        #[cfg(not(any(all(windows, not(test)), target_os = "macos")))]
         let _ = all_idle;
         match first_err {
             Some(err) => Err(err),
@@ -639,6 +665,37 @@ mod tests {
             *controller.backend.wheels.lock().unwrap(),
             vec![(-4096, false), (4096, true)]
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_system_backend_supports_pointer_wheel_buttons_and_key_edges() {
+        super::super::macos::clear_managed_held_keys_for_test();
+        let _ = super::super::macos::take_test_mobile_events();
+
+        let controller = MobileInputController::default();
+        controller.pointer_motion("s1", 12.0, -8.0, 1.0).unwrap();
+        controller.pointer_absolute("s1", 0.5, 0.25).unwrap();
+        controller.pointer_scroll("s1", 10.0, 10.0, 1.0).unwrap();
+        controller
+            .pointer_button("s1", "btn:l", MouseButton::Left, true)
+            .unwrap();
+        controller
+            .hold_keys("s1", "voice:1", vec!["Alt".into()], true)
+            .unwrap();
+        controller.revoke_session("s1").unwrap();
+
+        let (moves, abs, wheels, buttons, keys) = super::super::macos::take_test_mobile_events();
+        assert_eq!(moves, vec![(12, -8)]);
+        assert_eq!(abs, vec![(32768, 16384)]);
+        assert_eq!(wheels, vec![(40, 0), (0, -40)]);
+        assert_eq!(
+            buttons,
+            vec![(MouseButton::Left, true), (MouseButton::Left, false)]
+        );
+        assert_eq!(keys.len(), 2);
+        assert!(keys[0].1);
+        assert!(!keys[1].1);
     }
 
     #[cfg(windows)]

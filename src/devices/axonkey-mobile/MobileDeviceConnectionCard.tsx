@@ -23,12 +23,13 @@ import { openExternalUrl } from '../../openExternalUrl'
 import { setDynamicSupportPackageOverride } from '../integration/model'
 import type { DeviceController } from '../integration/useDeviceInstances'
 import { buildDynamicMobileSupportPackage, type DeckSnapshot } from './dynamicSvg'
+import { MOBILE_LATEST_RELEASE_URL, MobileAppDownloadCard } from './MobileAppDownloadCard'
 import { applyPresetPayloadToDeviceController, type MobilePresetAppliedPayload } from './presetSync'
 import './MobileDeviceConnectionCard.css'
 
 const UDP_DISCOVERY_PORT = 49671
 const DESKTOP_RELEASES_URL = 'https://github.com/leowzz/axonkey/releases'
-const MOBILE_RELEASES_URL = 'https://github.com/timeStarry/axonkey-mobile/releases'
+const MOBILE_RELEASES_URL = MOBILE_LATEST_RELEASE_URL
 const DISMISSED_COMPAT_STORAGE_KEY = 'axonkey.mobile.dismissedVersionNotices.v1'
 
 type VersionCompatibilityNotice = {
@@ -518,6 +519,8 @@ export function MobileDeviceConnectionCard({ native, instanceId, controller }: M
                     </button>
                   )}
                 </div>
+
+                <MobileAppDownloadCard native={native} variant="compact" />
 
                 {peers.length > 0 && (
                   <div className="mobile-pair-peers" aria-label="已配对手机">

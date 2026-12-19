@@ -139,6 +139,8 @@ pub struct MobileCoordinator<B: MobileInputBackend> {
     legacy_audio_active: bool,
     #[cfg(windows)]
     audio_source: crate::windows_vmic::AudioSource,
+    #[cfg(target_os = "macos")]
+    mac_audio: Option<Arc<crate::devices::xiaomi_remote::voice::AudioService>>,
     #[cfg(any(target_os = "windows", target_os = "macos", test))]
     audio_diagnostics: crate::audio_service::diagnostics::AudioDiagnostics,
     received_audio_packets: bool,
@@ -162,6 +164,12 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
     ) -> Self {
         #[cfg(windows)]
         let audio_source = crate::windows_vmic::source();
+        #[cfg(all(target_os = "macos", not(test)))]
+        let mac_audio = Some(Arc::new(
+            crate::devices::xiaomi_remote::voice::AudioService::start_a15(),
+        ));
+        #[cfg(all(target_os = "macos", test))]
+        let mac_audio = None;
         Self {
             host_id,
             host_name,
@@ -184,6 +192,8 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
             legacy_audio_active: false,
             #[cfg(windows)]
             audio_source,
+            #[cfg(target_os = "macos")]
+            mac_audio,
             #[cfg(any(target_os = "windows", target_os = "macos", test))]
             audio_diagnostics: crate::audio_service::diagnostics::AudioDiagnostics::default(),
             received_audio_packets: false,
@@ -275,10 +285,28 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
         self.audio_gain_db = clamped;
         #[cfg(windows)]
         self.audio_source.set_gain_db(clamped);
+        #[cfg(target_os = "macos")]
+        if let Some(audio) = &self.mac_audio {
+            let _ = audio.set_gain_db(clamped);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn mac_audio(&self) -> Option<Arc<crate::devices::xiaomi_remote::voice::AudioService>> {
+        self.mac_audio.as_ref().map(Arc::clone)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn audio_gain_db(&self) -> i16 {
+        self.audio_gain_db
     }
 
     #[cfg(any(target_os = "windows", target_os = "macos", test))]
     pub fn audio_level(&self) -> crate::audio_service::AudioLevel {
+        #[cfg(target_os = "macos")]
+        if let Some(audio) = &self.mac_audio {
+            return audio.level();
+        }
         self.audio_diagnostics.level()
     }
 
@@ -322,6 +350,7 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
             return false;
         }
         self.active_voice = None;
+        self.received_audio_packets = false;
         let press_id = format!("voice:{stream_id}");
         let _ = self
             .input
@@ -360,6 +389,7 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
 
     fn cancel_voice_internal(&mut self) {
         let mut ui_changed = false;
+        let has_active = self.active.is_some();
         if let Some(voice) = self.active_voice.take() {
             let press_id = format!("voice:{}", voice.stream_id);
             let _ = self
@@ -367,14 +397,25 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                 .hold_keys(&voice.session_id, &press_id, Vec::new(), false);
             #[cfg(windows)]
             self.audio_source.clear();
+            #[cfg(target_os = "macos")]
+            if let Some(audio) = &self.mac_audio {
+                audio.set_a15_input_state(has_active, false);
+            }
             ui_changed |= self.ui_presses.remove(&press_id).is_some();
         }
         if self.legacy_audio_active {
             self.legacy_audio_active = false;
             #[cfg(windows)]
             self.audio_source.clear();
+            #[cfg(target_os = "macos")]
+            if let Some(audio) = &self.mac_audio {
+                audio.set_a15_input_state(has_active, false);
+            }
             ui_changed |= self.ui_presses.remove("legacy:audio").is_some();
         }
+        #[cfg(not(target_os = "macos"))]
+        let _ = has_active;
+        self.received_audio_packets = false;
         if ui_changed {
             self.emit_ui_presses();
         }
@@ -476,6 +517,10 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
             self.audio_gain_db = clamped_gain;
             #[cfg(windows)]
             self.audio_source.set_gain_db(clamped_gain);
+            #[cfg(target_os = "macos")]
+            if let Some(audio) = &self.mac_audio {
+                let _ = audio.set_gain_db(clamped_gain);
+            }
         }
         if self.context.profile_name != profile_name {
             self.context.profile_name = profile_name;
@@ -753,6 +798,12 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
         };
         let lease_id = session.issue_lease(now);
         self.active = Some(session);
+        #[cfg(target_os = "macos")]
+        if let Some(audio) = &self.mac_audio {
+            audio.set_enabled(true);
+            let _ = audio.set_gain_db(self.audio_gain_db);
+            audio.set_a15_input_state(true, false);
+        }
 
         let ready = ServerMessage::ServerReady {
             session_id: session_id.clone(),
@@ -821,6 +872,10 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
         let Some(mut old) = self.active.take() else {
             return;
         };
+        #[cfg(target_os = "macos")]
+        if let Some(audio) = &self.mac_audio {
+            audio.set_a15_input_state(false, false);
+        }
         old.phase = SessionPhase::Revoking;
         if let Err(err) = self.input.revoke_session(&old.session_id) {
             log::warn!(
@@ -944,7 +999,7 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
             skip
         };
 
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         {
             let slice = &frame.pcm_le_bytes[skip_samples * 2..];
             if !slice.is_empty() {
@@ -954,10 +1009,15 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                     .collect();
                 self.received_audio_packets = true;
                 self.record_diagnostics_pcm(&samples);
+                #[cfg(windows)]
                 self.audio_source.push_pcm(&samples);
+                #[cfg(target_os = "macos")]
+                if let Some(audio) = &self.mac_audio {
+                    audio.push_a15_pcm(&samples);
+                }
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         let _ = skip_samples;
         true
     }
@@ -983,7 +1043,7 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
             return false;
         }
         session.last_alive_at = now;
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         {
             let samples: Vec<i16> = raw_pcm
                 .chunks_exact(2)
@@ -991,7 +1051,12 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                 .collect();
             self.received_audio_packets = true;
             self.record_diagnostics_pcm(&samples);
+            #[cfg(windows)]
             self.audio_source.push_pcm(&samples);
+            #[cfg(target_os = "macos")]
+            if let Some(audio) = &self.mac_audio {
+                audio.push_a15_pcm(&samples);
+            }
         }
         true
     }
@@ -1118,6 +1183,12 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                     self.audio_source.prepare_stream();
                     self.audio_source.set_gain_db(self.audio_gain_db);
                 }
+                #[cfg(target_os = "macos")]
+                if let Some(audio) = &self.mac_audio {
+                    audio.set_enabled(true);
+                    let _ = audio.set_gain_db(self.audio_gain_db);
+                    audio.set_a15_input_state(true, true);
+                }
                 #[cfg(any(target_os = "windows", target_os = "macos", test))]
                 self.audio_diagnostics.control(0x04);
 
@@ -1127,6 +1198,10 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                     if let Err(e) = self.input.hold_keys(&session_id, &press_id, keys, true) {
                         #[cfg(windows)]
                         self.audio_source.clear();
+                        #[cfg(target_os = "macos")]
+                        if let Some(audio) = &self.mac_audio {
+                            audio.set_a15_input_state(true, false);
+                        }
                         return SessionOutcome {
                             reply: Some(cmd_err(request_id, "injection_failed", &e)),
                             ..outcome
@@ -1193,6 +1268,10 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                 voice.final_sample_exclusive = Some(final_sample_exclusive);
                 #[cfg(windows)]
                 self.audio_source.mark_eof();
+                #[cfg(target_os = "macos")]
+                if let Some(audio) = &self.mac_audio {
+                    audio.set_a15_input_state(true, false);
+                }
                 outcome.voice_drain = Some((session_id, stream_id));
                 Some(cmd_ok(request_id))
             }
@@ -1235,6 +1314,12 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                         self.audio_source.prepare_stream();
                         self.audio_source.set_gain_db(self.audio_gain_db);
                     }
+                    #[cfg(target_os = "macos")]
+                    if let Some(audio) = &self.mac_audio {
+                        audio.set_enabled(true);
+                        let _ = audio.set_gain_db(self.audio_gain_db);
+                        audio.set_a15_input_state(true, true);
+                    }
                     self.legacy_audio_active = true;
                     self.ui_presses
                         .insert("legacy:audio".into(), VOICE_KEY_ID.to_owned());
@@ -1250,8 +1335,13 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                     && self.legacy_audio_active
                 {
                     self.legacy_audio_active = false;
+                    self.received_audio_packets = false;
                     #[cfg(windows)]
                     self.audio_source.clear();
+                    #[cfg(target_os = "macos")]
+                    if let Some(audio) = &self.mac_audio {
+                        audio.set_a15_input_state(true, false);
+                    }
                     if self.ui_presses.remove("legacy:audio").is_some() {
                         self.emit_ui_presses();
                     }
@@ -1567,30 +1657,46 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                 }
                 match gesture {
                     SystemTouchpadGesture::ThreeFingerUp => {
+                        #[cfg(target_os = "macos")]
+                        let keys = vec!["Ctrl".into(), "Up".into()];
+                        #[cfg(not(target_os = "macos"))]
+                        let keys = vec!["Win".into(), "Tab".into()];
                         let actions = [NativeBehavior::Shortcut {
                             enabled: true,
-                            keys: vec!["Win".into(), "Tab".into()],
+                            keys,
                         }];
                         let _ = self.input.execute_behaviors(&actions);
                     }
                     SystemTouchpadGesture::ThreeFingerDown => {
+                        #[cfg(target_os = "macos")]
+                        let keys = vec!["Ctrl".into(), "Down".into()];
+                        #[cfg(not(target_os = "macos"))]
+                        let keys = vec!["Win".into(), "D".into()];
                         let actions = [NativeBehavior::Shortcut {
                             enabled: true,
-                            keys: vec!["Win".into(), "D".into()],
+                            keys,
                         }];
                         let _ = self.input.execute_behaviors(&actions);
                     }
                     SystemTouchpadGesture::ThreeFingerLeft => {
+                        #[cfg(target_os = "macos")]
+                        let keys = vec!["Ctrl".into(), "Right".into()];
+                        #[cfg(not(target_os = "macos"))]
+                        let keys = vec!["Ctrl".into(), "Win".into(), "Right".into()];
                         let actions = [NativeBehavior::Shortcut {
                             enabled: true,
-                            keys: vec!["Ctrl".into(), "Win".into(), "Right".into()],
+                            keys,
                         }];
                         let _ = self.input.execute_behaviors(&actions);
                     }
                     SystemTouchpadGesture::ThreeFingerRight => {
+                        #[cfg(target_os = "macos")]
+                        let keys = vec!["Ctrl".into(), "Left".into()];
+                        #[cfg(not(target_os = "macos"))]
+                        let keys = vec!["Ctrl".into(), "Win".into(), "Left".into()];
                         let actions = [NativeBehavior::Shortcut {
                             enabled: true,
-                            keys: vec!["Ctrl".into(), "Win".into(), "Left".into()],
+                            keys,
                         }];
                         let _ = self.input.execute_behaviors(&actions);
                     }
@@ -1813,7 +1919,50 @@ pub async fn drain_voice_stream<B: MobileInputBackend + 'static>(
             audio_source.clear();
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let mac_audio = {
+            let guard = coordinator.lock().unwrap_or_else(|e| e.into_inner());
+            if !guard.is_voice_draining(&session_id, stream_id) {
+                return;
+            }
+            guard.mac_audio()
+        };
+
+        if let Some(audio) = mac_audio {
+            let mut drained = audio.is_drained();
+            while !drained && Instant::now() < deadline {
+                let sleep_dur = Duration::from_millis(VOICE_DRAIN_POLL_MS)
+                    .min(deadline.saturating_duration_since(Instant::now()));
+                if sleep_dur.is_zero() {
+                    break;
+                }
+                tokio::time::sleep(sleep_dur).await;
+                let still_draining = coordinator
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_voice_draining(&session_id, stream_id);
+                if !still_draining {
+                    return;
+                }
+                drained = audio.is_drained();
+            }
+            if drained {
+                let margin = Duration::from_millis(VOICE_DOWNSTREAM_MARGIN_MS)
+                    .min(deadline.saturating_duration_since(Instant::now()));
+                if !margin.is_zero() {
+                    tokio::time::sleep(margin).await;
+                }
+            }
+        } else {
+            let margin = Duration::from_millis(VOICE_DOWNSTREAM_MARGIN_MS)
+                .min(deadline.saturating_duration_since(Instant::now()));
+            if !margin.is_zero() {
+                tokio::time::sleep(margin).await;
+            }
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let margin = Duration::from_millis(VOICE_DOWNSTREAM_MARGIN_MS)
             .min(deadline.saturating_duration_since(Instant::now()));
@@ -2507,8 +2656,16 @@ mod tests {
             t0 + Duration::from_millis(900),
         );
 
-        assert_eq!(
-            *events.lock().unwrap(),
+        let expected = if cfg!(target_os = "macos") {
+            vec![
+                "shortcut:Ctrl+Up",
+                "shortcut:Ctrl+Down",
+                "shortcut:Ctrl+Right",
+                "shortcut:Ctrl+Left",
+                "btn:Middle:true",
+                "btn:Middle:false",
+            ]
+        } else {
             vec![
                 "shortcut:Win+Tab",
                 "shortcut:Win+D",
@@ -2517,7 +2674,8 @@ mod tests {
                 "btn:Middle:true",
                 "btn:Middle:false",
             ]
-        );
+        };
+        assert_eq!(*events.lock().unwrap(), expected);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2740,6 +2898,111 @@ mod tests {
         }
 
         super::super::discovery::clear_host_gate("host-sec");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn aka1_voice_audio_updates_diagnostics_and_resets_received_flag_on_drain() {
+        let dir = std::env::temp_dir().join(format!("axonkey-audio-sess-{}", Uuid::new_v4()));
+        let pairing = PairingStore::load(dir.join("peers.json")).unwrap();
+        let deck = DeckStore::load(dir.join("mobile-deck.json")).unwrap();
+        let input = Arc::new(MobileInputController::new(MockBackend::default()));
+        let mut coord = MobileCoordinator::new(
+            "host-audio".into(),
+            "Mac".into(),
+            "CA".into(),
+            pairing,
+            deck,
+            input,
+        );
+
+        let offer = coord.create_pairing_offer(vec!["127.0.0.1:44444".into()]);
+        let (peer_id, peer_token) = match coord.handle_pair_request(&offer.pair_token, "Phone") {
+            ServerMessage::PairResult {
+                ok: true,
+                peer_id: Some(id),
+                peer_token: Some(tok),
+                ..
+            } => (id, tok),
+            other => panic!("pair failed: {other:?}"),
+        };
+        let t0 = Instant::now();
+        let (tx, _rx) = mpsc::channel(8);
+        let (sid, ready) = coord
+            .claim_control(&peer_id, &peer_token, "Phone", tx, t0)
+            .unwrap();
+        let (epoch, gen, lease) = match ready {
+            ServerMessage::ServerReady {
+                input_epoch,
+                input_generation,
+                lease_id,
+                ..
+            } => (input_epoch, input_generation, lease_id),
+            other => panic!("expected ServerReady, got {other:?}"),
+        };
+
+        assert!(!coord.has_received_audio());
+        let begin_reply = coord.handle_session_message(
+            &sid,
+            ClientMessage::VoiceBegin {
+                session_id: sid.clone(),
+                input_epoch: epoch,
+                input_generation: gen,
+                seq: 1,
+                lease_id: lease,
+                request_id: "vb1".into(),
+                stream_id: 7,
+            },
+            t0,
+        );
+        assert!(matches!(
+            begin_reply,
+            Some(ServerMessage::CommandResult { ok: true, .. })
+        ));
+
+        let samples: Vec<i16> = (0..320)
+            .map(|i| if i % 2 == 0 { 12000 } else { -12000 })
+            .collect();
+        let raw_pcm: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        // AudioDiagnostics skips the first 200ms (3200 samples) to ignore key-click noise.
+        for frame_idx in 0..12_u64 {
+            let accepted = coord.handle_binary_audio(
+                &sid,
+                Aka1AudioFrame {
+                    format: 1,
+                    flags: 0,
+                    input_generation: gen,
+                    stream_id: 7,
+                    first_sample_index: frame_idx * 320,
+                    pcm_le_bytes: &raw_pcm,
+                },
+                t0 + Duration::from_millis(20 * (frame_idx + 1)),
+            );
+            assert!(accepted);
+        }
+        assert!(coord.has_received_audio());
+        assert!(coord.audio_level().peak > 0.2);
+
+        let outcome = coord.handle_session_message_with_effects(
+            &sid,
+            ClientMessage::VoiceEnd {
+                session_id: sid.clone(),
+                input_epoch: epoch,
+                input_generation: gen,
+                seq: 2,
+                request_id: "ve1".into(),
+                stream_id: 7,
+                final_sample_exclusive: 12 * 320,
+            },
+            t0 + Duration::from_millis(260),
+        );
+        assert_eq!(outcome.voice_drain, Some((sid.clone(), 7)));
+        assert!(coord.complete_voice_drain(&sid, 7));
+        assert!(!coord.is_voice_active());
+        assert!(!coord.has_received_audio());
+
+        super::super::discovery::clear_host_gate("host-audio");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

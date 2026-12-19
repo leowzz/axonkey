@@ -92,6 +92,7 @@ pub(crate) fn probe_audio_state(
 ) -> AudioServiceStatus {
     if is_axonkey_mobile_instance(&app, instance_id.as_deref()) {
         if let Some(mobile_host) = app.try_state::<mobile_host::MobileHostHandle>() {
+            mobile_host.refresh_audio();
             return mobile_host.audio_status_and_level().0;
         }
     }
@@ -106,6 +107,15 @@ pub(crate) async fn restart_audio_service(
 ) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
+        if is_axonkey_mobile_instance(&app, instance_id.as_deref()) {
+            return tauri::async_runtime::spawn_blocking(move || {
+                app.try_state::<mobile_host::MobileHostHandle>()
+                    .ok_or_else(|| "手机连接服务尚未启动".to_string())?
+                    .restart_audio_service()
+            })
+            .await
+            .map_err(|error| format!("音频重启失败：{error}"))?;
+        }
         tauri::async_runtime::spawn_blocking(move || {
             app.state::<AudioServiceManager>()
                 .restart(instance_id.as_deref())

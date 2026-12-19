@@ -67,6 +67,8 @@ pub async fn run_wss_server<B: MobileInputBackend + 'static>(
     let mut tick_interval = tokio::time::interval(Duration::from_millis(DEFAULT_TICK_INTERVAL_MS));
     let mut last_fg_gen: u64 = 0;
     let mut last_synced_sig: Option<(String, u64, String, i16)> = None;
+    #[cfg(target_os = "macos")]
+    let mut last_mac_audio_enabled: Option<bool> = None;
     let host_id = coordinator
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -154,6 +156,12 @@ pub async fn run_wss_server<B: MobileInputBackend + 'static>(
                     }
                 }
 
+                #[cfg(target_os = "macos")]
+                let mut pending_mac_audio_toggle: Option<(
+                    Arc<crate::devices::xiaomi_remote::voice::AudioService>,
+                    bool,
+                    i16,
+                )> = None;
                 if let Ok(mut guard) = coordinator.lock() {
                     if fg.generation != last_fg_gen {
                         last_fg_gen = fg.generation;
@@ -176,8 +184,25 @@ pub async fn run_wss_server<B: MobileInputBackend + 'static>(
                             mobile_enabled,
                             guard.active_pairing_expiry(),
                         );
+                        #[cfg(target_os = "macos")]
+                        {
+                            let want_audio =
+                                mobile_enabled || guard.active_session_info().is_some();
+                            if last_mac_audio_enabled != Some(want_audio) {
+                                last_mac_audio_enabled = Some(want_audio);
+                                if let Some(audio) = guard.mac_audio() {
+                                    pending_mac_audio_toggle =
+                                        Some((audio, want_audio, guard.audio_gain_db()));
+                                }
+                            }
+                        }
                     }
                     guard.tick(Instant::now());
+                }
+                #[cfg(target_os = "macos")]
+                if let Some((audio, want_audio, gain_db)) = pending_mac_audio_toggle {
+                    audio.set_enabled(want_audio);
+                    let _ = audio.set_gain_db(gain_db);
                 }
             }
             accepted = listener.accept() => {

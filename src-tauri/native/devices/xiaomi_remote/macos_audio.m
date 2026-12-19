@@ -278,6 +278,7 @@ static NSData *AKParseBluetoothAddress(NSString *address) {
 - (BOOL)requestRSSI;
 - (void)readMonitor:(AKMonitorSnapshot *)snapshot;
 - (BOOL)isForwarding;
+- (BOOL)isDrained;
 - (NSString *)currentError;
 - (void)setGainDecibels:(float)decibels;
 - (BOOL)setStretchCompensation:(BOOL)enabled;
@@ -460,6 +461,12 @@ static NSData *AKParseBluetoothAddress(NSString *address) {
     @synchronized (self) {
         return _streaming && _engine.isRunning && _sourceNode != nil;
     }
+}
+
+- (BOOL)isDrained {
+    [self collectRenderedAudio];
+    return !_streaming && _pendingAudioBuffers == 0 &&
+           (_pcmStorage == nil || AKPCMQueueCount(&_pcmStorage->queue) == 0);
 }
 
 - (void)emitEvent:(int)event
@@ -1751,6 +1758,18 @@ bool axonkey_macos_audio_forwarding(void *rawBridge) {
         AKMacAudioBridge *bridge = (__bridge AKMacAudioBridge *)rawBridge;
         AKOnAudioQueueSync(^{ forwarding = [bridge isForwarding]; });
         return forwarding;
+    }
+}
+
+bool axonkey_macos_audio_is_drained(void *rawBridge) {
+    if (rawBridge == NULL) {
+        return true;
+    }
+    @autoreleasepool {
+        __block BOOL drained = YES;
+        AKMacAudioBridge *bridge = (__bridge AKMacAudioBridge *)rawBridge;
+        AKOnAudioQueueSync(^{ drained = [bridge isDrained]; });
+        return drained;
     }
 }
 

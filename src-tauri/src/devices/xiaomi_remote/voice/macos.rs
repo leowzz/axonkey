@@ -70,6 +70,7 @@ extern "C" {
         snapshot: *mut NativeMonitorSnapshot,
     ) -> bool;
     fn axonkey_macos_audio_forwarding(bridge: *mut c_void) -> bool;
+    fn axonkey_macos_audio_is_drained(bridge: *mut c_void) -> bool;
     fn axonkey_macos_audio_copy_error(
         bridge: *mut c_void,
         buffer: *mut c_char,
@@ -357,6 +358,11 @@ impl AudioService {
                 );
             }
         }
+    }
+
+    pub(crate) fn is_drained(&self) -> bool {
+        let bridge = self.shared.bridge.load(Ordering::Acquire);
+        bridge.is_null() || unsafe { axonkey_macos_audio_is_drained(bridge) }
     }
 
     pub(crate) fn set_a15_input_state(&self, connected: bool, recording: bool) {

@@ -1569,6 +1569,122 @@ bool axonkey_macos_post_wheel(int32_t vertical, int32_t horizontal) {
     return true;
 }
 
+bool axonkey_macos_post_wheel_pixels(int32_t vertical, int32_t horizontal) {
+    CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStatePrivate);
+    if (source == NULL) return false;
+    CGEventRef event = CGEventCreateScrollWheelEvent(source, kCGScrollEventUnitPixel, 2,
+                                                   vertical, horizontal);
+    CFRelease(source);
+    if (event == NULL) return false;
+    CGEventSetIntegerValueField(event, kCGEventSourceUserData, AXONKEY_SYNTHETIC_EVENT_MARKER);
+    CGEventPost(kCGHIDEventTap, event);
+    CFRelease(event);
+    return true;
+}
+
+static CGPoint axonkey_clamp_point_to_active_displays(CGPoint point) {
+    CGDirectDisplayID displays[16];
+    uint32_t count = 0;
+    if (CGGetDisplaysWithPoint(point, 16, displays, &count) == kCGErrorSuccess && count > 0) {
+        return point;
+    }
+    count = 0;
+    if (CGGetActiveDisplayList(16, displays, &count) != kCGErrorSuccess || count == 0) {
+        return point;
+    }
+    CGPoint best = point;
+    CGFloat best_dist_sq = CGFLOAT_MAX;
+    for (uint32_t i = 0; i < count; i++) {
+        CGRect bounds = CGDisplayBounds(displays[i]);
+        if (bounds.size.width <= 0.0 || bounds.size.height <= 0.0) continue;
+        CGFloat min_x = CGRectGetMinX(bounds);
+        CGFloat min_y = CGRectGetMinY(bounds);
+        CGFloat max_x = CGRectGetMaxX(bounds) - 1.0;
+        CGFloat max_y = CGRectGetMaxY(bounds) - 1.0;
+        CGFloat cx = fmin(fmax(point.x, min_x), max_x);
+        CGFloat cy = fmin(fmax(point.y, min_y), max_y);
+        CGFloat dx = point.x - cx;
+        CGFloat dy = point.y - cy;
+        CGFloat dist_sq = dx * dx + dy * dy;
+        if (dist_sq < best_dist_sq) {
+            best_dist_sq = dist_sq;
+            best = CGPointMake(cx, cy);
+        }
+    }
+    return best;
+}
+
+static void axonkey_mouse_move_type_for_buttons(
+    uint32_t held_buttons,
+    CGEventType *event_type,
+    CGMouseButton *mouse_button
+) {
+    if ((held_buttons & 1u) != 0) {
+        *event_type = kCGEventLeftMouseDragged;
+        *mouse_button = kCGMouseButtonLeft;
+    } else if ((held_buttons & 2u) != 0) {
+        *event_type = kCGEventRightMouseDragged;
+        *mouse_button = kCGMouseButtonRight;
+    } else if ((held_buttons & 4u) != 0) {
+        *event_type = kCGEventOtherMouseDragged;
+        *mouse_button = kCGMouseButtonCenter;
+    } else {
+        *event_type = kCGEventMouseMoved;
+        *mouse_button = kCGMouseButtonLeft;
+    }
+}
+
+bool axonkey_macos_post_mouse_button(int button, bool down) {
+    CGEventType event_type;
+    switch (button) {
+        case kCGMouseButtonLeft:
+            event_type = down ? kCGEventLeftMouseDown : kCGEventLeftMouseUp;
+            break;
+        case kCGMouseButtonRight:
+            event_type = down ? kCGEventRightMouseDown : kCGEventRightMouseUp;
+            break;
+        case kCGMouseButtonCenter:
+        case 3:
+        case 4:
+            event_type = down ? kCGEventOtherMouseDown : kCGEventOtherMouseUp;
+            break;
+        default: return false;
+    }
+    CGEventRef current = CGEventCreate(NULL);
+    if (current == NULL) return false;
+    CGPoint location = CGEventGetLocation(current);
+    CFRelease(current);
+
+    static CFAbsoluteTime last_down_time = 0;
+    static int last_down_button = -1;
+    static CGPoint last_down_location = {0, 0};
+    static int64_t click_state = 1;
+    if (down) {
+        CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+        CGFloat dist_x = fabs(location.x - last_down_location.x);
+        CGFloat dist_y = fabs(location.y - last_down_location.y);
+        if (button == last_down_button && (now - last_down_time) <= 0.5 && dist_x <= 5.0 && dist_y <= 5.0) {
+            click_state = click_state < 3 ? click_state + 1 : 1;
+        } else {
+            click_state = 1;
+        }
+        last_down_time = now;
+        last_down_button = button;
+        last_down_location = location;
+    }
+
+    CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStatePrivate);
+    if (source == NULL) return false;
+    CGEventRef event = CGEventCreateMouseEvent(source, event_type, location, (CGMouseButton)button);
+    CFRelease(source);
+    if (event == NULL) return false;
+    CGEventSetIntegerValueField(event, kCGMouseEventClickState, click_state);
+    CGEventSetIntegerValueField(event, kCGEventSourceUserData, AXONKEY_SYNTHETIC_EVENT_MARKER);
+    CGEventPost(kCGHIDEventTap, event);
+    CFRelease(event);
+    return true;
+}
+
 bool axonkey_macos_post_mouse_click(int button) {
     CGEventType down_type, up_type;
     switch (button) {
@@ -1613,16 +1729,20 @@ bool axonkey_macos_post_mouse_click(int button) {
     return true;
 }
 
-bool axonkey_macos_post_mouse_move(int32_t dx, int32_t dy) {
+bool axonkey_macos_post_mouse_move_with_buttons(int32_t dx, int32_t dy, uint32_t held_buttons) {
     CGEventRef current = CGEventCreate(NULL);
     if (current == NULL) return false;
     CGPoint location = CGEventGetLocation(current);
     CFRelease(current);
     location.x += (CGFloat)dx;
     location.y += (CGFloat)dy;
+    location = axonkey_clamp_point_to_active_displays(location);
+    CGEventType event_type = kCGEventMouseMoved;
+    CGMouseButton mouse_button = kCGMouseButtonLeft;
+    axonkey_mouse_move_type_for_buttons(held_buttons, &event_type, &mouse_button);
     CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStatePrivate);
     if (source == NULL) return false;
-    CGEventRef event = CGEventCreateMouseEvent(source, kCGEventMouseMoved, location, kCGMouseButtonLeft);
+    CGEventRef event = CGEventCreateMouseEvent(source, event_type, location, mouse_button);
     CFRelease(source);
     if (event == NULL) return false;
     CGEventSetIntegerValueField(event, kCGMouseEventDeltaX, dx);
@@ -1633,7 +1753,15 @@ bool axonkey_macos_post_mouse_move(int32_t dx, int32_t dy) {
     return true;
 }
 
-bool axonkey_macos_post_absolute_mouse_move(uint16_t abs_x, uint16_t abs_y) {
+bool axonkey_macos_post_mouse_move(int32_t dx, int32_t dy) {
+    return axonkey_macos_post_mouse_move_with_buttons(dx, dy, 0);
+}
+
+bool axonkey_macos_post_absolute_mouse_move_with_buttons(
+    uint16_t abs_x,
+    uint16_t abs_y,
+    uint32_t held_buttons
+) {
     CGRect bounds = CGDisplayBounds(CGMainDisplayID());
     if (bounds.size.width <= 0.0 || bounds.size.height <= 0.0) return false;
     CGFloat max_x = bounds.size.width > 1.0 ? bounds.size.width - 1.0 : 0.0;
@@ -1642,15 +1770,22 @@ bool axonkey_macos_post_absolute_mouse_move(uint16_t abs_x, uint16_t abs_y) {
         CGRectGetMinX(bounds) + ((CGFloat)abs_x / 65535.0) * max_x,
         CGRectGetMinY(bounds) + ((CGFloat)abs_y / 65535.0) * max_y
     );
+    CGEventType event_type = kCGEventMouseMoved;
+    CGMouseButton mouse_button = kCGMouseButtonLeft;
+    axonkey_mouse_move_type_for_buttons(held_buttons, &event_type, &mouse_button);
     CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStatePrivate);
     if (source == NULL) return false;
-    CGEventRef event = CGEventCreateMouseEvent(source, kCGEventMouseMoved, location, kCGMouseButtonLeft);
+    CGEventRef event = CGEventCreateMouseEvent(source, event_type, location, mouse_button);
     CFRelease(source);
     if (event == NULL) return false;
     CGEventSetIntegerValueField(event, kCGEventSourceUserData, AXONKEY_SYNTHETIC_EVENT_MARKER);
     CGEventPost(kCGHIDEventTap, event);
     CFRelease(event);
     return true;
+}
+
+bool axonkey_macos_post_absolute_mouse_move(uint16_t abs_x, uint16_t abs_y) {
+    return axonkey_macos_post_absolute_mouse_move_with_buttons(abs_x, abs_y, 0);
 }
 
 // Independent mouse capture: no HID device or remote capture session required.

@@ -18,6 +18,7 @@ import {
 } from '../../cloud/deviceModelCatalog'
 import { useDeviceModelCatalog } from '../../cloud/useDeviceModelCatalog'
 import { captureDeleteLocalDevice } from '../capture/model'
+import { MobileAppDownloadCard } from '../axonkey-mobile/MobileAppDownloadCard'
 import {
   getPresetsForDevice,
   materializePresetToProfile,
@@ -678,6 +679,7 @@ export function IntegrationDialog({
                         </div>
                       )}
                       {renderLocalCloudOverrideWarning(effectiveOverrides, native)}
+                      {effectivePackage.kind === 'axonkeyMobile' && <MobileAppDownloadCard native={native} />}
                       <ModelCatalogBody model={activeCatalogModel} loading={catalogLoading} native={native} />
                     </>
                   ) : (
@@ -822,6 +824,7 @@ export function IntegrationDialog({
                   )}
                 </div>
               )}
+              {kind === 'axonkeyMobile' && <MobileAppDownloadCard native={native} variant="compact" />}
               {device?.identityQuality === 'session' && (
                 <p className="integration-attention">此设备重新连接后需再次绑定。</p>
               )}

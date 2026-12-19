@@ -1,0 +1,98 @@
+.mobile-download-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-default, rgb(15 23 42 / 11%));
+  background: var(--surface-panel, #ffffff);
+  min-width: 0;
+}
+
+.mobile-download-card.is-compact {
+  gap: 12px;
+  padding: 10px 12px;
+  background: var(--surface-subtle, rgb(148 163 184 / 10%));
+}
+
+.mobile-download-qr {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 4px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid var(--border-hairline, rgb(15 23 42 / 8%));
+  line-height: 0;
+}
+
+.mobile-download-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
+.mobile-download-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-primary, #111318);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.mobile-download-card.is-compact .mobile-download-head {
+  font-size: 12.5px;
+}
+
+.mobile-download-head > svg {
+  flex-shrink: 0;
+  color: var(--accent, #2563eb);
+}
+
+.mobile-download-head > strong {
+  font-weight: 600;
+}
+
+.mobile-download-desc {
+  margin: 0;
+  color: var(--text-secondary, #4b5262);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.mobile-download-card.is-compact .mobile-download-desc {
+  font-size: 11.5px;
+}
+
+.mobile-download-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--accent-border, rgb(37 99 235 / 28%));
+  background: var(--accent-soft, rgb(37 99 235 / 9%));
+  color: var(--accent-text, #2563eb);
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.4;
+  text-decoration: none;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.mobile-download-link:hover {
+  background: var(--accent-soft-hover, rgb(37 99 235 / 14%));
+}
+
+.mobile-download-link:focus-visible {
+  outline: 2px solid var(--accent, #2563eb);
+  outline-offset: 2px;
+}
