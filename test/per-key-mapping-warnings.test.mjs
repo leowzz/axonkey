@@ -202,6 +202,7 @@ test('InstanceWorkspace isolates per-key warnings, renders valid steps safely, a
       '../shared/DeviceWorkspaceHeader': { DeviceWorkspaceHeader: () => null },
       '../shared/DeviceSettingsDrawer': { DeviceSettingsDrawer: () => null },
       '../kivo-k18-lite/KivoScreenEditor': { KivoScreenEditor: () => null },
+      '../axonkey-mobile/MobileAppDownloadCard': { MobileAppDownloadCard: () => null },
       './IntegrationControls': { DeviceBindingPicker: () => null },
       './model': require('../src/devices/integration/model.ts'),
       '../bundledPresets.ts': require('../src/devices/bundledPresets.ts'),

@@ -340,6 +340,7 @@ test('workspace edits the explicitly selected app while paused and does not foll
     '../shared/DeviceSettingsDrawer': { DeviceSettingsDrawer: nullComponent },
     '../shared/DeviceWorkspaceHeader': { DeviceWorkspaceHeader: props => React.createElement('header', null, props.profileControls) },
     '../kivo-k18-lite/KivoScreenEditor': { KivoScreenEditor: nullComponent },
+    '../axonkey-mobile/MobileAppDownloadCard': { MobileAppDownloadCard: nullComponent },
     './IntegrationControls': { DeviceBindingPicker: nullComponent },
     './model': require('../src/devices/integration/model.ts'),
     '../bundledPresets.ts': require('../src/devices/bundledPresets.ts'),
