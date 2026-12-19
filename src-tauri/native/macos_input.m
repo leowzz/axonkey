@@ -1729,14 +1729,21 @@ bool axonkey_macos_post_mouse_click(int button) {
     return true;
 }
 
-bool axonkey_macos_post_mouse_move_with_buttons(int32_t dx, int32_t dy, uint32_t held_buttons) {
+static bool axonkey_post_relative_mouse_move(
+    int32_t dx,
+    int32_t dy,
+    uint32_t held_buttons,
+    bool clamp_to_displays
+) {
     CGEventRef current = CGEventCreate(NULL);
     if (current == NULL) return false;
     CGPoint location = CGEventGetLocation(current);
     CFRelease(current);
     location.x += (CGFloat)dx;
     location.y += (CGFloat)dy;
-    location = axonkey_clamp_point_to_active_displays(location);
+    if (clamp_to_displays) {
+        location = axonkey_clamp_point_to_active_displays(location);
+    }
     CGEventType event_type = kCGEventMouseMoved;
     CGMouseButton mouse_button = kCGMouseButtonLeft;
     axonkey_mouse_move_type_for_buttons(held_buttons, &event_type, &mouse_button);
@@ -1753,8 +1760,12 @@ bool axonkey_macos_post_mouse_move_with_buttons(int32_t dx, int32_t dy, uint32_t
     return true;
 }
 
+bool axonkey_macos_post_mouse_move_with_buttons(int32_t dx, int32_t dy, uint32_t held_buttons) {
+    return axonkey_post_relative_mouse_move(dx, dy, held_buttons, true);
+}
+
 bool axonkey_macos_post_mouse_move(int32_t dx, int32_t dy) {
-    return axonkey_macos_post_mouse_move_with_buttons(dx, dy, 0);
+    return axonkey_post_relative_mouse_move(dx, dy, 0, false);
 }
 
 bool axonkey_macos_post_absolute_mouse_move_with_buttons(
