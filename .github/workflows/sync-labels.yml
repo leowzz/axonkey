@@ -1,0 +1,43 @@
+name: Sync repository labels
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/labels.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: sync-labels
+  cancel-in-progress: true
+
+jobs:
+  sync-labels:
+    name: Sync labels from .github/labels.json
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out commit
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Create or update labels
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          jq -c '.[]' .github/labels.json | while IFS= read -r item; do
+            name=$(printf '%s' "$item" | jq -r '.name')
+            color=$(printf '%s' "$item" | jq -r '.color')
+            desc=$(printf '%s' "$item" | jq -r '.description')
+            gh label create "$name" \
+              -R "$REPO" \
+              --color "$color" \
+              --description "$desc" \
+              --force
+          done

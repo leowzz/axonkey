@@ -1,0 +1,102 @@
+[
+  {
+    "name": "bug",
+    "color": "d73a4a",
+    "description": "缺陷、崩溃或与预期不符的异常行为"
+  },
+  {
+    "name": "enhancement",
+    "color": "a2eeef",
+    "description": "新功能、架构重构或体验优化"
+  },
+  {
+    "name": "question",
+    "color": "d876e3",
+    "description": "使用咨询、预期行为说明或兼容性询问"
+  },
+  {
+    "name": "documentation",
+    "color": "0075ca",
+    "description": "文档、使用指南、ADR 或协作规范"
+  },
+  {
+    "name": "area:device",
+    "color": "1d76db",
+    "description": "硬件设备适配、蓝牙连接、固件与 SVG 设备协议"
+  },
+  {
+    "name": "area:driver",
+    "color": "b60205",
+    "description": "系统驱动、输入拦截（Quarbor / Interception）与权限"
+  },
+  {
+    "name": "area:mapping",
+    "color": "5319e7",
+    "description": "按键映射、手势触发、行为库、配置管理与交互窗"
+  },
+  {
+    "name": "area:voice",
+    "color": "0e8a16",
+    "description": "语音键、音频传输（ATVV / 语音转写）与虚拟麦克风"
+  },
+  {
+    "name": "area:ui",
+    "color": "c5def5",
+    "description": "桌面端界面、交互体验、浮层与引导流程"
+  },
+  {
+    "name": "area:ci-release",
+    "color": "6e7781",
+    "description": "安装包、签名、自动更新与 CI/CD 发布流程"
+  },
+  {
+    "name": "os:windows",
+    "color": "0078d4",
+    "description": "Windows 平台相关"
+  },
+  {
+    "name": "os:macos",
+    "color": "333333",
+    "description": "macOS 平台相关"
+  },
+  {
+    "name": "os:linux",
+    "color": "e95420",
+    "description": "Linux 平台相关"
+  },
+  {
+    "name": "accessibility",
+    "color": "f143ab",
+    "description": "无障碍体验（读屏、纯键盘操作、对比度）"
+  },
+  {
+    "name": "needs-info",
+    "color": "fbca04",
+    "description": "需要补充运行日志或复现信息"
+  },
+  {
+    "name": "duplicate",
+    "color": "cfd3d7",
+    "description": "与已有 Issue 或 PR 重复"
+  },
+  {
+    "name": "wontfix",
+    "color": "ffffff",
+    "description": "当前不计划支持或处理"
+  },
+  {
+    "name": "invalid",
+    "color": "e4e669",
+    "description": "信息无效或不属于本仓库范围"
+  },
+  {
+    "name": "help wanted",
+    "color": "008672",
+    "description": "欢迎社区或协作者共同排查与贡献"
+  },
+  {
+    "name": "good first issue",
+    "color": "7057ff",
+    "description": "范围清晰，适合首次参与贡献"
+  }
+]

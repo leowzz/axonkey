@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 使用咨询与社区交流
+    url: https://github.com/leowzz/axonkey/discussions
+    about: 使用疑问、按键配置分享或非缺陷类讨论，请优先前往 Discussions。
+  - name: 常见问题与日志排查
+    url: https://github.com/leowzz/axonkey/blob/main/docs/TROUBLESHOOTING.md
+    about: 授权失败、驱动安装异常、断连排查与运行日志位置说明。

@@ -11,6 +11,7 @@
 新的需求或改动默认**不**自动创建关联 Issue，也不默认进入 Issue 跟踪；仅在用户主动提出建票，或明确给出既有 Issue 时，才纳入 Issue 跟踪。
 
 - 用户明确给出票号时，开工前先读 `leowzz/axonkey` 的原票。用户主动要求建票时，先按功能、设备或症状查重，复用验收范围匹配的票；确认无匹配项后再按已明确的任务范围创建 Issue，写清目标和可验证的验收条件。访问失败时记录缺口，恢复后先查重再建票。
+- 新建或分诊 Issue 时，按[标签清单](.github/labels.json)同步打标：必选 1 个类型标签（`bug` / `enhancement` / `question` / `documentation`），按涉及范围补 1-2 个 `area:*` 模块标签，仅在明确限定或特发于特定平台时补 `os:windows` / `os:macos` / `os:linux`，按需附加 `accessibility`、`needs-info`、`duplicate`、`wontfix` 等状态标签；增改标签统一改 `.github/labels.json`。
 - 创建 PR 时按[模板](.github/pull_request_template.md)填写改动和验证。有关联 Issue 时附票号和剩余事项；无关联 Issue 时省略模板中的「关联 Issue」节。只有合入默认分支即可满足整张票的验收条件时，才用 `Closes #编号`。
 - 有关联 Issue 的任务，执行任务的 agent 在发现实质阻塞、完成验收或确认发布完成时，直接评论该 Issue。写清阶段、结果、证据和下一步，附适用的 PR、commit、CI run 或 Release 链接。先读已有评论，同一进展只写一次。合并、实机验收和发布分别记录；有必需项待完成就保留 Issue 打开。回写失败时在交付说明中标明。
 

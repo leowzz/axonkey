@@ -1,0 +1,56 @@
+name: 功能建议与体验优化
+description: 提出新功能构想、行为扩展或界面/无障碍体验改进
+labels:
+  - enhancement
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: 所属模块
+      description: 选择最相关的模块（提交后将自动附加对应模块标签）
+      options:
+        - 按键映射 / 行为库 / 配置管理 (area:mapping)
+        - 设备连接 / 蓝牙 / 硬件适配 (area:device)
+        - 系统驱动 / 输入拦截 / 权限 (area:driver)
+        - 语音键 / 虚拟麦克风 / 音频 (area:voice)
+        - 桌面界面 / 浮层 / 交互 (area:ui)
+        - 安装包 / 签名 / 自动更新 (area:ci-release)
+        - 不确定 / 其他
+    validations:
+      required: false
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: 适用平台
+      options:
+        - 跨平台（通用）
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: false
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与痛点
+      description: 描述你希望解决什么问题，或当前流程中不便的地方
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案
+      description: 描述你期望的交互方式、配置项或功能效果
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 补充信息
+      description: 如有参考案例、原型草图或截图可附在此处
+    validations:
+      required: false

@@ -1,0 +1,84 @@
+name: Bug 反馈
+description: 反馈程序崩溃、按键映射异常、驱动安装失败、语音问题或界面缺陷
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前可先查阅 [常见问题与日志排查](https://github.com/leowzz/axonkey/blob/main/docs/TROUBLESHOOTING.md)。
+        反馈连接、驱动或语音问题时，建议在应用内打开「运行日志」目录并附上脱敏后的 `axonkey.log`。
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: 操作系统
+      description: 问题复现所在的系统平台（提交后将自动附加对应平台标签）
+      options:
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+
+  - type: input
+    id: os_version
+    attributes:
+      label: 系统版本
+      placeholder: 例如：Windows 11 24H2 / macOS 15.7 / Ubuntu 24.04
+    validations:
+      required: false
+
+  - type: input
+    id: app_version
+    attributes:
+      label: Axonkey 版本
+      placeholder: 例如：v1.10.9
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 受影响模块
+      description: 选择最接近的问题范围（提交后将自动附加对应模块标签）
+      options:
+        - 按键映射 / 行为库 / 配置管理 (area:mapping)
+        - 设备连接 / 蓝牙 / 硬件适配 (area:device)
+        - 系统驱动 / 输入拦截 / 权限 (area:driver)
+        - 语音键 / 虚拟麦克风 / 音频 (area:voice)
+        - 桌面界面 / 浮层 / 交互 (area:ui)
+        - 安装包 / 签名 / 自动更新 (area:ci-release)
+        - 不确定 / 其他
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: 使用的设备型号
+      placeholder: 例如：小米蓝牙语音遥控器 2 Pro (RC003)、Kivo K18 Lite、鼠标等
+    validations:
+      required: false
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 现象与复现步骤
+      description: 请描述实际表现、预期行为以及稳定复现的步骤
+      placeholder: |
+        1. ...
+        2. ...
+        实际表现：
+        预期表现：
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 运行日志或截图
+      description: 可将脱敏后的 `axonkey.log`、配置文件或截图直接拖入下方（日志不包含映射文本或录音内容）
+      placeholder: 粘贴关键报错片段，或拖拽附件至此
+    validations:
+      required: false

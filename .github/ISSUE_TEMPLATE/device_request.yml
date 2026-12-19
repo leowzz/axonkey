@@ -1,0 +1,71 @@
+name: 新设备适配申请
+description: 希望 Axonkey 适配新的遥控器、小键盘、旋钮或外设
+labels:
+  - enhancement
+  - area:device
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢提交新设备适配需求！提供准确的型号、连接方式和 VID/PID 能显著加快接入速度。
+
+  - type: input
+    id: device_name
+    attributes:
+      label: 设备名称与型号
+      placeholder: 例如：小米蓝牙遥控器 RC001-MS、Sony RMF-TX800C
+    validations:
+      required: true
+
+  - type: dropdown
+    id: connection
+    attributes:
+      label: 连接方式
+      options:
+        - 蓝牙 BLE
+        - USB 有线
+        - 2.4G 接收器
+        - 多模（蓝牙 + USB / 2.4G）
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: 主要使用平台
+      description: 若仅在特定系统上有适配需求，请选择对应平台
+      options:
+        - 跨平台（通用）
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+
+  - type: input
+    id: hardware_ids
+    attributes:
+      label: 硬件标识（VID / PID 或蓝牙名称）
+      description: 可在系统设备管理器或蓝牙信息中查看，不确定可留空
+      placeholder: 例如：VID_2717&PID_32B8，蓝牙名 Mi RC
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: features
+    attributes:
+      label: 期望支持的能力
+      options:
+        - label: 普通按键映射
+        - label: 语音键 / 麦克风转发
+        - label: 滚轮 / 旋钮 / 触摸滑条
+        - label: 电量显示
+        - label: 我手头有实物，愿意协助运行采集或测试验证
+
+  - type: textarea
+    id: details
+    attributes:
+      label: 补充说明
+      description: 可附设备按键说明、外观实拍图或已知协议线索
+    validations:
+      required: false
