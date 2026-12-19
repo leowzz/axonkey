@@ -122,8 +122,6 @@ extern "C" {
     #[cfg(not(test))]
     fn axonkey_macos_post_mouse_move_with_buttons(dx: i32, dy: i32, held_buttons: u32) -> bool;
     #[cfg(not(test))]
-    fn axonkey_macos_reset_synthetic_cursor();
-    #[cfg(not(test))]
     fn axonkey_macos_post_absolute_mouse_move(abs_x: u16, abs_y: u16) -> bool;
     #[cfg(not(test))]
     fn axonkey_macos_post_absolute_mouse_move_with_buttons(
@@ -1982,10 +1980,6 @@ fn mouse_button_code(button: MouseButton) -> i32 {
 
 pub(super) fn reset_mobile_mouse_buttons() {
     MOBILE_HELD_MOUSE_BUTTONS.store(0, Ordering::Release);
-    #[cfg(not(test))]
-    unsafe {
-        axonkey_macos_reset_synthetic_cursor();
-    }
 }
 
 pub(super) fn execute_single_mobile_behavior(behavior: &NativeBehavior) -> Result<(), String> {
