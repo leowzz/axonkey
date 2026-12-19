@@ -7,6 +7,7 @@
 #import <IOKit/hidsystem/IOHIDServiceClient.h>
 #import <IOKit/hidsystem/IOLLEvent.h>
 #import <IOKit/hidsystem/ev_keymap.h>
+#import <os/lock.h>
 
 #include <math.h>
 #include <stdbool.h>
@@ -1634,6 +1635,68 @@ static void axonkey_mouse_move_type_for_buttons(
     }
 }
 
+static os_unfair_lock g_cursor_lock = OS_UNFAIR_LOCK_INIT;
+static CGPoint g_synthetic_cursor = {0, 0};
+static bool g_has_synthetic_cursor = false;
+static CFAbsoluteTime g_last_synthetic_time = 0;
+static const CFTimeInterval AXONKEY_CURSOR_SYNC_TIMEOUT = 0.12;
+
+static bool axonkey_read_os_cursor_location(CGPoint *out) {
+    CGEventRef current = CGEventCreate(NULL);
+    if (current == NULL) return false;
+    *out = CGEventGetLocation(current);
+    CFRelease(current);
+    return true;
+}
+
+void axonkey_macos_reset_synthetic_cursor(void) {
+    os_unfair_lock_lock(&g_cursor_lock);
+    g_has_synthetic_cursor = false;
+    g_last_synthetic_time = 0;
+    os_unfair_lock_unlock(&g_cursor_lock);
+}
+
+static bool axonkey_cursor_location_for_click(CGPoint *out) {
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    os_unfair_lock_lock(&g_cursor_lock);
+    if (g_has_synthetic_cursor && (now - g_last_synthetic_time) <= AXONKEY_CURSOR_SYNC_TIMEOUT) {
+        *out = g_synthetic_cursor;
+        g_last_synthetic_time = now;
+        os_unfair_lock_unlock(&g_cursor_lock);
+        return true;
+    }
+    os_unfair_lock_unlock(&g_cursor_lock);
+    return axonkey_read_os_cursor_location(out);
+}
+
+// CGEventPost is asynchronous IPC to WindowServer, so reading CGEventGetLocation
+// on every 60-140 Hz relative packet returns stale positions and drops most of the
+// accumulated delta. Integrate locally during active motion and re-sync after 120ms idle.
+static bool axonkey_advance_relative_cursor_location(int32_t dx, int32_t dy, CGPoint *out) {
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    os_unfair_lock_lock(&g_cursor_lock);
+    bool needs_sync = !g_has_synthetic_cursor ||
+        (now - g_last_synthetic_time) > AXONKEY_CURSOR_SYNC_TIMEOUT;
+    CGPoint base = g_synthetic_cursor;
+    os_unfair_lock_unlock(&g_cursor_lock);
+
+    if (needs_sync) {
+        if (!axonkey_read_os_cursor_location(&base)) return false;
+    }
+
+    CGPoint next = CGPointMake(base.x + (CGFloat)dx, base.y + (CGFloat)dy);
+    next = axonkey_clamp_point_to_active_displays(next);
+
+    os_unfair_lock_lock(&g_cursor_lock);
+    g_synthetic_cursor = next;
+    g_has_synthetic_cursor = true;
+    g_last_synthetic_time = now;
+    os_unfair_lock_unlock(&g_cursor_lock);
+
+    *out = next;
+    return true;
+}
+
 bool axonkey_macos_post_mouse_button(int button, bool down) {
     CGEventType event_type;
     switch (button) {
@@ -1650,15 +1713,15 @@ bool axonkey_macos_post_mouse_button(int button, bool down) {
             break;
         default: return false;
     }
-    CGEventRef current = CGEventCreate(NULL);
-    if (current == NULL) return false;
-    CGPoint location = CGEventGetLocation(current);
-    CFRelease(current);
+    CGPoint location;
+    if (!axonkey_cursor_location_for_click(&location)) return false;
 
     static CFAbsoluteTime last_down_time = 0;
     static int last_down_button = -1;
     static CGPoint last_down_location = {0, 0};
     static int64_t click_state = 1;
+    int64_t effective_click_state = 1;
+    os_unfair_lock_lock(&g_cursor_lock);
     if (down) {
         CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
         CGFloat dist_x = fabs(location.x - last_down_location.x);
@@ -1672,13 +1735,15 @@ bool axonkey_macos_post_mouse_button(int button, bool down) {
         last_down_button = button;
         last_down_location = location;
     }
+    effective_click_state = click_state;
+    os_unfair_lock_unlock(&g_cursor_lock);
 
     CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStatePrivate);
     if (source == NULL) return false;
     CGEventRef event = CGEventCreateMouseEvent(source, event_type, location, (CGMouseButton)button);
     CFRelease(source);
     if (event == NULL) return false;
-    CGEventSetIntegerValueField(event, kCGMouseEventClickState, click_state);
+    CGEventSetIntegerValueField(event, kCGMouseEventClickState, effective_click_state);
     CGEventSetIntegerValueField(event, kCGEventSourceUserData, AXONKEY_SYNTHETIC_EVENT_MARKER);
     CGEventPost(kCGHIDEventTap, event);
     CFRelease(event);
@@ -1704,10 +1769,8 @@ bool axonkey_macos_post_mouse_click(int button) {
             break;
         default: return false;
     }
-    CGEventRef current = CGEventCreate(NULL);
-    if (current == NULL) return false;
-    CGPoint location = CGEventGetLocation(current);
-    CFRelease(current);
+    CGPoint location;
+    if (!axonkey_cursor_location_for_click(&location)) return false;
     CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStatePrivate);
     if (source == NULL) return false;
     CGEventRef down = CGEventCreateMouseEvent(source, down_type, location, (CGMouseButton)button);
@@ -1730,13 +1793,8 @@ bool axonkey_macos_post_mouse_click(int button) {
 }
 
 bool axonkey_macos_post_mouse_move_with_buttons(int32_t dx, int32_t dy, uint32_t held_buttons) {
-    CGEventRef current = CGEventCreate(NULL);
-    if (current == NULL) return false;
-    CGPoint location = CGEventGetLocation(current);
-    CFRelease(current);
-    location.x += (CGFloat)dx;
-    location.y += (CGFloat)dy;
-    location = axonkey_clamp_point_to_active_displays(location);
+    CGPoint location;
+    if (!axonkey_advance_relative_cursor_location(dx, dy, &location)) return false;
     CGEventType event_type = kCGEventMouseMoved;
     CGMouseButton mouse_button = kCGMouseButtonLeft;
     axonkey_mouse_move_type_for_buttons(held_buttons, &event_type, &mouse_button);
@@ -1770,6 +1828,12 @@ bool axonkey_macos_post_absolute_mouse_move_with_buttons(
         CGRectGetMinX(bounds) + ((CGFloat)abs_x / 65535.0) * max_x,
         CGRectGetMinY(bounds) + ((CGFloat)abs_y / 65535.0) * max_y
     );
+    os_unfair_lock_lock(&g_cursor_lock);
+    g_synthetic_cursor = location;
+    g_has_synthetic_cursor = true;
+    g_last_synthetic_time = CFAbsoluteTimeGetCurrent();
+    os_unfair_lock_unlock(&g_cursor_lock);
+
     CGEventType event_type = kCGEventMouseMoved;
     CGMouseButton mouse_button = kCGMouseButtonLeft;
     axonkey_mouse_move_type_for_buttons(held_buttons, &event_type, &mouse_button);
