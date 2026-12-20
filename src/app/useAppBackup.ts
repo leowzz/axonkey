@@ -26,7 +26,7 @@ import type { CatalogDeviceModel } from '../cloud/deviceModelCatalog'
 import { useCloudSync } from '../cloud/useCloudSync'
 import { useDeviceModelCatalog } from '../cloud/useDeviceModelCatalog'
 import { useLibraryUsage } from '../cloud/libraryUsage'
-import { createDataBackup, restoreBackupStorage, type ParsedBackup } from '../dataBackup'
+import { createDataBackup, planBackupInstanceRestore, restoreBackupStorage, type ParsedBackup } from '../dataBackup'
 import { composeActiveProfileBehaviors, snapshotDeviceProfiles } from '../deviceProfiles'
 import type { DeviceId } from '../devices/index.ts'
 import type { DeviceController } from '../devices/integration/useDeviceInstances'
@@ -156,7 +156,7 @@ export function useAppBackup({
     showBehaviorToast('映射规则已导出')
   }
 
-  const createBackup = () => {
+  const buildBackup = (includeInstances: boolean) => {
     const current = profileStateRef.current
     const saved = snapshotDeviceProfiles(current.profiles, current.activeProfileIds, current.behaviors)
     const globalIds = { ...current.activeProfileIds, mouse: mouseGlobalProfileRef.current }
@@ -166,6 +166,7 @@ export function useAppBackup({
         activeProfileIds: globalIds,
         behaviors: composeActiveProfileBehaviors(saved, globalIds),
         applicationProfileSwitching: { mouse: mouseApplicationProfileSwitching },
+        ...(includeInstances ? { instances: deviceInstances.snapshot.store.instances } : {}),
         savedSequences: parseSavedSequences(appStorage.getItem(savedSequencesStorageKey)),
         settings: {
           showRecordingOverlay,
@@ -188,7 +189,13 @@ export function useAppBackup({
     )
   }
 
-  const restoreDataBackup = async (backup: ParsedBackup, options?: { skipHighRiskConfirm?: boolean }) => {
+  const createBaseBackup = () => buildBackup(false)
+  const createBackup = () => buildBackup(true)
+
+  const restoreDataBackup = async (
+    backup: ParsedBackup,
+    options?: { skipHighRiskConfirm?: boolean; restoreInstances?: boolean },
+  ) => {
     if (!options?.skipHighRiskConfirm) {
       const highRiskFindings = inspectBackupHighRiskBehaviors(backup)
       if (
@@ -198,6 +205,22 @@ export function useAppBackup({
         !window.confirm(formatHighRiskBehaviorWarning(highRiskFindings, '备份文件'))
       ) {
         throw new Error('已取消导入包含外部执行行为的备份')
+      }
+    }
+    if (options?.restoreInstances !== false && backup.instances && backup.instances.length > 0) {
+      const planned = planBackupInstanceRestore(backup.instances, deviceInstances.snapshot.store.instances)
+      let restoredCount = 0
+      try {
+        for (const step of planned) {
+          if (step.mode === 'update') {
+            await deviceInstances.update(step.instance.id, () => step.instance)
+          } else {
+            await deviceInstances.put(step.instance)
+          }
+          restoredCount++
+        }
+      } catch (error) {
+        throw new Error(`恢复设备配置未完成（已恢复 ${restoredCount} 个设备）：${String(error)}。请重试。`)
       }
     }
     restoreBackupStorage(
@@ -259,7 +282,7 @@ export function useAppBackup({
       const excludeHighRiskBehaviors = appStorage.getItem(cloudExcludeHighRiskStorageKey) === '1'
       annotateSnapshot(
         createCloudSnapshot(
-          createBackup(),
+          createBaseBackup(),
           deviceInstances.snapshot.store.instances,
           {},
           {
@@ -288,7 +311,7 @@ export function useAppBackup({
       )
       const excludeHighRiskBehaviors = appStorage.getItem(cloudExcludeHighRiskStorageKey) === '1'
       return annotateSnapshot(
-        createCloudSnapshot(createBackup(), deviceInstances.snapshot.store.instances, localMemory, {
+        createCloudSnapshot(createBaseBackup(), deviceInstances.snapshot.store.instances, localMemory, {
           stripSensitiveHeaders: true,
           excludeHighRiskBehaviors,
         }),
@@ -306,7 +329,7 @@ export function useAppBackup({
     restore: async (cloudState, selection) => {
       const restored = prepareCloudRestore(
         cloudState,
-        createBackup(),
+        createBaseBackup(),
         deviceInstances.snapshot.store.instances,
         selection,
       )
@@ -334,7 +357,7 @@ export function useAppBackup({
           selection.savedBehaviors ||
           selection.devices.some(item => item.targetId.startsWith('legacy:'))
         )
-          await restoreDataBackup(restored.backup, { skipHighRiskConfirm: true })
+          await restoreDataBackup(restored.backup, { skipHighRiskConfirm: true, restoreInstances: false })
       } catch (error) {
         throw new Error(`恢复未完成（已恢复 ${restoredCount} 个设备）：${String(error)}。请重试。`)
       }

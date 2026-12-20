@@ -29,6 +29,8 @@ export function parseBackupImport(text: string): BackupImport {
     throw new Error('备份文件无效：不是有效的 JSON')
   }
   const root = record(decoded)
+  if (root.format === 'axonkey-mapping')
+    throw new Error('这是单个设备的配置文件，请在对应设备页面的「配置操作 → 导入配置文件」中导入')
   if (root.format === 'axonkey-backup') {
     if (root.version === 1) return legacyBackup(root)
     if (root.version === 2 && isLegacyDeviceBackup(root)) return legacyBackup(root)
@@ -167,6 +169,7 @@ function legacyBackup(root: Record<string, unknown>): BackupImport {
 }
 
 function isLegacyDeviceBackup(root: Record<string, unknown>): boolean {
+  if (Array.isArray(root.instances)) return false
   if (!Array.isArray(root.profiles) || !root.profiles.length) return false
   // 1.0.20 introduced device-instance migration; older v2 backups may already have all mouse inputs.
   const version = typeof root.appVersion === 'string' ? /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(root.appVersion) : null

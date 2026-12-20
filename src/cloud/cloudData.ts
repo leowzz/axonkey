@@ -134,6 +134,11 @@ export function collectHighRiskBehaviorsFromMap(
 
 export function inspectBackupHighRiskBehaviors(backup: ParsedBackup): HighRiskBehaviorFinding[] {
   const findings: HighRiskBehaviorFinding[] = []
+  for (const instance of backup.instances ?? []) {
+    for (const profile of instance.profiles) {
+      findings.push(...collectHighRiskBehaviorsFromMap(profile.behaviors, `${instance.name}/${profile.name}`))
+    }
+  }
   for (const profile of backup.profiles) {
     findings.push(...collectHighRiskBehaviorsFromMap(profile.behaviors, `${profile.deviceId}/${profile.name}`))
   }

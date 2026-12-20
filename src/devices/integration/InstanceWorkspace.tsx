@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ChangeEvent,
   type CSSProperties,
 } from 'react'
 import { createPortal } from 'react-dom'
@@ -15,6 +16,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { ChevronDown, Info, RefreshCw, Settings2, TriangleAlert } from 'lucide-react'
 import type { MacPermissions, ManagedDriverAction, MappingEditorStyle, MappingInput, Platform } from '../../appTypes'
 import type { CatalogDeviceModel } from '../../cloud/deviceModelCatalog'
+import { collectHighRiskBehaviorsFromMap, formatHighRiskBehaviorWarning } from '../../cloud/cloudData'
 import { AppErrorBoundary } from '../../components/AppErrorBoundary'
 import { ApplicationProfileToolbar } from '../../components/ApplicationProfileToolbar'
 import { BatteryIndicator } from '../../components/BatteryIndicator'
@@ -26,6 +28,7 @@ import { LegacyMappingEditor } from '../../components/LegacyMappingEditor'
 import { MappingColumnSplitter } from '../../components/MappingColumnSplitter'
 import { useMappingPanelWidths } from '../../components/mappingPanelLayout'
 import { PresetProfileDialog } from '../../components/PresetProfileDialog'
+import { ProfileImportDialog } from '../../components/ProfileImportDialog'
 import { ProfileSwitchConfirmDialog } from '../../components/ProfileSwitchConfirmDialog'
 import { ProfileSwitchDeleteDialog } from '../../components/ProfileSwitchDeleteDialog'
 import { QuickOverlayConfigurator } from '../../components/QuickOverlayConfigurator'
@@ -48,6 +51,13 @@ import {
   findQuickOverlayTriggerBinding,
   hasExistingNonQuickBehavior,
 } from './instanceProfiles'
+import {
+  applyImportedInstanceProfile,
+  createInstanceProfileExport,
+  instanceProfileExportFilename,
+  parseInstanceProfileImport,
+  type ImportedInstanceProfile,
+} from './instanceProfileTransfer'
 import { DeviceBindingPicker } from './IntegrationControls'
 import {
   defaultRecordingMode,
@@ -224,9 +234,16 @@ export function InstanceWorkspace({
   const recordingRef = useRef({ instanceId: instance.id, recording: false })
   const [editingQuickProfileId, setEditingQuickProfileId] = useState<string | null>(null)
   const [presetDialogOpen, setPresetDialogOpen] = useState(false)
+  const profileFileInputRef = useRef<HTMLInputElement>(null)
+  const [pendingProfileImport, setPendingProfileImport] = useState<{
+    fileName: string
+    suggestedName: string
+    data: ImportedInstanceProfile
+  } | null>(null)
   useEffect(() => {
     setEditingQuickProfileId(null)
     setPresetDialogOpen(false)
+    setPendingProfileImport(null)
   }, [instance.id])
   const devicePresets = useMemo(
     () => getPresetsForDevice(instance.kind, catalogModel, platform),
@@ -379,6 +396,85 @@ export function InstanceWorkspace({
   )
   const configuredInputCount = useMemo(() => countConfiguredInputs(activeBehaviors, false), [activeBehaviors])
   const quickProfiles = useMemo(() => instance.profiles.filter(item => item.quick), [instance.profiles])
+  const handleExportProfile = async () => {
+    try {
+      const serialized = JSON.stringify(
+        createInstanceProfileExport(instance, { ...profile, behaviors: activeBehaviors }, pkg),
+        null,
+        2,
+      )
+      const filename = instanceProfileExportFilename(instance.name, profile.name)
+      if (native) {
+        const path = await invoke<string | null>('save_mapping_file', {
+          defaultFilename: filename,
+          filterName: 'Axonkey 配置文件',
+          content: serialized,
+        })
+        if (!path) return
+        onToast?.(`配置已保存：${path.split(/[\\/]/).pop() ?? filename}`)
+        return
+      }
+      const url = URL.createObjectURL(new Blob([serialized], { type: 'application/json' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = filename
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 0)
+      onToast?.('配置已导出')
+    } catch (error) {
+      onToast?.(`导出配置失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  const handleImportProfileFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    try {
+      const imported = parseInstanceProfileImport(await file.text(), pkg)
+      const fallbackName = file.name.replace(/\.[^.]+$/, '').trim() || '导入配置'
+      setPendingProfileImport({
+        fileName: file.name,
+        suggestedName: imported.profileName || fallbackName,
+        data: imported,
+      })
+    } catch (error) {
+      onToast?.(`导入失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  const commitProfileImport = (mode: 'new' | 'overwrite', name: string) => {
+    const pending = pendingProfileImport
+    if (!pending) return
+    const highRiskFindings = collectHighRiskBehaviorsFromMap(pending.data.behaviors, pending.fileName)
+    if (
+      highRiskFindings.length > 0 &&
+      typeof window !== 'undefined' &&
+      typeof window.confirm === 'function' &&
+      !window.confirm(formatHighRiskBehaviorWarning(highRiskFindings, '配置文件'))
+    ) {
+      return
+    }
+    let appliedName = name
+    void controller
+      .update(instance.id, item => {
+        const result = applyImportedInstanceProfile(item, pending.data, {
+          mode,
+          name,
+          targetProfileId: profile.id,
+          appId: applicationProfile?.application.id,
+        })
+        appliedName = result.profileName
+        return result.instance
+      })
+      .then(() => {
+        setPendingProfileImport(null)
+        onToast?.(mode === 'overwrite' ? `已覆盖「${appliedName}」` : `已导入并切换到「${appliedName}」`)
+      })
+      .catch(error => {
+        onToast?.(`导入配置失败：${error instanceof Error ? error.message : String(error)}`)
+      })
+  }
   const diagramTabLabel = instance.kind === 'xboxBluetooth' ? '手柄' : singleLaneWorkspace ? '控制器' : '遥控器'
   const isNetworkDevice = isNetworkManagedKind(instance.kind)
   const showCalibrationButton =
@@ -555,6 +651,8 @@ export function InstanceWorkspace({
                   })
               }}
               onOpenPresets={devicePresets.length > 0 ? () => setPresetDialogOpen(true) : undefined}
+              onImportProfile={() => profileFileInputRef.current?.click()}
+              onExportProfile={() => void handleExportProfile()}
               onDuplicateProfile={() =>
                 update(item => addInstanceProfile(item, true, applicationProfile?.application.id))
               }
@@ -1114,6 +1212,30 @@ export function InstanceWorkspace({
           />,
           document.body,
         )}
+      {pendingProfileImport &&
+        createPortal(
+          <ProfileImportDialog
+            fileName={pendingProfileImport.fileName}
+            suggestedName={pendingProfileImport.suggestedName}
+            behaviors={pendingProfileImport.data.behaviors}
+            deviceName={instance.name}
+            inputs={pkg.inputs}
+            activeProfileName={profile.name}
+            platform={platform}
+            onCancel={() => setPendingProfileImport(null)}
+            onSave={name => commitProfileImport('new', name)}
+            onOverwriteCurrent={() => commitProfileImport('overwrite', profile.name)}
+          />,
+          document.body,
+        )}
+      <input
+        ref={profileFileInputRef}
+        className="mapping-file-input"
+        type="file"
+        accept=".json,application/json"
+        aria-label="选择设备配置文件"
+        onChange={event => void handleImportProfileFile(event)}
+      />
     </div>
   )
 }
