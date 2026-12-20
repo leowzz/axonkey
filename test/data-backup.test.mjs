@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { backupFilename, createDataBackup, parseDataBackup, writeBackupStorage, restoreBackupStorage } from '../src/dataBackup.ts'
+import {
+  backupFilename,
+  createDataBackup,
+  parseDataBackup,
+  planBackupInstanceRestore,
+  writeBackupStorage,
+  restoreBackupStorage,
+} from '../src/dataBackup.ts'
+import { inspectBackupHighRiskBehaviors } from '../src/cloud/cloudData.ts'
 import { sampleData, legacyBackup } from './fixtures/data-backup.mjs'
 import { parseBackupImport, migrateBackupImport } from '../src/backupImport.ts'
 import { createLegacyConfigExport, legacyProfilesKey } from '../src/configMigration.ts'
@@ -279,4 +287,149 @@ test('older backups default recording overlay off and new backups preserve enabl
   assert.equal(parseDataBackup(JSON.stringify(document)).settings.showRecordingOverlay, true)
   delete document.settings.showRecordingOverlay
   assert.equal(parseDataBackup(JSON.stringify(document)).settings.showRecordingOverlay, false)
+})
+
+function sampleManagedInstances() {
+  return [
+    {
+      id: 'old-rc003-id',
+      kind: 'rc003',
+      name: '小米遥控器',
+      binding: 'BTHLEDEVICE\\OLD_PC_ADDR',
+      bindingQuality: 'serial',
+      bindingPairingId: 'pair-old',
+      quarborTarget: 'quarbor-old',
+      hideDriverMissingReminder: true,
+      audioGainDb: 6,
+      enabled: true,
+      activeProfileId: 'default',
+      appProfileSwitching: true,
+      applicationProfiles: [
+        { application: { id: 'windows:c:\\apps\\code.exe', name: 'VS Code', path: 'C:\\apps\\code.exe' }, profileId: 'code' },
+      ],
+      profiles: [
+        {
+          id: 'default',
+          name: '默认配置',
+          behaviors: {
+            volumeUp: {
+              click: [{ id: 'vol-up-win', enabled: true, type: 'shortcut', keys: ['Meta', 'Up'] }],
+              doubleClick: [],
+              longPress: [],
+            },
+            home: {
+              click: [{ id: 'home-tab', enabled: true, type: 'shortcut', keys: ['Meta', 'Tab'] }],
+              doubleClick: [],
+              longPress: [],
+            },
+          },
+        },
+        {
+          id: 'code',
+          name: '写代码',
+          behaviors: {
+            power: {
+              click: [{ id: 'run-cmd', enabled: true, type: 'runCommand', command: 'echo hello' }],
+              doubleClick: [],
+              longPress: [],
+            },
+          },
+        },
+      ],
+    },
+  ]
+}
+
+test('backup round-trip includes managed device instances, strips machine-local bindings, and tracks high-risk & minAppVersion', () => {
+  const document = createDataBackup({ ...sampleData(), instances: sampleManagedInstances() }, '1.10.10')
+  assert.equal(document.version, 3)
+  assert.equal(document.minAppVersion, '1.9.19')
+  assert.equal(document.instances.length, 1)
+  assert.equal('binding' in document.instances[0], false)
+  assert.equal('quarborTarget' in document.instances[0], false)
+  assert.equal('bindingPairingId' in document.instances[0], false)
+  const imported = parseBackupImport(JSON.stringify(document))
+  assert.equal(imported.kind, 'current')
+  assert.equal(imported.data.instances.length, 1)
+  assert.equal(imported.data.instances[0].name, '小米遥控器')
+  assert.equal(imported.data.instances[0].audioGainDb, 6)
+  assert.equal(imported.data.instances[0].profiles[0].behaviors.volumeUp.click[0].type, 'shortcut')
+  assert.equal(imported.data.instances[0].applicationProfiles[0].profileId, 'code')
+  const findings = inspectBackupHighRiskBehaviors(imported.data)
+  assert.equal(findings.length, 1)
+  assert.equal(findings[0].type, 'runCommand')
+  assert.ok(findings[0].location.includes('小米遥控器'))
+})
+
+test('malformed managed device instances in backup are rejected as a whole', () => {
+  const valid = createDataBackup({ ...sampleData(), instances: sampleManagedInstances() }, '1.10.10')
+  for (const mutate of [
+    data => { data.instances[0].kind = 'unknownRemote999' },
+    data => { data.instances[0].activeProfileId = 'missing' },
+    data => { data.instances[0].profiles[0].behaviors.notARealKey = { click: [], doubleClick: [], longPress: [] } },
+    data => { data.instances[0].profiles[0].behaviors.home.click[0].type = 'futureAction' },
+    data => { data.instances[0].audioGainDb = 99 },
+    data => { data.instances.push(structuredClone(data.instances[0])) },
+  ]) {
+    const invalid = structuredClone(valid)
+    mutate(invalid)
+    assert.throws(() => parseDataBackup(JSON.stringify(invalid)))
+  }
+})
+
+test('planBackupInstanceRestore matches same-kind instances across machines while preserving local hardware bindings', () => {
+  const parsed = parseDataBackup(
+    JSON.stringify(
+      createDataBackup(
+        {
+          ...sampleData(),
+          instances: [
+            ...sampleManagedInstances(),
+            {
+              id: 'kivo-old',
+              kind: 'kivoK18Lite',
+              name: '桌面小键盘',
+              binding: 'USB\\OLD',
+              enabled: true,
+              activeProfileId: 'default',
+              profiles: [{ id: 'default', name: '默认配置', behaviors: {} }],
+            },
+          ],
+        },
+        '1.10.10',
+      ),
+    ),
+  )
+  const newPcExisting = [
+    {
+      id: 'new-pc-rc003-id',
+      kind: 'rc003',
+      name: '小米蓝牙遥控器2Pro',
+      binding: 'BTHLEDEVICE\\NEW_PC_ADDR',
+      bindingQuality: 'serial',
+      bindingPairingId: 'pair-new',
+      quarborTarget: 'quarbor-new',
+      enabled: true,
+      activeProfileId: 'default',
+      profiles: [{ id: 'default', name: '默认配置', behaviors: {} }],
+    },
+  ]
+  const plan = planBackupInstanceRestore(parsed.instances, newPcExisting)
+  assert.equal(plan.length, 2)
+  assert.equal(plan[0].mode, 'update')
+  assert.equal(plan[0].instance.id, 'new-pc-rc003-id')
+  assert.equal(plan[0].instance.binding, 'BTHLEDEVICE\\NEW_PC_ADDR')
+  assert.equal(plan[0].instance.quarborTarget, 'quarbor-new')
+  assert.equal(plan[0].instance.name, '小米遥控器')
+  assert.equal(plan[0].instance.profiles[0].behaviors.volumeUp.click[0].keys[1], 'Up')
+  assert.equal(plan[1].mode, 'put')
+  assert.equal(plan[1].instance.kind, 'kivoK18Lite')
+  assert.equal(plan[1].instance.binding, null)
+})
+
+test('parseBackupImport guides users when a single-device mapping file is opened in full backup import', () => {
+  assert.throws(
+    () => parseBackupImport(JSON.stringify({ format: 'axonkey-mapping', version: 2, deviceId: 'rc003', behaviors: {} })),
+    /单个设备的配置文件/,
+  )
 })

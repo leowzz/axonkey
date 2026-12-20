@@ -195,3 +195,42 @@ test('a late old backup read after leaving settings cannot open migration', asyn
   await act(async () => resolve(JSON.stringify(legacyBackup())))
   assert.equal(app.legacyImports.length, 0)
 })
+
+test('backup preview displays managed device instances with mapped counts instead of stale legacy remote stubs', async () => {
+  const withInstances = model.createDataBackup(
+    {
+      ...sampleData(),
+      instances: [
+        {
+          id: 'rc-1',
+          kind: 'rc003',
+          name: '小米遥控器',
+          enabled: true,
+          activeProfileId: 'default',
+          profiles: [
+            {
+              id: 'default',
+              name: '默认配置',
+              behaviors: {
+                volumeUp: { click: [{ id: 'b1', enabled: true, type: 'key', key: 'Up' }], doubleClick: [], longPress: [] },
+                home: { click: [{ id: 'b2', enabled: true, type: 'key', key: 'Tab' }], doubleClick: [], longPress: [] },
+              },
+            },
+          ],
+        },
+      ],
+    },
+    '1.10.10',
+    new Date(2026, 9, 22, 18, 2, 3),
+  )
+  const app = await setup()
+  try {
+    await app.importFile(JSON.stringify(withInstances))
+    const rendered = app.content()
+    assert.ok(rendered.includes('小米遥控器（小米蓝牙遥控器2Pro） · 2 个映射'), rendered)
+    assert.ok(rendered.includes('默认配置（导入后使用）'), rendered)
+    assert.ok(rendered.includes('鼠标 ·'), rendered)
+    assert.ok(!rendered.includes('移动遥控器CMIOT-A15'), 'must not display stale legacy CMIOT-A15 stub when instances are present')
+    assert.ok(rendered.includes('保留本机物理设备绑定'), rendered)
+  } finally { await app.unmount() }
+})

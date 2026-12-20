@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import { Download, FileJson, FolderOpen, Upload } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
-import { backupFilename, parseDataBackup } from '../dataBackup'
+import { backupDeviceModelName, backupFilename, parseDataBackup } from '../dataBackup'
 import type { BackupDocument, ParsedBackup } from '../dataBackup'
 import { parseBackupImport } from '../backupImport'
 import type { LegacyBackupImport } from '../backupImport'
@@ -129,7 +129,7 @@ export function DataBackupSettings({
               导出备份
             </button>
             <SettingsHelp id="data-backup-export-help" label="导出数据备份">
-              导出所有配置文件、遥控器和鼠标映射、“已保存”的行为、映射开关、鼠标参数、音频设置及侧栏偏好。JSON
+              导出已接入设备与系统鼠标的全部配置文件、“已保存”的行为、映射开关、鼠标参数、音频设置及侧栏偏好。JSON
               文件名包含备份时间。系统授权、驱动安装、启动项和蓝牙配对由本机系统管理。
             </SettingsHelp>
           </div>
@@ -190,25 +190,81 @@ export function DataBackupSettings({
             <dt>配置文件</dt>
             <dd>
               <ul>
-                {pending.data.profiles.map(profile => {
-                  const device = devices.find(device => device.id === profile.deviceId)!
-                  return (
-                    <li key={profile.id}>
-                      <strong>
-                        {profile.name}
-                        {profile.id === pending.data.activeProfileIds[profile.deviceId] && '（导入后使用）'}
-                      </strong>
-                      <span>
-                        {device.name} ·{' '}
-                        {
-                          device.inputIds.filter(id => Object.values(profile.behaviors[id]).some(list => list.length))
-                            .length
-                        }{' '}
-                        个映射
-                      </span>
-                    </li>
-                  )
-                })}
+                {pending.data.instances !== undefined ? (
+                  <>
+                    {pending.data.instances.flatMap(instance => {
+                      const modelName = backupDeviceModelName(instance.kind)
+                      const deviceLabel =
+                        modelName && modelName !== instance.name ? `${instance.name}（${modelName}）` : instance.name
+                      return instance.profiles.map(profile => {
+                        const mappedCount = Object.values(profile.behaviors).filter(triggers =>
+                          Object.values(triggers).some(list => list.length > 0),
+                        ).length
+                        return (
+                          <li key={`instance:${instance.id}:${profile.id}`}>
+                            <strong>
+                              {profile.name}
+                              {profile.quick
+                                ? '（快捷交互）'
+                                : profile.id === instance.activeProfileId
+                                  ? '（导入后使用）'
+                                  : ''}
+                            </strong>
+                            <span>
+                              {deviceLabel} · {mappedCount} 个映射
+                            </span>
+                          </li>
+                        )
+                      })
+                    })}
+                    {pending.data.profiles
+                      .filter(profile => profile.deviceId === 'mouse')
+                      .map(profile => {
+                        const device = devices.find(device => device.id === profile.deviceId)!
+                        return (
+                          <li key={profile.id}>
+                            <strong>
+                              {profile.name}
+                              {profile.quick
+                                ? '（快捷交互）'
+                                : profile.id === pending.data.activeProfileIds[profile.deviceId]
+                                  ? '（导入后使用）'
+                                  : ''}
+                            </strong>
+                            <span>
+                              {device.name} ·{' '}
+                              {
+                                device.inputIds.filter(id =>
+                                  Object.values(profile.behaviors[id]).some(list => list.length),
+                                ).length
+                              }{' '}
+                              个映射
+                            </span>
+                          </li>
+                        )
+                      })}
+                  </>
+                ) : (
+                  pending.data.profiles.map(profile => {
+                    const device = devices.find(device => device.id === profile.deviceId)!
+                    return (
+                      <li key={profile.id}>
+                        <strong>
+                          {profile.name}
+                          {profile.id === pending.data.activeProfileIds[profile.deviceId] && '（导入后使用）'}
+                        </strong>
+                        <span>
+                          {device.name} ·{' '}
+                          {
+                            device.inputIds.filter(id => Object.values(profile.behaviors[id]).some(list => list.length))
+                              .length
+                          }{' '}
+                          个映射
+                        </span>
+                      </li>
+                    )
+                  })
+                )}
               </ul>
             </dd>
             <dt>已保存</dt>
@@ -226,7 +282,11 @@ export function DataBackupSettings({
             <dt>其他设置</dt>
             <dd>映射开关、鼠标参数、音频设置、侧栏偏好</dd>
           </dl>
-          <p>将覆盖当前所有配置文件、“已保存”列表和上述设置，导入后重新加载界面。</p>
+          <p>
+            {pending.data.instances !== undefined
+              ? '将覆盖当前已匹配设备及系统鼠标的配置文件、“已保存”列表和上述设置（保留本机物理设备绑定），导入后重新加载界面。'
+              : '将覆盖当前所有配置文件、“已保存”列表和上述设置，导入后重新加载界面。'}
+          </p>
           <div className="settings-backup-actions">
             <button
               type="button"

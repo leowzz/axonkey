@@ -2,6 +2,7 @@ import {
   Check,
   ChevronDown,
   Copy,
+  Download,
   Layers,
   LayoutGrid,
   MoreHorizontal,
@@ -9,6 +10,7 @@ import {
   Plus,
   Sparkles,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -22,6 +24,8 @@ type ProfileManagerProps = {
   onCreate: () => void
   onCreateQuick?: () => void
   onOpenPresets?: () => void
+  onImport?: () => void
+  onExport?: () => void
   onDuplicate: () => void
   onRename: (name: string) => void
   onDelete: () => void
@@ -36,6 +40,8 @@ export function ProfileManager({
   onCreate,
   onCreateQuick,
   onOpenPresets,
+  onImport,
+  onExport,
   onDuplicate,
   onRename,
   onDelete,
@@ -219,6 +225,16 @@ export function ProfileManager({
               {onOpenPresets && (
                 <button type="button" onClick={() => runAction(onOpenPresets)}>
                   <Sparkles size={15} /> 从预制配置导入
+                </button>
+              )}
+              {onImport && (
+                <button type="button" onClick={() => runAction(onImport)}>
+                  <Download size={15} /> 导入配置文件
+                </button>
+              )}
+              {onExport && (
+                <button type="button" onClick={() => runAction(onExport)}>
+                  <Upload size={15} /> 导出当前配置
                 </button>
               )}
               <button type="button" onClick={() => runAction(onDuplicate)}>
