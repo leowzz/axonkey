@@ -315,12 +315,46 @@ async fn handle_connection<B: MobileInputBackend + 'static>(
         let next_frame = tokio::time::timeout(idle_limit, source.next()).await;
         let frame = match next_frame {
             Ok(Some(Ok(msg))) => msg,
-            Ok(Some(Err(_))) | Ok(None) | Err(_) => break,
+            Ok(Some(Err(err))) => {
+                if authenticated_session.is_some() {
+                    log::info!(
+                        target: "axonkey::mobile",
+                        "Mobile WSS read error from {peer_addr}: {err}"
+                    );
+                }
+                break;
+            }
+            Ok(None) => {
+                if authenticated_session.is_some() {
+                    log::info!(
+                        target: "axonkey::mobile",
+                        "Mobile WSS stream closed by {peer_addr}"
+                    );
+                }
+                break;
+            }
+            Err(_) => {
+                if authenticated_session.is_some() {
+                    log::warn!(
+                        target: "axonkey::mobile",
+                        "Mobile WSS idle timeout ({DEFAULT_IDLE_DISCONNECT_MS}ms) from {peer_addr}"
+                    );
+                }
+                break;
+            }
         };
 
         let text = match frame {
             Message::Text(t) => t,
-            Message::Close(_) => break,
+            Message::Close(close_frame) => {
+                if authenticated_session.is_some() {
+                    log::info!(
+                        target: "axonkey::mobile",
+                        "Mobile WSS close frame from {peer_addr}: {close_frame:?}"
+                    );
+                }
+                break;
+            }
             Message::Ping(_) | Message::Pong(_) => continue,
             Message::Binary(bin) => {
                 let Some(sid) = authenticated_session.as_deref() else {

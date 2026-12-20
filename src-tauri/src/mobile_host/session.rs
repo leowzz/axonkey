@@ -7,7 +7,7 @@ use super::protocol::{
     ClientMessage, ClientVersionHandshake, DeckSnapshot, ForegroundContext, HostCapabilities,
     PointerButtonName, PointerButtonPhase, ServerMessage, SystemTouchpadGesture, TextCommitMode,
     VersionCompatSeverity, VersionCompatTarget, VersionCompatibilityNotice, DEFAULT_LEASE_TTL_MS,
-    DEFAULT_TICK_INTERVAL_MS, MAX_AUDIO_PCM_BYTES,
+    DEFAULT_TICK_INTERVAL_MS, DEFAULT_VOICE_LEASE_TTL_MS, MAX_AUDIO_PCM_BYTES,
 };
 #[cfg(test)]
 use super::protocol::{DeckLayoutPatch, StarterPresetId, VoicePresetKind};
@@ -393,6 +393,12 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
         };
         self.received_audio_packets = false;
         let press_id = format!("voice:{stream_id}");
+        log::info!(
+            target: "axonkey::mobile",
+            "Voice stream {stream_id} drain completed (mode={:?}, samples={})",
+            voice.trigger_mode,
+            voice.next_sample_index
+        );
         self.finish_voice_trigger(&voice, &press_id);
         if self.ui_presses.remove(&press_id).is_some() {
             self.emit_ui_presses();
@@ -426,11 +432,19 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
         }
     }
 
-    fn cancel_voice_internal(&mut self) {
+    fn cancel_voice_internal(&mut self, reason: &str) {
         let mut ui_changed = false;
         let has_active = self.active.is_some();
         if let Some(voice) = self.active_voice.take() {
             let press_id = format!("voice:{}", voice.stream_id);
+            log::warn!(
+                target: "axonkey::mobile",
+                "Cancelling voice stream {} (reason={reason}, phase={:?}, mode={:?}, samples={})",
+                voice.stream_id,
+                voice.phase,
+                voice.trigger_mode,
+                voice.next_sample_index
+            );
             self.finish_voice_trigger(&voice, &press_id);
             #[cfg(windows)]
             self.audio_source.clear();
@@ -442,6 +456,10 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
         }
         if self.legacy_audio_active {
             self.legacy_audio_active = false;
+            log::warn!(
+                target: "axonkey::mobile",
+                "Cancelling legacy audio stream (reason={reason})"
+            );
             #[cfg(windows)]
             self.audio_source.clear();
             #[cfg(target_os = "macos")]
@@ -491,7 +509,7 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
         binding: super::deck::TileActionBindings,
     ) -> Result<(u64, DeckSnapshot), String> {
         let (rev, snap) = self.deck.set_tile_binding(tile_id, binding)?;
-        self.cancel_voice_internal();
+        self.cancel_voice_internal("tile_binding_changed");
         self.clear_all_ui_presses();
         let next_epoch = self.next_epoch;
         let next_gen = self.allocate_generation();
@@ -520,7 +538,7 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
     ) -> Result<(u64, DeckSnapshot), String> {
         let (rev, snap, bindings) = self.deck.apply_preset(preset, voice_preset)?;
         self.last_managed_keys = bindings.keys().cloned().collect();
-        self.cancel_voice_internal();
+        self.cancel_voice_internal("preset_applied");
         self.clear_all_ui_presses();
         let next_epoch = self.next_epoch;
         let next_gen = self.allocate_generation();
@@ -584,7 +602,7 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                 .sync_from_managed_profile_with_previous(behaviors, &prev_keys)
         };
         if let Ok(Some((rev, snap))) = sync_result {
-            self.cancel_voice_internal();
+            self.cancel_voice_internal("profile_sync");
             self.clear_all_ui_presses();
             let next_epoch = self.next_epoch;
             let next_gen = self.allocate_generation();
@@ -834,6 +852,13 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
             tx,
         };
         let lease_id = session.issue_lease(now);
+        log::info!(
+            target: "axonkey::mobile",
+            "Mobile session authenticated: device={}, epoch={}, gen={}",
+            session.device_name,
+            input_epoch,
+            input_generation
+        );
         self.active = Some(session);
         #[cfg(target_os = "macos")]
         if let Some(audio) = &self.mac_audio {
@@ -861,13 +886,30 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
     }
 
     pub fn tick(&mut self, now: Instant) {
-        let expired = self.active.as_ref().is_some_and(|session| {
-            session.phase == SessionPhase::Active
-                && now.saturating_duration_since(session.last_alive_at)
-                    > Duration::from_millis(DEFAULT_LEASE_TTL_MS)
+        // Voice streaming on mobile Wi-Fi can pause briefly during background scans or
+        // RF retransmissions; keep the tight 750ms dead-man's-switch for non-voice held
+        // keys, while giving active voice utterances a wider grace window.
+        let liveness_ttl_ms = if self.is_voice_active() {
+            DEFAULT_VOICE_LEASE_TTL_MS
+        } else {
+            DEFAULT_LEASE_TTL_MS
+        };
+        let expired_ms = self.active.as_ref().and_then(|session| {
+            if session.phase != SessionPhase::Active {
+                return None;
+            }
+            let elapsed = now.saturating_duration_since(session.last_alive_at);
+            (elapsed > Duration::from_millis(liveness_ttl_ms)).then_some(elapsed.as_millis() as u64)
         });
-        if expired {
-            self.cancel_voice_internal();
+        if let Some(elapsed_ms) = expired_ms {
+            if self.is_voice_active() || !self.ui_presses.is_empty() {
+                log::warn!(
+                    target: "axonkey::mobile",
+                    "Mobile liveness lease expired after {elapsed_ms}ms (limit={liveness_ttl_ms}ms, voice_active={})",
+                    self.is_voice_active()
+                );
+            }
+            self.cancel_voice_internal("lease_expired");
             self.clear_all_ui_presses();
             let next_gen = self.allocate_generation();
             if let Some(session) = self.active.as_mut() {
@@ -904,11 +946,16 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
 
     /// Serial revoke barrier: invalidates epoch/voice, releases only this session's held outputs, clears accumulators.
     pub fn revoke_active_session(&mut self, reason: &str) {
-        self.cancel_voice_internal();
+        self.cancel_voice_internal(reason);
         self.clear_all_ui_presses();
         let Some(mut old) = self.active.take() else {
             return;
         };
+        log::info!(
+            target: "axonkey::mobile",
+            "Mobile session revoked: device={}, reason={reason}",
+            old.device_name
+        );
         #[cfg(target_os = "macos")]
         if let Some(audio) = &self.mac_audio {
             audio.set_a15_input_state(false, false);
@@ -1166,7 +1213,7 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                         && session.input_epoch == input_epoch
                 });
                 if matches {
-                    self.cancel_voice_internal();
+                    self.cancel_voice_internal("input_cancel");
                     self.clear_all_ui_presses();
                     let _ = self.input.revoke_session(&session_id);
                 }
@@ -1213,7 +1260,7 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                 }
 
                 // Cleanly finish/cancel any previous streaming or draining voice utterance first.
-                self.cancel_voice_internal();
+                self.cancel_voice_internal("superseded");
 
                 #[cfg(windows)]
                 {
@@ -1257,6 +1304,11 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                         };
                     }
                 }
+                log::info!(
+                    target: "axonkey::mobile",
+                    "Voice stream {stream_id} started (mode={trigger_mode:?}, keys={:?})",
+                    self.deck.resolve_voice_hold_keys()
+                );
                 self.active_voice = Some(ActiveVoiceStream {
                     session_id: session_id.clone(),
                     stream_id,
@@ -1317,6 +1369,11 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                 }
                 voice.phase = VoicePhase::Draining;
                 voice.final_sample_exclusive = Some(final_sample_exclusive);
+                log::info!(
+                    target: "axonkey::mobile",
+                    "Voice stream {stream_id} ended by client (received_samples={}, expected={final_sample_exclusive})",
+                    voice.next_sample_index
+                );
                 #[cfg(windows)]
                 self.audio_source.mark_eof();
                 #[cfg(target_os = "macos")]
@@ -1330,7 +1387,7 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                 session_id,
                 input_epoch,
                 stream_id,
-                ..
+                reason,
             } => {
                 let session_ok = self.active.as_ref().is_some_and(|s| {
                     s.session_id == conn_session_id
@@ -1343,7 +1400,12 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                         .as_ref()
                         .is_some_and(|v| v.stream_id == stream_id)
                 {
-                    self.cancel_voice_internal();
+                    let cancel_reason = if reason.is_empty() {
+                        "client_cancel".to_owned()
+                    } else {
+                        format!("client_cancel:{reason}")
+                    };
+                    self.cancel_voice_internal(&cancel_reason);
                 }
                 None
             }
@@ -1359,7 +1421,7 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                     && sample_rate == 16_000
                     && channels == 1
                 {
-                    self.cancel_voice_internal();
+                    self.cancel_voice_internal("legacy_superseded");
                     #[cfg(windows)]
                     {
                         self.audio_source.prepare_stream();
@@ -1482,7 +1544,7 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                 match self.deck.apply_preset(preset, voice_preset) {
                     Ok((rev, snap, bindings)) => {
                         self.last_managed_keys = bindings.keys().cloned().collect();
-                        self.cancel_voice_internal();
+                        self.cancel_voice_internal("preset_applied");
                         self.clear_all_ui_presses();
                         if let Some(session) = &self.active {
                             let _ = self.input.revoke_session(&session.session_id);
@@ -2753,6 +2815,160 @@ mod tests {
                 "tap:Ctrl+Shift+D"
             ]
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn voice_stream_survives_transient_wifi_jitter_past_750ms_and_expires_after_voice_grace() {
+        let dir = std::env::temp_dir().join(format!("axonkey-voice-grace-{}", Uuid::new_v4()));
+        let pairing = PairingStore::load(dir.join("peers.json")).unwrap();
+        let mut deck = DeckStore::load(dir.join("mobile-deck.json")).unwrap();
+        deck.set_tile_binding(
+            VOICE_KEY_ID.into(),
+            super::super::deck::TileActionBindings {
+                tap: vec![NativeBehavior::Shortcut {
+                    enabled: true,
+                    keys: vec!["Ctrl".into(), "Shift".into(), "D".into()],
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        struct RecordingBackend {
+            events: Arc<Mutex<Vec<String>>>,
+        }
+        impl MobileInputBackend for RecordingBackend {
+            fn execute_behaviors(&self, behaviors: &[NativeBehavior]) -> Result<(), String> {
+                let mut log = self.events.lock().unwrap();
+                for behavior in behaviors {
+                    if let NativeBehavior::Shortcut { keys, .. } = behavior {
+                        log.push(format!("tap:{}", keys.join("+")));
+                    }
+                }
+                Ok(())
+            }
+            fn inject_relative_motion(&self, _: i32, _: i32) -> Result<(), String> {
+                Ok(())
+            }
+            fn inject_absolute_pointer(&self, _: f64, _: f64) -> Result<(), String> {
+                Ok(())
+            }
+            fn inject_wheel(&self, _: i32, _: bool) -> Result<(), String> {
+                Ok(())
+            }
+            fn inject_mouse_button(&self, _: MouseButton, _: bool) -> Result<(), String> {
+                Ok(())
+            }
+            fn inject_key_edge(&self, key: &str, down: bool) -> Result<(), String> {
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push(format!("key:{key}:{down}"));
+                Ok(())
+            }
+        }
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let input = Arc::new(MobileInputController::new(RecordingBackend {
+            events: Arc::clone(&events),
+        }));
+        let mut coord = MobileCoordinator::new(
+            "host-voice-grace".into(),
+            "GracePC".into(),
+            "CA".into(),
+            pairing,
+            deck,
+            input,
+        );
+        coord.set_voice_trigger_mode(RecordingMode::Click);
+
+        let offer = coord.create_pairing_offer(vec!["127.0.0.1:49672".into()]);
+        let ServerMessage::PairResult {
+            peer_id: Some(pid),
+            peer_token: Some(ptok),
+            ..
+        } = coord.handle_pair_request(&offer.pair_token, "Phone")
+        else {
+            panic!("pair failed");
+        };
+        let (tx, _rx) = mpsc::channel(32);
+        let t0 = Instant::now();
+        let (sid, ready) = coord
+            .claim_control(&pid, &ptok, "Phone", tx, t0)
+            .expect("auth");
+        let ServerMessage::ServerReady {
+            input_epoch: epoch,
+            input_generation: gen,
+            lease_id: lease,
+            ..
+        } = ready
+        else {
+            panic!("expected ready");
+        };
+
+        // Start a Click-mode voice stream.
+        coord.handle_session_message_with_effects(
+            &sid,
+            ClientMessage::VoiceBegin {
+                session_id: sid.clone(),
+                input_epoch: epoch,
+                input_generation: gen,
+                seq: 1,
+                lease_id: lease,
+                request_id: "vb-grace-1".into(),
+                stream_id: 1,
+            },
+            t0,
+        );
+        assert!(coord.is_voice_active());
+        assert_eq!(*events.lock().unwrap(), vec!["tap:Ctrl+Shift+D"]);
+
+        // Simulate a 1500ms Wi-Fi stall (> 750ms DEFAULT_LEASE_TTL_MS, < 5000ms voice grace):
+        // voice must stay active, generation must not bump, and no closing tap may fire.
+        let t_jitter = t0 + Duration::from_millis(1_500);
+        coord.tick(t_jitter);
+        assert!(coord.is_voice_active());
+        assert_eq!(coord.active_session_info().unwrap().input_generation, gen);
+        assert_eq!(*events.lock().unwrap(), vec!["tap:Ctrl+Shift+D"]);
+
+        // Buffered AKA1 audio arrives after Wi-Fi recovers and refreshes last_alive_at.
+        let pcm = [1200i16; 160];
+        let pcm_bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let t_recover = t0 + Duration::from_millis(1_600);
+        assert!(coord.handle_binary_audio(
+            &sid,
+            Aka1AudioFrame {
+                format: 1,
+                flags: 0,
+                input_generation: gen,
+                stream_id: 1,
+                first_sample_index: 0,
+                pcm_le_bytes: &pcm_bytes,
+            },
+            t_recover,
+        ));
+
+        // 4 seconds after recovery is still within the 5s voice grace window.
+        coord.tick(t_recover + Duration::from_millis(4_000));
+        assert!(coord.is_voice_active());
+        assert_eq!(coord.active_session_info().unwrap().input_generation, gen);
+
+        // Exceeding DEFAULT_VOICE_LEASE_TTL_MS (> 5000ms without packets) cancels voice cleanly.
+        let t_expired = t_recover + Duration::from_millis(DEFAULT_VOICE_LEASE_TTL_MS + 100);
+        coord.tick(t_expired);
+        assert!(!coord.is_voice_active());
+        assert!(coord.active_session_info().unwrap().input_generation > gen);
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec!["tap:Ctrl+Shift+D", "tap:Ctrl+Shift+D"]
+        );
+
+        // Once voice is no longer active, normal 750ms lease expiry still applies for held inputs.
+        let gen2 = coord.active_session_info().unwrap().input_generation;
+        coord.tick(t_expired + Duration::from_millis(DEFAULT_LEASE_TTL_MS + 100));
+        assert!(coord.active_session_info().unwrap().input_generation > gen2);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
