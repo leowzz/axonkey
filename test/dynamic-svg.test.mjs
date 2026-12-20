@@ -563,3 +563,39 @@ test('presetSync converts Rust bindings & behaviors, infers active preset/voice,
     resetSyncedPresetRevisionForTest()
   }
 })
+
+test('inline voice-dock zone renders mobile.voice in place with padHeight and avoids duplicate bottom key-voice', () => {
+  const snap = makeBaseSnapshot(
+    [
+      {
+        id: 'gesture-deck',
+        name: '手势触控台',
+        layout: 'remote',
+        columns: 4,
+        tiles: [
+          makeTile('t.back', '删除', { colSpan: 2, actionSummary: 'Backspace' }),
+          makeTile('t.enter', '回车', { colSpan: 2, actionSummary: 'Enter' }),
+        ],
+        zones: [
+          { id: 'z-voice', kind: 'voice-dock', padHeight: 'tall', tileIds: [] },
+          { id: 'z-actions', kind: 'bento-grid', columns: 4, tileIds: ['t.back', 't.enter'] },
+        ],
+      },
+    ],
+    'gesture-deck',
+  )
+  const svgText = synthesizeMobileDescriptorSvg(snap, 'gesture-deck')
+  const voiceMatches = svgText.match(/id="key-voice"/g) ?? []
+  assert.equal(voiceMatches.length, 1, 'must render exactly one #key-voice element')
+  assert.ok(svgText.includes('height="62"'), 'tall voice-dock must use 62px SVG height')
+  const pkg = buildDynamicMobileSupportPackage(snap, 'gesture-deck')
+  assert.deepEqual(
+    pkg.inputs.map(i => i.id),
+    ['mobile.voice', 't.back', 't.enter'],
+    'inline voice-dock placed above action tiles must order mobile.voice before them',
+  )
+  assert.ok(
+    svgText.indexOf('id="key-voice"') < svgText.indexOf('data-ak-key="t.back"'),
+    'inline voice-dock SVG group must appear before following action tiles',
+  )
+})

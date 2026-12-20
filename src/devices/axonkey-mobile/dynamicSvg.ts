@@ -5,7 +5,7 @@ import type { DeviceSupportPackage } from '../types.ts'
 export type TileMode = 'gesture' | 'hold'
 export type TileAccent = 'slate' | 'blue' | 'emerald' | 'amber' | 'rose' | 'violet'
 export type PageLayout = 'remote' | 'grid'
-export type DeckZoneKind = 'bento-grid' | 'dpad-3x3' | 'pointer-pad' | 'gesture-pad'
+export type DeckZoneKind = 'bento-grid' | 'dpad-3x3' | 'pointer-pad' | 'gesture-pad' | 'voice-dock'
 export type EmbeddedPointerMode = 'trackpad' | 'relative'
 export type EmbeddedPadHeight = 'compact' | 'standard' | 'tall'
 export type StarterPresetId = 'daily-remote' | 'vibe-coding' | 'presentation-media' | 'blank-canvas'
@@ -215,6 +215,7 @@ export function normalizePageZones(page: MobileDeckPage): MobileDeckZone[] {
         zone.kind === 'dpad-3x3' ||
         zone.kind === 'pointer-pad' ||
         zone.kind === 'gesture-pad' ||
+        zone.kind === 'voice-dock' ||
         zone.kind === 'bento-grid'
           ? zone.kind
           : 'bento-grid'
@@ -270,13 +271,13 @@ export function normalizePageZones(page: MobileDeckPage): MobileDeckZone[] {
           ? { padHeight: zone.padHeight }
           : {}),
         ...(typeof zone.showButtons === 'boolean' ? { showButtons: zone.showButtons } : {}),
-        tileIds: rawTileIds,
+        tileIds: kind === 'pointer-pad' || kind === 'voice-dock' ? [] : rawTileIds,
       })
     })
 
     const referenced = new Set<string>()
     for (const zone of zones) {
-      if (zone.kind === 'pointer-pad') continue
+      if (zone.kind === 'pointer-pad' || zone.kind === 'voice-dock') continue
       const limit = zone.kind === 'dpad-3x3' ? 9 : zone.kind === 'gesture-pad' ? 6 : zone.tileIds.length
       for (let i = 0; i < limit && i < zone.tileIds.length; i++) {
         const id = zone.tileIds[i]
@@ -564,11 +565,53 @@ export function synthesizeMobileDescriptorSvg(snapshot: DeckSnapshot, targetPage
   const contentWidth = 252
   const zoneGap = 12
   let cursorY = 50
+  let voiceRendered = false
+
+  const appendVoiceKey = (voiceY: number, voiceH: number) => {
+    const voiceRx = Math.min(18, Math.round(voiceH * 0.3))
+    const voiceCx = contentX + contentWidth / 2
+    const voiceCy = voiceY + voiceH / 2
+    const iconY = voiceCy - 9.5
+
+    bodyFragments.push(
+      `  <g id="key-voice" data-ak-key="${VOICE_KEY_ID}" data-ak-role="input">`,
+      `    <rect x="${contentX}" y="${fmt(voiceY)}" width="${contentWidth}" height="${voiceH}" rx="${voiceRx}" fill="${KEYCAP_ELEVATED_FILL}" stroke="${KEYCAP_ELEVATED_STROKE}" stroke-width="1.3" />`,
+      `    <g transform="translate(114 ${fmt(iconY)})" stroke="${INK_PRIMARY}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">`,
+      `      <rect x="5" y="1" width="6" height="10" rx="3" />`,
+      `      <path d="M2 8.5a6 6 0 0 0 12 0" />`,
+      `      <path d="M8 14.5v3.5" />`,
+      `      <path d="M5.5 18h5" />`,
+      `    </g>`,
+      `    <text x="168" y="${fmt(voiceCy + 4.5)}" fill="${INK_PRIMARY}" font-size="12.5" font-weight="600" text-anchor="middle">按住说话</text>`,
+      `  </g>`,
+    )
+
+    inputRecords.push({
+      id: VOICE_KEY_ID,
+      domId: 'key-voice',
+      label: '语音键（按住说话）',
+      short: '语音',
+      icon: 'mic',
+      anchorX: voiceCx,
+      anchorY: voiceCy,
+      regionPath: roundedRectPath(contentX, voiceY, contentWidth, voiceH, voiceRx),
+    })
+    voiceRendered = true
+  }
 
   const isClassicRemote = selectedPage.layout === 'remote' || selectedPage.id === 'classic-remote'
 
   zones.forEach((zone, zoneIdx) => {
     if (zoneIdx > 0) cursorY += zoneGap
+
+    if (zone.kind === 'voice-dock') {
+      const voiceH = zone.padHeight === 'compact' ? 42 : zone.padHeight === 'tall' ? 62 : 50
+      if (!voiceRendered) {
+        appendVoiceKey(cursorY, voiceH)
+      }
+      cursorY += voiceH
+      return
+    }
 
     if (zone.kind === 'pointer-pad') {
       const showButtons = zone.showButtons !== false
@@ -887,38 +930,16 @@ export function synthesizeMobileDescriptorSvg(snapshot: DeckSnapshot, targetPage
     cursorY += gridHeight
   })
 
-  // Dedicated bottom Voice Key (mobile.voice) — calm Plan B elevated pill, zero technical jargon
-  const voiceY = cursorY + 14
-  const voiceH = 50
-  const voiceRx = 15
-  const voiceCx = contentX + contentWidth / 2
-  const voiceCy = voiceY + voiceH / 2
+  // Dedicated bottom Voice Key (mobile.voice) when the page has no inline `voice-dock` zone
+  let contentBottomY = cursorY
+  if (!voiceRendered) {
+    const voiceY = cursorY + 14
+    const voiceH = 50
+    appendVoiceKey(voiceY, voiceH)
+    contentBottomY = voiceY + voiceH
+  }
 
-  bodyFragments.push(
-    `  <g id="key-voice" data-ak-key="${VOICE_KEY_ID}" data-ak-role="input">`,
-    `    <rect x="${contentX}" y="${fmt(voiceY)}" width="${contentWidth}" height="${voiceH}" rx="${voiceRx}" fill="${KEYCAP_ELEVATED_FILL}" stroke="${KEYCAP_ELEVATED_STROKE}" stroke-width="1.3" />`,
-    `    <g transform="translate(114 ${fmt(voiceY + 15)})" stroke="${INK_PRIMARY}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">`,
-    `      <rect x="5" y="1" width="6" height="10" rx="3" />`,
-    `      <path d="M2 8.5a6 6 0 0 0 12 0" />`,
-    `      <path d="M8 14.5v3.5" />`,
-    `      <path d="M5.5 18h5" />`,
-    `    </g>`,
-    `    <text x="168" y="${fmt(voiceCy + 4.5)}" fill="${INK_PRIMARY}" font-size="12.5" font-weight="600" text-anchor="middle">按住说话</text>`,
-    `  </g>`,
-  )
-
-  inputRecords.push({
-    id: VOICE_KEY_ID,
-    domId: 'key-voice',
-    label: '语音键（按住说话）',
-    short: '语音',
-    icon: 'mic',
-    anchorX: voiceCx,
-    anchorY: voiceCy,
-    regionPath: roundedRectPath(contentX, voiceY, contentWidth, voiceH, voiceRx),
-  })
-
-  const homePillY = voiceY + voiceH + 12
+  const homePillY = contentBottomY + 12
   const totalHeight = Math.max(360, Math.ceil(homePillY + 24))
   const safePageName = selectedPage.name?.trim() || '自定义面板'
 

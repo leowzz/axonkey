@@ -528,6 +528,8 @@ pub enum DeckZoneKind {
     PointerPad,
     #[serde(rename = "gesture-pad")]
     GesturePad,
+    #[serde(rename = "voice-dock")]
+    VoiceDock,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]

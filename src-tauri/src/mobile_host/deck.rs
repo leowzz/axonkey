@@ -444,6 +444,9 @@ impl DeckStore {
                     for slot_id in &mut zone.tile_ids {
                         *slot_id = slot_id.trim().to_owned();
                     }
+                    if zone.kind == DeckZoneKind::VoiceDock {
+                        zone.tile_ids.clear();
+                    }
                     if zone.kind == DeckZoneKind::GesturePad {
                         if zone.tile_ids.len() > 6 {
                             return Err(DeckUpdateError::Invalid(
@@ -2302,8 +2305,39 @@ mod tests {
             Err(DeckUpdateError::Invalid(_))
         ));
 
-        let reloaded = DeckStore::load(path).unwrap();
+        let reloaded = DeckStore::load(path.clone()).unwrap();
         assert_eq!(reloaded.snapshot(), snap2);
+
+        // Verify `voice-dock` zone with padHeight round-trips and clears tileIds
+        let mut voice_page = snap2.pages[0].clone();
+        voice_page.zones.push(MobileDeckZone {
+            id: "z-voice".into(),
+            kind: DeckZoneKind::VoiceDock,
+            columns: None,
+            pointer_mode: None,
+            pad_height: Some(EmbeddedPadHeight::Tall),
+            show_buttons: None,
+            tile_ids: vec!["ignored".into()],
+        });
+        let (_, snap_voice) = store
+            .apply_layout_patch(
+                rev2,
+                DeckLayoutPatch {
+                    pages: Some(vec![voice_page]),
+                    ..Default::default()
+                },
+            )
+            .ok()
+            .expect("valid voice-dock zone should succeed");
+        let voice_zone = &snap_voice.pages[0].zones[2];
+        assert_eq!(voice_zone.kind, DeckZoneKind::VoiceDock);
+        assert_eq!(voice_zone.pad_height, Some(EmbeddedPadHeight::Tall));
+        assert!(voice_zone.tile_ids.is_empty());
+        let voice_wire = serde_json::to_value(&snap_voice.pages[0].zones[2]).unwrap();
+        assert_eq!(voice_wire["kind"], "voice-dock");
+        assert_eq!(voice_wire["padHeight"], "tall");
+        assert_eq!(DeckStore::load(path).unwrap().snapshot(), snap_voice);
+
         let _ = fs::remove_dir_all(&dir);
     }
 
