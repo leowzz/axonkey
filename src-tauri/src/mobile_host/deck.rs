@@ -2336,7 +2336,27 @@ mod tests {
         let voice_wire = serde_json::to_value(&snap_voice.pages[0].zones[2]).unwrap();
         assert_eq!(voice_wire["kind"], "voice-dock");
         assert_eq!(voice_wire["padHeight"], "tall");
-        assert_eq!(DeckStore::load(path).unwrap().snapshot(), snap_voice);
+
+        // Verify `fill` padHeight round-trips on pointer-pad
+        let mut fill_page = snap_voice.pages[0].clone();
+        fill_page.zones[0].pad_height = Some(EmbeddedPadHeight::Fill);
+        let (_, snap_fill) = store
+            .apply_layout_patch(
+                rev2 + 1,
+                DeckLayoutPatch {
+                    pages: Some(vec![fill_page]),
+                    ..Default::default()
+                },
+            )
+            .ok()
+            .expect("valid fill padHeight should succeed");
+        assert_eq!(
+            snap_fill.pages[0].zones[0].pad_height,
+            Some(EmbeddedPadHeight::Fill)
+        );
+        let fill_wire = serde_json::to_value(&snap_fill.pages[0].zones[0]).unwrap();
+        assert_eq!(fill_wire["padHeight"], "fill");
+        assert_eq!(DeckStore::load(path).unwrap().snapshot(), snap_fill);
 
         let _ = fs::remove_dir_all(&dir);
     }

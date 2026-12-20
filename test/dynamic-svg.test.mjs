@@ -433,6 +433,16 @@ test('gesture-pad renders 6 interactive hotzones in canonical [up, down, left, r
   assert.equal(normalized[1].padHeight, 'tall')
   assert.deepEqual(normalized[2].tileIds, ['extra.orphan'])
 
+  const fillNormalized = normalizePageZones({
+    ...gesturePage,
+    zones: [{ ...gesturePage.zones[0], padHeight: 'fill' }, gesturePage.zones[1]],
+  })
+  assert.equal(fillNormalized[0].padHeight, 'fill')
+  const fillSvg = synthesizeMobileDescriptorSvg(
+    makeBaseSnapshot([{ ...gesturePage, zones: [{ ...gesturePage.zones[0], padHeight: 'fill' }, gesturePage.zones[1]] }]),
+  )
+  assert.ok(fillSvg.includes('height="164"'), 'pointer-pad fill height should render at tall preview height in SVG')
+
   const snapshot = makeBaseSnapshot([gesturePage])
   const svg = synthesizeMobileDescriptorSvg(snapshot)
   assert.ok(!svg.includes('>左键<'), 'showButtons=false on pointer-pad must hide Left/Right button strip')

@@ -546,6 +546,7 @@ pub enum EmbeddedPadHeight {
     Compact,
     Standard,
     Tall,
+    Fill,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]

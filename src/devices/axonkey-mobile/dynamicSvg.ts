@@ -7,7 +7,7 @@ export type TileAccent = 'slate' | 'blue' | 'emerald' | 'amber' | 'rose' | 'viol
 export type PageLayout = 'remote' | 'grid'
 export type DeckZoneKind = 'bento-grid' | 'dpad-3x3' | 'pointer-pad' | 'gesture-pad' | 'voice-dock'
 export type EmbeddedPointerMode = 'trackpad' | 'relative'
-export type EmbeddedPadHeight = 'compact' | 'standard' | 'tall'
+export type EmbeddedPadHeight = 'compact' | 'standard' | 'tall' | 'fill'
 export type StarterPresetId = 'daily-remote' | 'vibe-coding' | 'presentation-media' | 'blank-canvas'
 export type VoicePresetKind = 'hold-alt' | 'system-win-h' | 'ctrl-win' | 'pure-mic'
 
@@ -267,7 +267,10 @@ export function normalizePageZones(page: MobileDeckPage): MobileDeckZone[] {
         kind,
         ...(zone.columns !== undefined ? { columns: clampColumns(zone.columns) } : {}),
         ...(zone.pointerMode !== undefined ? { pointerMode: zone.pointerMode } : {}),
-        ...(zone.padHeight === 'compact' || zone.padHeight === 'standard' || zone.padHeight === 'tall'
+        ...(zone.padHeight === 'compact' ||
+        zone.padHeight === 'standard' ||
+        zone.padHeight === 'tall' ||
+        zone.padHeight === 'fill'
           ? { padHeight: zone.padHeight }
           : {}),
         ...(typeof zone.showButtons === 'boolean' ? { showButtons: zone.showButtons } : {}),
@@ -615,7 +618,8 @@ export function synthesizeMobileDescriptorSvg(snapshot: DeckSnapshot, targetPage
 
     if (zone.kind === 'pointer-pad') {
       const showButtons = zone.showButtons !== false
-      const padH = zone.padHeight === 'compact' ? 96 : zone.padHeight === 'tall' ? 164 : 124
+      const padH =
+        zone.padHeight === 'compact' ? 96 : zone.padHeight === 'tall' || zone.padHeight === 'fill' ? 164 : 124
       const innerH = showButtons ? padH - 36 : padH - 16
       const innerCenterY = cursorY + 8 + innerH / 2
       const cx = contentX + contentWidth / 2
@@ -649,7 +653,7 @@ export function synthesizeMobileDescriptorSvg(snapshot: DeckSnapshot, targetPage
     if (zone.kind === 'gesture-pad') {
       const wellX = 32
       const wellW = 256
-      const rowH = zone.padHeight === 'compact' ? 40 : zone.padHeight === 'tall' ? 52 : 46
+      const rowH = zone.padHeight === 'compact' ? 40 : zone.padHeight === 'tall' || zone.padHeight === 'fill' ? 52 : 46
       const rowGap = 6
       const topPad = 24
       const yUp = cursorY + topPad
