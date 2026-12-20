@@ -1,0 +1,262 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:ak="urn:axonkey:device:1" width="340" height="856" viewBox="0 0 340 856" fill="none" role="img" aria-labelledby="device-title device-description" data-ak-schema="axonkey.device/1" data-ak-device="siri-remote-2" data-ak-revision="1" data-ak-status="active">
+  <title id="device-title">Siri Remote 2 按键区：正面与右侧面</title>
+  <desc id="device-description">Siri Remote 第 2/3 代（A2540 / A2854）银色遥控器正面十二键与右侧面 Siri 语音键，支持蓝牙 BLE 0xFB 16 位按键掩码及 Consumer / Keyboard HID 报文映射；语音麦克风与圆盘触控滑动暂未启用。</desc>
+  <metadata>
+    <ak:device schema="axonkey.device/1" id="siri-remote-2" vendor="Apple" model="A2540 / A2854" revision="1" display-name="Siri Remote 2" status="active">
+      <ak:identity>
+        <ak:match transport="bluetooth-hid" vid="0x004C|0x01004C|0x02004C" pid="0x0314|0x0315" usage-page="0x0C|0x01|0x07|0xFF00" service="00001812-0000-1000-8000-00805F9B34FB" windows-prefix="BTHLEDEVICE" serial-policy="reject-ambiguous" required="true" />
+        <ak:match transport="usb-hid" vid="0x05AC" pid="0x0314|0x0315" usage-page="0x0C|0x01|0x07|0xFF00" windows-prefix="HID\" serial-policy="reject-ambiguous" />
+        <ak:match transport="usb-hid" vid="0x05AC" pid="0x0314|0x0315" usage-page="0x0C|0x01|0x07|0xFF00" windows-prefix="USB\" serial-policy="reject-ambiguous" />
+      </ak:identity>
+      <ak:reports>
+        <ak:report id="ble-buttons" direction="input" report-id="0xFB" length="3" encoding="bit-field" prefix="0xFB" state-group="ble-buttons" />
+        <ak:report id="consumer" direction="input" report-id="0x01" length="3" encoding="le-u16-single" usage-page="0x0C" payload-offset="1" endian="little" state-group="consumer" />
+        <ak:report id="consumer-2" direction="input" report-id="0x02" length="3" encoding="le-u16-single" usage-page="0x0C" payload-offset="1" endian="little" state-group="consumer" />
+        <ak:report id="consumer-3" direction="input" report-id="0x03" length="3" encoding="le-u16-single" usage-page="0x0C" payload-offset="1" endian="little" state-group="consumer" />
+        <ak:report id="consumer-no-id" direction="input" length="2" encoding="le-u16-single" usage-page="0x0C" payload-offset="0" endian="little" state-group="consumer" />
+        <ak:report id="keyboard-boot" direction="input" length="8" encoding="boot-keyboard" usage-page="0x07" payload-offset="2" slot-count="6" state-group="keyboard" />
+        <ak:report id="keyboard" direction="input" report-id="0x01" length="9" encoding="boot-keyboard" usage-page="0x07" payload-offset="3" slot-count="6" prefix="0x01 0x00 0x00" state-group="keyboard" />
+      </ak:reports>
+      <ak:inputs>
+        <ak:input id="siri-remote-2.power" label="电源" short="电源" icon="power" kind="button" order="0" target="#key-power" original="false" binding="captured">
+          <ak:source report="ble-buttons" offset="1" bit="4" width="1" equals="1" />
+          <ak:source report="consumer" page="0x0C" usage="0x0030" />
+          <ak:source report="consumer-2" page="0x0C" usage="0x0030" />
+          <ak:source report="consumer-3" page="0x0C" usage="0x0030" />
+          <ak:source report="consumer-no-id" page="0x0C" usage="0x0030" />
+          <ak:source report="keyboard-boot" page="0x07" usage="0x0066" />
+          <ak:source report="keyboard" page="0x07" usage="0x0066" />
+          <ak:hid-capture version="1" press="FB 10 00" press-length="3" release="FB 00 00" release-length="3" />
+        </ak:input>
+        <ak:input id="siri-remote-2.up" label="方向上" short="上" icon="up" kind="button" order="1" target="#key-up" original="false" binding="captured">
+          <ak:source report="ble-buttons" offset="2" bit="1" width="1" equals="1" />
+          <ak:source report="consumer" page="0x0C" usage="0x0042" />
+          <ak:source report="consumer-2" page="0x0C" usage="0x0042" />
+          <ak:source report="consumer-3" page="0x0C" usage="0x0042" />
+          <ak:source report="consumer-no-id" page="0x0C" usage="0x0042" />
+          <ak:source report="keyboard-boot" page="0x07" usage="0x0052" />
+          <ak:source report="keyboard" page="0x07" usage="0x0052" />
+          <ak:hid-capture version="1" press="FB 00 02" press-length="3" release="FB 00 00" release-length="3" />
+        </ak:input>
+        <ak:input id="siri-remote-2.right" label="方向右" short="右" icon="right" kind="button" order="2" target="#key-right" original="false" binding="captured">
+          <ak:source report="ble-buttons" offset="2" bit="2" width="1" equals="1" />
+          <ak:source report="consumer" page="0x0C" usage="0x0045" />
+          <ak:source report="consumer-2" page="0x0C" usage="0x0045" />
+          <ak:source report="consumer-3" page="0x0C" usage="0x0045" />
+          <ak:source report="consumer-no-id" page="0x0C" usage="0x0045" />
+          <ak:source report="keyboard-boot" page="0x07" usage="0x004F" />
+          <ak:source report="keyboard" page="0x07" usage="0x004F" />
+          <ak:hid-capture version="1" press="FB 00 04" press-length="3" release="FB 00 00" release-length="3" />
+        </ak:input>
+        <ak:input id="siri-remote-2.down" label="方向下" short="下" icon="down" kind="button" order="3" target="#key-down" original="false" binding="captured">
+          <ak:source report="ble-buttons" offset="2" bit="3" width="1" equals="1" />
+          <ak:source report="consumer" page="0x0C" usage="0x0043" />
+          <ak:source report="consumer-2" page="0x0C" usage="0x0043" />
+          <ak:source report="consumer-3" page="0x0C" usage="0x0043" />
+          <ak:source report="consumer-no-id" page="0x0C" usage="0x0043" />
+          <ak:source report="keyboard-boot" page="0x07" usage="0x0051" />
+          <ak:source report="keyboard" page="0x07" usage="0x0051" />
+          <ak:hid-capture version="1" press="FB 00 08" press-length="3" release="FB 00 00" release-length="3" />
+        </ak:input>
+        <ak:input id="siri-remote-2.left" label="方向左" short="左" icon="left" kind="button" order="4" target="#key-left" original="false" binding="captured">
+          <ak:source report="ble-buttons" offset="2" bit="4" width="1" equals="1" />
+          <ak:source report="consumer" page="0x0C" usage="0x0044" />
+          <ak:source report="consumer-2" page="0x0C" usage="0x0044" />
+          <ak:source report="consumer-3" page="0x0C" usage="0x0044" />
+          <ak:source report="consumer-no-id" page="0x0C" usage="0x0044" />
+          <ak:source report="keyboard-boot" page="0x07" usage="0x0050" />
+          <ak:source report="keyboard" page="0x07" usage="0x0050" />
+          <ak:hid-capture version="1" press="FB 00 10" press-length="3" release="FB 00 00" release-length="3" />
+        </ak:input>
+        <ak:input id="siri-remote-2.select" label="确认 (Select)" short="Select" icon="center" kind="button" order="5" target="#key-select" original="false" binding="captured">
+          <ak:source report="ble-buttons" offset="1" bit="3" width="1" equals="1" />
+          <ak:source report="consumer" page="0x0C" usage="0x0041" />
+          <ak:source report="consumer" page="0x0C" usage="0x0080" />
+          <ak:source report="consumer-2" page="0x0C" usage="0x0041" />
+          <ak:source report="consumer-2" page="0x0C" usage="0x0080" />
+          <ak:source report="consumer-3" page="0x0C" usage="0x0041" />
+          <ak:source report="consumer-3" page="0x0C" usage="0x0080" />
+          <ak:source report="consumer-no-id" page="0x0C" usage="0x0041" />
+          <ak:source report="consumer-no-id" page="0x0C" usage="0x0080" />
+          <ak:source report="keyboard-boot" page="0x07" usage="0x002C" />
+          <ak:source report="keyboard" page="0x07" usage="0x002C" />
+          <ak:hid-capture version="1" press="FB 08 00" press-length="3" release="FB 00 00" release-length="3" />
+        </ak:input>
+        <ak:input id="siri-remote-2.back" label="返回" short="返回" icon="back" kind="button" order="6" target="#key-back" original="false" binding="captured">
+          <ak:source report="ble-buttons" offset="1" bit="6" width="1" equals="1" />
+          <ak:source report="consumer" page="0x0C" usage="0x0224" />
+          <ak:source report="consumer" page="0x0C" usage="0x0040" />
+          <ak:source report="consumer-2" page="0x0C" usage="0x0224" />
+          <ak:source report="consumer-2" page="0x0C" usage="0x0040" />
+          <ak:source report="consumer-3" page="0x0C" usage="0x0224" />
+          <ak:source report="consumer-3" page="0x0C" usage="0x0040" />
+          <ak:source report="consumer-no-id" page="0x0C" usage="0x0224" />
+          <ak:source report="consumer-no-id" page="0x0C" usage="0x0040" />
+          <ak:source report="keyboard-boot" page="0x07" usage="0x0029" />
+          <ak:source report="keyboard" page="0x07" usage="0x0029" />
+          <ak:hid-capture version="1" press="FB 40 00" press-length="3" release="FB 00 00" release-length="3" />
+        </ak:input>
+        <ak:input id="siri-remote-2.tv" label="TV / 主页" short="TV" icon="tv" kind="button" order="7" target="#key-tv" original="false" binding="captured">
+          <ak:source report="ble-buttons" offset="1" bit="0" width="1" equals="1" />
+          <ak:source report="consumer" page="0x0C" usage="0x0060" />
+          <ak:source report="consumer" page="0x0C" usage="0x0223" />
+          <ak:source report="consumer-2" page="0x0C" usage="0x0060" />
+          <ak:source report="consumer-2" page="0x0C" usage="0x0223" />
+          <ak:source report="consumer-3" page="0x0C" usage="0x0060" />
+          <ak:source report="consumer-3" page="0x0C" usage="0x0223" />
+          <ak:source report="consumer-no-id" page="0x0C" usage="0x0060" />
+          <ak:source report="consumer-no-id" page="0x0C" usage="0x0223" />
+          <ak:source report="keyboard-boot" page="0x07" usage="0x0028" />
+          <ak:source report="keyboard" page="0x07" usage="0x0028" />
+          <ak:hid-capture version="1" press="FB 01 00" press-length="3" release="FB 00 00" release-length="3" />
+        </ak:input>
+        <ak:input id="siri-remote-2.play-pause" label="播放 / 暂停" short="播放" icon="center" kind="button" order="8" target="#key-play-pause" original="false" binding="captured">
+          <ak:source report="ble-buttons" offset="2" bit="0" width="1" equals="1" />
+          <ak:source report="consumer" page="0x0C" usage="0x00CD" />
+          <ak:source report="consumer" page="0x0C" usage="0x00B0" />
+          <ak:source report="consumer" page="0x0C" usage="0x00B1" />
+          <ak:source report="consumer-2" page="0x0C" usage="0x00CD" />
+          <ak:source report="consumer-2" page="0x0C" usage="0x00B0" />
+          <ak:source report="consumer-2" page="0x0C" usage="0x00B1" />
+          <ak:source report="consumer-3" page="0x0C" usage="0x00CD" />
+          <ak:source report="consumer-3" page="0x0C" usage="0x00B0" />
+          <ak:source report="consumer-3" page="0x0C" usage="0x00B1" />
+          <ak:source report="consumer-no-id" page="0x0C" usage="0x00CD" />
+          <ak:source report="consumer-no-id" page="0x0C" usage="0x00B0" />
+          <ak:source report="consumer-no-id" page="0x0C" usage="0x00B1" />
+          <ak:hid-capture version="1" press="FB 00 01" press-length="3" release="FB 00 00" release-length="3" />
+        </ak:input>
+        <ak:input id="siri-remote-2.mute" label="静音" short="静音" icon="mute" kind="button" order="9" target="#key-mute" original="false" binding="captured">
+          <ak:source report="ble-buttons" offset="1" bit="7" width="1" equals="1" />
+          <ak:source report="consumer" page="0x0C" usage="0x00E2" />
+          <ak:source report="consumer-2" page="0x0C" usage="0x00E2" />
+          <ak:source report="consumer-3" page="0x0C" usage="0x00E2" />
+          <ak:source report="consumer-no-id" page="0x0C" usage="0x00E2" />
+          <ak:hid-capture version="1" press="FB 80 00" press-length="3" release="FB 00 00" release-length="3" />
+        </ak:input>
+        <ak:input id="siri-remote-2.volume-up" label="音量加" short="音量 +" icon="volumeUp" kind="button" order="10" target="#key-volume-up" original="false" binding="captured">
+          <ak:source report="ble-buttons" offset="1" bit="1" width="1" equals="1" />
+          <ak:source report="consumer" page="0x0C" usage="0x00E9" />
+          <ak:source report="consumer-2" page="0x0C" usage="0x00E9" />
+          <ak:source report="consumer-3" page="0x0C" usage="0x00E9" />
+          <ak:source report="consumer-no-id" page="0x0C" usage="0x00E9" />
+          <ak:hid-capture version="1" press="FB 02 00" press-length="3" release="FB 00 00" release-length="3" />
+        </ak:input>
+        <ak:input id="siri-remote-2.volume-down" label="音量减" short="音量 -" icon="volumeDown" kind="button" order="11" target="#key-volume-down" original="false" binding="captured">
+          <ak:source report="ble-buttons" offset="1" bit="2" width="1" equals="1" />
+          <ak:source report="consumer" page="0x0C" usage="0x00EA" />
+          <ak:source report="consumer-2" page="0x0C" usage="0x00EA" />
+          <ak:source report="consumer-3" page="0x0C" usage="0x00EA" />
+          <ak:source report="consumer-no-id" page="0x0C" usage="0x00EA" />
+          <ak:hid-capture version="1" press="FB 04 00" press-length="3" release="FB 00 00" release-length="3" />
+        </ak:input>
+        <ak:input id="siri-remote-2.siri" label="Siri / 语音" short="Siri" icon="mic" kind="button" order="12" target="#key-siri" original="false" binding="captured">
+          <ak:source report="ble-buttons" offset="1" bit="5" width="1" equals="1" />
+          <ak:source report="consumer" page="0x0C" usage="0x0004" />
+          <ak:source report="consumer" page="0x0C" usage="0x0221" />
+          <ak:source report="consumer-2" page="0x0C" usage="0x0004" />
+          <ak:source report="consumer-2" page="0x0C" usage="0x0221" />
+          <ak:source report="consumer-3" page="0x0C" usage="0x0004" />
+          <ak:source report="consumer-3" page="0x0C" usage="0x0221" />
+          <ak:source report="consumer-no-id" page="0x0C" usage="0x0004" />
+          <ak:source report="consumer-no-id" page="0x0C" usage="0x0221" />
+          <ak:hid-capture version="1" press="FB 20 00" press-length="3" release="FB 00 00" release-length="3" />
+        </ak:input>
+      </ak:inputs>
+    </ak:device>
+  </metadata>
+
+  <g id="front-view" data-ak-view="front" aria-label="正面按键区">
+    <rect x="20" y="20" width="210" height="816" rx="44" fill="#e5e8ed" stroke="#969da8" stroke-width="2" />
+    <rect x="24" y="24" width="202" height="808" rx="40" fill="none" stroke="#f6f8fb" stroke-width="1.2" />
+    <path d="M 230 294 h 3 a 2 2 0 0 1 2 2 v 72 a 2 2 0 0 1 -2 2 h -3 Z" fill="#cfd5de" stroke="#969da8" stroke-width="1" aria-hidden="true" />
+    <rect x="119" y="45" width="12" height="3.6" rx="1.8" fill="#59606a" aria-hidden="true" />
+
+    <g id="key-power" data-ak-key="siri-remote-2.power" data-ak-role="input" role="button" tabindex="0" aria-label="电源">
+      <circle cx="176" cy="62" r="16" fill="#d7dce3" stroke="#8b929e" stroke-width="1.6" />
+      <path d="M 176 53.5 V 61.5 M 170.8 56.6 A 7.2 7.2 0 1 0 181.2 56.6" fill="none" stroke="#454c56" stroke-width="2" stroke-linecap="round" />
+    </g>
+
+    <circle cx="125" cy="184" r="86" fill="#1e2228" stroke="#0f1216" stroke-width="2" />
+    <g fill="#c7cdd6" aria-hidden="true">
+      <circle cx="125" cy="119" r="2.3" />
+      <circle cx="190" cy="184" r="2.3" />
+      <circle cx="125" cy="249" r="2.3" />
+      <circle cx="60" cy="184" r="2.3" />
+    </g>
+
+    <g id="key-up" data-ak-key="siri-remote-2.up" data-ak-role="input" role="button" tabindex="0" aria-label="方向上">
+      <path d="M 64.189 123.189 A 86 86 0 0 1 185.811 123.189 L 156.113 152.887 A 44 44 0 0 0 93.887 152.887 Z" fill="transparent" />
+    </g>
+    <g id="key-right" data-ak-key="siri-remote-2.right" data-ak-role="input" role="button" tabindex="0" aria-label="方向右">
+      <path d="M 185.811 123.189 A 86 86 0 0 1 185.811 244.811 L 156.113 215.113 A 44 44 0 0 0 156.113 152.887 Z" fill="transparent" />
+    </g>
+    <g id="key-down" data-ak-key="siri-remote-2.down" data-ak-role="input" role="button" tabindex="0" aria-label="方向下">
+      <path d="M 185.811 244.811 A 86 86 0 0 1 64.189 244.811 L 93.887 215.113 A 44 44 0 0 0 156.113 215.113 Z" fill="transparent" />
+    </g>
+    <g id="key-left" data-ak-key="siri-remote-2.left" data-ak-role="input" role="button" tabindex="0" aria-label="方向左">
+      <path d="M 64.189 244.811 A 86 86 0 0 1 64.189 123.189 L 93.887 152.887 A 44 44 0 0 0 93.887 215.113 Z" fill="transparent" />
+    </g>
+    <g id="key-select" data-ak-key="siri-remote-2.select" data-ak-role="input" role="button" tabindex="0" aria-label="确认 (Select)">
+      <circle cx="125" cy="184" r="44" fill="#252a31" stroke="#11151a" stroke-width="1.8" />
+    </g>
+
+    <g id="key-back" data-ak-key="siri-remote-2.back" data-ak-role="input" role="button" tabindex="0" aria-label="返回">
+      <circle cx="80" cy="332" r="31" fill="#1f2329" stroke="#101317" stroke-width="1.8" />
+      <path d="M 84.5 322 L 73.5 332 L 84.5 342" fill="none" stroke="#e4e8ee" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+
+    <g id="key-tv" data-ak-key="siri-remote-2.tv" data-ak-role="input" role="button" tabindex="0" aria-label="TV / 主页">
+      <circle cx="170" cy="332" r="31" fill="#1f2329" stroke="#101317" stroke-width="1.8" />
+      <rect x="156" y="321" width="28" height="18" rx="2.5" fill="none" stroke="#e4e8ee" stroke-width="2.3" />
+      <path d="M 163 343.5 H 177" fill="none" stroke="#e4e8ee" stroke-width="2.3" stroke-linecap="round" />
+    </g>
+
+    <g id="key-play-pause" data-ak-key="siri-remote-2.play-pause" data-ak-role="input" role="button" tabindex="0" aria-label="播放 / 暂停">
+      <circle cx="80" cy="418" r="31" fill="#1f2329" stroke="#101317" stroke-width="1.8" />
+      <path d="M 67.5 410.5 L 78.5 418 L 67.5 425.5 Z" fill="#e4e8ee" />
+      <path d="M 84.5 411 V 425 M 90.5 411 V 425" fill="none" stroke="#e4e8ee" stroke-width="2.5" stroke-linecap="round" />
+    </g>
+
+    <g id="key-mute" data-ak-key="siri-remote-2.mute" data-ak-role="input" role="button" tabindex="0" aria-label="静音">
+      <circle cx="80" cy="504" r="31" fill="#1f2329" stroke="#101317" stroke-width="1.8" />
+      <path d="M 69 500 H 74.5 L 82 493.5 V 514.5 L 74.5 508 H 69 Z M 86.5 500.5 A 6.5 6.5 0 0 1 86.5 507.5 M 68.5 493 L 91.5 515" fill="none" stroke="#e4e8ee" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+
+    <rect x="139" y="387" width="62" height="148" rx="31" fill="#1f2329" stroke="#101317" stroke-width="1.8" />
+    <g id="key-volume-up" data-ak-key="siri-remote-2.volume-up" data-ak-role="input" role="button" tabindex="0" aria-label="音量加">
+      <path d="M 139 461 V 418 A 31 31 0 0 1 201 418 V 461 Z" fill="transparent" />
+      <path d="M 161 421 H 179 M 170 412 V 430" fill="none" stroke="#e4e8ee" stroke-width="2.6" stroke-linecap="round" />
+    </g>
+    <g id="key-volume-down" data-ak-key="siri-remote-2.volume-down" data-ak-role="input" role="button" tabindex="0" aria-label="音量减">
+      <path d="M 139 461 H 201 V 504 A 31 31 0 0 1 139 504 Z" fill="transparent" />
+      <path d="M 161 501 H 179" fill="none" stroke="#e4e8ee" stroke-width="2.6" stroke-linecap="round" />
+    </g>
+  </g>
+
+  <g id="side-view" data-ak-view="side" aria-label="右侧面按键区">
+    <rect x="264" y="20" width="56" height="816" rx="14" fill="#e5e8ed" stroke="#969da8" stroke-width="2" />
+    <g id="key-siri" data-ak-key="siri-remote-2.siri" data-ak-role="input" role="button" tabindex="0" aria-label="Siri / 语音">
+      <rect x="278" y="294" width="28" height="76" rx="14" fill="#1f2329" stroke="#101317" stroke-width="1.6" />
+      <rect x="288.5" y="320" width="7" height="13" rx="3.5" fill="none" stroke="#e4e8ee" stroke-width="2" />
+      <path d="M 285 329.5 V 331.5 A 7 7 0 0 0 299 331.5 V 329.5 M 292 338.5 V 344 M 288 344 H 296" fill="none" stroke="#e4e8ee" stroke-width="2" stroke-linecap="round" />
+    </g>
+  </g>
+
+  <g data-ak-regions="true" fill="transparent" pointer-events="none">
+    <path data-ak-region="siri-remote-2.power" data-ak-anchor="176 62" d="M 160 62 A 16 16 0 1 0 192 62 A 16 16 0 1 0 160 62 Z" />
+    <path data-ak-region="siri-remote-2.up" data-ak-anchor="125 119" d="M 64.189 123.189 A 86 86 0 0 1 185.811 123.189 L 156.113 152.887 A 44 44 0 0 0 93.887 152.887 Z" />
+    <path data-ak-region="siri-remote-2.right" data-ak-anchor="190 184" d="M 185.811 123.189 A 86 86 0 0 1 185.811 244.811 L 156.113 215.113 A 44 44 0 0 0 156.113 152.887 Z" />
+    <path data-ak-region="siri-remote-2.down" data-ak-anchor="125 249" d="M 185.811 244.811 A 86 86 0 0 1 64.189 244.811 L 93.887 215.113 A 44 44 0 0 0 156.113 215.113 Z" />
+    <path data-ak-region="siri-remote-2.left" data-ak-anchor="60 184" d="M 64.189 244.811 A 86 86 0 0 1 64.189 123.189 L 93.887 152.887 A 44 44 0 0 0 93.887 215.113 Z" />
+    <path data-ak-region="siri-remote-2.select" data-ak-anchor="125 184" d="M 81 184 A 44 44 0 1 0 169 184 A 44 44 0 1 0 81 184 Z" />
+    <path data-ak-region="siri-remote-2.back" data-ak-anchor="80 332" d="M 49 332 A 31 31 0 1 0 111 332 A 31 31 0 1 0 49 332 Z" />
+    <path data-ak-region="siri-remote-2.tv" data-ak-anchor="170 332" d="M 139 332 A 31 31 0 1 0 201 332 A 31 31 0 1 0 139 332 Z" />
+    <path data-ak-region="siri-remote-2.play-pause" data-ak-anchor="80 418" d="M 49 418 A 31 31 0 1 0 111 418 A 31 31 0 1 0 49 418 Z" />
+    <path data-ak-region="siri-remote-2.mute" data-ak-anchor="80 504" d="M 49 504 A 31 31 0 1 0 111 504 A 31 31 0 1 0 49 504 Z" />
+    <path data-ak-region="siri-remote-2.volume-up" data-ak-anchor="170 421" d="M 139 461 V 418 A 31 31 0 0 1 201 418 V 461 Z" />
+    <path data-ak-region="siri-remote-2.volume-down" data-ak-anchor="170 501" d="M 139 461 H 201 V 504 A 31 31 0 0 1 139 504 Z" />
+    <path data-ak-region="siri-remote-2.siri" data-ak-anchor="292 332" d="M 278 308 A 14 14 0 0 1 306 308 V 356 A 14 14 0 0 1 278 356 Z" />
+  </g>
+</svg>

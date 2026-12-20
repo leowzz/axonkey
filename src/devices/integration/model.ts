@@ -16,6 +16,7 @@ import { rmfTx800cSupportPackage } from '../rmf-tx800c-remote/definition.ts'
 import { hisenseRcf3b65SupportPackage } from '../hisense-rcf3b65-remote/definition.ts'
 import { phicommDb1RSupportPackage } from '../phicomm-db1-r-remote/definition.ts'
 import { oneplusRc001aSupportPackage } from '../oneplus-rc-001a-remote/definition.ts'
+import { siriRemote2SupportPackage } from '../siri-remote-2/definition.ts'
 import { kivoK18LiteSupportPackage } from '../kivo-k18-lite/definition.ts'
 import { kivoK18S3SupportPackage } from '../kivo-k18-s3/definition.ts'
 import { g17TouchSupportPackage } from '../g17-touch/definition.ts'
@@ -137,6 +138,7 @@ export const bundledSupportPackages: readonly DeviceSupportPackage[] = Object.fr
   hisenseRcf3b65SupportPackage,
   phicommDb1RSupportPackage,
   oneplusRc001aSupportPackage,
+  siriRemote2SupportPackage,
   kivoK18LiteSupportPackage,
   kivoK18S3SupportPackage,
   g17TouchSupportPackage,

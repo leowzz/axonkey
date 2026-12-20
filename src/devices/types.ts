@@ -7,6 +7,7 @@ import type { ObeRcuR5RemoteButtonId } from './obe-rcu-r5-remote/view.ts'
 import type { HisenseRcf3b65RemoteButtonId } from './hisense-rcf3b65-remote/view.ts'
 import type { PhicommDb1RRemoteButtonId } from './phicomm-db1-r-remote/view.ts'
 import type { OneplusRc001aRemoteButtonId } from './oneplus-rc-001a-remote/view.ts'
+import type { SiriRemote2ButtonId } from './siri-remote-2/view.ts'
 import type { MouseInputId } from './system-mouse/inputs.ts'
 
 export type RemoteKeyRegion = {
@@ -44,6 +45,7 @@ export type RemoteButtonId =
   | HisenseRcf3b65RemoteButtonId
   | PhicommDb1RRemoteButtonId
   | OneplusRc001aRemoteButtonId
+  | SiriRemote2ButtonId
 export type InputId = RemoteButtonId | MouseInputId
 export type DeviceId = 'rc003' | 'cmiotA15' | 'mouse'
 export type BuiltinDeviceKind =
@@ -61,6 +63,7 @@ export type BuiltinDeviceKind =
   | 'hisenseRcf3b65'
   | 'phicommDb1R'
   | 'oneplusRc001a'
+  | 'siriRemote2'
   | 'kivoK18Lite'
   | 'kivoK18S3'
   | 'g17Touch'

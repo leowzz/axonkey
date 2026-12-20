@@ -8,10 +8,10 @@ import {
 } from '../scripts/generate-device-descriptors.mjs'
 import { deviceDescriptors } from '../src/devices/generatedDescriptors.ts'
 
-test('the committed device index is generated from all eighteen protocol SVGs', () => {
+test('the committed device index is generated from all nineteen protocol SVGs', () => {
   generateDeviceDescriptors({ check: true })
   assert.deepEqual(deviceDescriptors, readBundledDescriptors())
-  assert.equal(Object.keys(deviceDescriptors).length, 18)
+  assert.equal(Object.keys(deviceDescriptors).length, 19)
   for (const descriptor of Object.values(deviceDescriptors)) {
     assert.equal(new Set(descriptor.inputs.map(input => input.id)).size, descriptor.inputs.length)
     for (const input of descriptor.inputs) {
@@ -133,12 +133,15 @@ test('voice capabilities and analog trigger settings are generated from the SVG 
   assert.equal(deviceDescriptors['hisense-rcf3b65'].voice, null)
   assert.equal(deviceDescriptors['phicomm-db1-r'].voice, null)
   assert.equal(deviceDescriptors['oneplus-rc-001a'].voice, null)
+  assert.equal(deviceDescriptors['siri-remote-2'].voice, null)
   assert.equal(deviceDescriptors['kivo-k18-lite'].voice, null)
   assert.equal(deviceDescriptors['kivo-k18-s3'].voice, null)
   assert.equal(deviceDescriptors['g17-touch'].voice, null)
   assert.equal(deviceDescriptors['hisense-rcf3b65'].inputs.length, 18)
   assert.equal(deviceDescriptors['phicomm-db1-r'].inputs.length, 12)
   assert.equal(deviceDescriptors['oneplus-rc-001a'].inputs.length, 13)
+  assert.equal(deviceDescriptors['siri-remote-2'].inputs.length, 13)
+  assert.deepEqual(deviceDescriptors['siri-remote-2'].identities[0].productIds, [0x0314, 0x0315])
   assert.equal(deviceDescriptors['kivo-k18-lite'].inputs.length, 18)
   assert.equal(deviceDescriptors['kivo-k18-s3'].inputs.length, 18)
   assert.equal(deviceDescriptors['g17-touch'].inputs.length, 23)

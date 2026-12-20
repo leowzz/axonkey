@@ -196,6 +196,12 @@ mod tests {
                 "oneplus.oneplus",
             ),
             ("oneplusRc001a", vec![3, 0x21, 0x02], "oneplus.assistant"),
+            ("siriRemote2", vec![0xfb, 0x20, 0x00], "siri-remote-2.siri"),
+            (
+                "siriRemote2",
+                vec![0x01, 0x41, 0x00],
+                "siri-remote-2.select",
+            ),
             (
                 "xboxBluetooth",
                 vec![1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0],

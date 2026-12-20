@@ -879,7 +879,7 @@ test('A15 workspace scopes driver actions, recording mode and input feedback to 
       ['rc003', true, false, false, true], ['cmiotA15', true, true, true, true], ['xmBt29', true, true, false, true],
       ['rc313', true, true, false, true], ['obeRcuR5', true, false, false, true], ['xboxBluetooth', false, false, false, false],
       ['tclRc802a', true, false, false, true], ['tclRc902n', true, false, false, true], ['tclRc902v', true, false, false, true],
-      ['hisenseRcf3b65', true, false, false, false], ['phicommDb1R', true, false, false, false], ['oneplusRc001a', true, false, false, false],
+      ['hisenseRcf3b65', true, false, false, false], ['phicommDb1R', true, false, false, false], ['oneplusRc001a', true, false, false, false], ['siriRemote2', true, false, false, false],
       ['kivoK18Lite', false, false, false, false],
       ['g17Touch', false, false, false, false],
     ]) {

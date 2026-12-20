@@ -281,6 +281,7 @@ Report 1 的 bit 顺序为 `A、B、X、Y、LB、RB、View、Menu、LS、RS`。�
 | Hisense RCF3B65（`hisenseRcf3b65`） | `public/device-descriptors/hisense-rcf3b65.svg` | 蓝牙 HID `01109B:3837`，18 个正面按键（`0x01`/`0x6F`） |
 | 斐讯 DB1-R（`phicommDb1R`） | `public/device-descriptors/phicomm-db1-r.svg` | 蓝牙 HID `01005D:0001`，12 个正面按键（`0x01`/`0x02`） |
 | OnePlus RC-001A（`oneplusRc001a`） | `public/device-descriptors/oneplus-rc-001a.svg` | 蓝牙 HID `012B31:4858`，13 个正侧按键（`0x01`/`0x03`） |
+| Siri Remote 2（`siriRemote2`） | `public/device-descriptors/siri-remote-2.svg` | 蓝牙 HID `004C:0314`/`0315` 与 USB HID `05AC:0314`/`0315`，13 个正侧按键（`0xFB` 位域 / Consumer / Keyboard） |
 | Kivo K18 Lite（`kivoK18Lite`） | `public/device-descriptors/kivo-k18-lite.svg` | USB Raw HID `2E8A:A018`（`0xFF60:0x01`），18 键 + OLED 屏幕 |
 | G17 Touch（`g17Touch`） | `public/device-descriptors/g17-touch.svg` | USB Raw HID `1209:A017`（`0xFF60:0x01`），17 机械键 + 4 段电容滑条 |
 | Axonkey Mobile（`axonkeyMobile`） | `public/device-descriptors/axonkey-mobile.svg` | 手机遥控器基线定义，传输由 `axonkey.mobile/1`（`mobile_host`）承载 |

@@ -10,6 +10,7 @@ pub(crate) mod obe_rcu_r5;
 pub(crate) mod oneplus_rc_001a;
 pub(crate) mod phicomm_db1_r;
 pub(crate) mod shared;
+pub(crate) mod siri_remote_2;
 pub(crate) mod tcl_rc802a;
 pub(crate) mod tcl_rc902n;
 pub(crate) mod tcl_rc902v;

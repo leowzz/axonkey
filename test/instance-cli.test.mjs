@@ -22,6 +22,7 @@ test('resolves newer device aliases and dynamic support package models', async (
     ['rcf3b65', 'Hisense-RCF3B65', 'hisenseRcf3b65', 'hisense-rcf3b65.power'],
     ['db1-r', 'PHICOMM-DB1-R', 'phicommDb1R', 'phicomm-db1-r.ottPower'],
     ['rc-001a', 'OnePlus-RC-001A', 'oneplusRc001a', 'oneplus.oneplus'],
+    ['siri-remote-2', 'A2540', 'siriRemote2', 'siri-remote-2.siri'],
     ['k18-lite', 'Kivo-K18-Lite', 'kivoK18Lite', 'kivo.k18Lite.k01'],
     ['g17-touch', 'G17 Touch', 'g17Touch', 'g17.touch.num'],
   ]) {
@@ -32,6 +33,8 @@ test('resolves newer device aliases and dynamic support package models', async (
     const result = await app.command('mapping.list', { device: model })
     assert.ok(result.mappings.some(mapping => mapping.button === key))
   }
+  assert.equal(normalizeCliDeviceSelector('siri'), 'siriremote2')
+  assert.equal(normalizeCliDeviceSelector('a2854'), 'siriremote2')
   assert.equal(normalizeCliDeviceSelector('sony'), 'rmftx800c')
   assert.equal(normalizeCliDeviceSelector('kivo'), 'kivok18lite')
   assert.equal(normalizeCliDeviceSelector('g17'), 'g17touch')

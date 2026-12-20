@@ -57,6 +57,7 @@ test('bundled presets cover all 16 hardware models with valid device input IDs a
     'hisenseRcf3b65',
     'phicommDb1R',
     'oneplusRc001a',
+    'siriRemote2',
     'rmfTx800c',
     'xboxBluetooth',
     'kivoK18Lite',

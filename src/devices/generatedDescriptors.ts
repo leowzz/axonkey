@@ -4084,6 +4084,275 @@ export const deviceDescriptors = {
       }
     ]
   },
+  "siri-remote-2": {
+    "id": "siri-remote-2",
+    "ariaLabel": "Siri Remote 2",
+    "artworkUrl": "/device-descriptors/siri-remote-2.svg",
+    "identities": [
+      {
+        "vendorIds": [
+          76,
+          76,
+          76
+        ],
+        "productIds": [
+          788,
+          789
+        ],
+        "softwareContains": "",
+        "softwareFallback": false,
+        "windowsPrefix": "BTHLEDEVICE",
+        "informationRequired": false,
+        "modelContains": "",
+        "manufacturerContains": ""
+      },
+      {
+        "vendorIds": [
+          1452
+        ],
+        "productIds": [
+          788,
+          789
+        ],
+        "softwareContains": "",
+        "softwareFallback": false,
+        "windowsPrefix": "HID\\",
+        "informationRequired": false,
+        "modelContains": "",
+        "manufacturerContains": ""
+      },
+      {
+        "vendorIds": [
+          1452
+        ],
+        "productIds": [
+          788,
+          789
+        ],
+        "softwareContains": "",
+        "softwareFallback": false,
+        "windowsPrefix": "USB\\",
+        "informationRequired": false,
+        "modelContains": "",
+        "manufacturerContains": ""
+      }
+    ],
+    "voice": null,
+    "viewBox": {
+      "width": 340,
+      "height": 856
+    },
+    "inputs": [
+      {
+        "id": "siri-remote-2.power",
+        "stableId": "siri-remote-2.power",
+        "label": "电源",
+        "short": "电源",
+        "icon": "power",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 0,
+        "path": "M 160 62 A 16 16 0 1 0 192 62 A 16 16 0 1 0 160 62 Z",
+        "anchor": {
+          "x": 176,
+          "y": 62
+        }
+      },
+      {
+        "id": "siri-remote-2.up",
+        "stableId": "siri-remote-2.up",
+        "label": "方向上",
+        "short": "上",
+        "icon": "up",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 1,
+        "path": "M 64.189 123.189 A 86 86 0 0 1 185.811 123.189 L 156.113 152.887 A 44 44 0 0 0 93.887 152.887 Z",
+        "anchor": {
+          "x": 125,
+          "y": 119
+        }
+      },
+      {
+        "id": "siri-remote-2.right",
+        "stableId": "siri-remote-2.right",
+        "label": "方向右",
+        "short": "右",
+        "icon": "right",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 2,
+        "path": "M 185.811 123.189 A 86 86 0 0 1 185.811 244.811 L 156.113 215.113 A 44 44 0 0 0 156.113 152.887 Z",
+        "anchor": {
+          "x": 190,
+          "y": 184
+        }
+      },
+      {
+        "id": "siri-remote-2.down",
+        "stableId": "siri-remote-2.down",
+        "label": "方向下",
+        "short": "下",
+        "icon": "down",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 3,
+        "path": "M 185.811 244.811 A 86 86 0 0 1 64.189 244.811 L 93.887 215.113 A 44 44 0 0 0 156.113 215.113 Z",
+        "anchor": {
+          "x": 125,
+          "y": 249
+        }
+      },
+      {
+        "id": "siri-remote-2.left",
+        "stableId": "siri-remote-2.left",
+        "label": "方向左",
+        "short": "左",
+        "icon": "left",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 4,
+        "path": "M 64.189 244.811 A 86 86 0 0 1 64.189 123.189 L 93.887 152.887 A 44 44 0 0 0 93.887 215.113 Z",
+        "anchor": {
+          "x": 60,
+          "y": 184
+        }
+      },
+      {
+        "id": "siri-remote-2.select",
+        "stableId": "siri-remote-2.select",
+        "label": "确认 (Select)",
+        "short": "Select",
+        "icon": "center",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 5,
+        "path": "M 81 184 A 44 44 0 1 0 169 184 A 44 44 0 1 0 81 184 Z",
+        "anchor": {
+          "x": 125,
+          "y": 184
+        }
+      },
+      {
+        "id": "siri-remote-2.back",
+        "stableId": "siri-remote-2.back",
+        "label": "返回",
+        "short": "返回",
+        "icon": "back",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 6,
+        "path": "M 49 332 A 31 31 0 1 0 111 332 A 31 31 0 1 0 49 332 Z",
+        "anchor": {
+          "x": 80,
+          "y": 332
+        }
+      },
+      {
+        "id": "siri-remote-2.tv",
+        "stableId": "siri-remote-2.tv",
+        "label": "TV / 主页",
+        "short": "TV",
+        "icon": "tv",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 7,
+        "path": "M 139 332 A 31 31 0 1 0 201 332 A 31 31 0 1 0 139 332 Z",
+        "anchor": {
+          "x": 170,
+          "y": 332
+        }
+      },
+      {
+        "id": "siri-remote-2.play-pause",
+        "stableId": "siri-remote-2.play-pause",
+        "label": "播放 / 暂停",
+        "short": "播放",
+        "icon": "center",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 8,
+        "path": "M 49 418 A 31 31 0 1 0 111 418 A 31 31 0 1 0 49 418 Z",
+        "anchor": {
+          "x": 80,
+          "y": 418
+        }
+      },
+      {
+        "id": "siri-remote-2.mute",
+        "stableId": "siri-remote-2.mute",
+        "label": "静音",
+        "short": "静音",
+        "icon": "mute",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 9,
+        "path": "M 49 504 A 31 31 0 1 0 111 504 A 31 31 0 1 0 49 504 Z",
+        "anchor": {
+          "x": 80,
+          "y": 504
+        }
+      },
+      {
+        "id": "siri-remote-2.volume-up",
+        "stableId": "siri-remote-2.volume-up",
+        "label": "音量加",
+        "short": "音量 +",
+        "icon": "volumeUp",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 10,
+        "path": "M 139 461 V 418 A 31 31 0 0 1 201 418 V 461 Z",
+        "anchor": {
+          "x": 170,
+          "y": 421
+        }
+      },
+      {
+        "id": "siri-remote-2.volume-down",
+        "stableId": "siri-remote-2.volume-down",
+        "label": "音量减",
+        "short": "音量 -",
+        "icon": "volumeDown",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 11,
+        "path": "M 139 461 H 201 V 504 A 31 31 0 0 1 139 504 Z",
+        "anchor": {
+          "x": 170,
+          "y": 501
+        }
+      },
+      {
+        "id": "siri-remote-2.siri",
+        "stableId": "siri-remote-2.siri",
+        "label": "Siri / 语音",
+        "short": "Siri",
+        "icon": "mic",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 12,
+        "path": "M 278 308 A 14 14 0 0 1 306 308 V 356 A 14 14 0 0 1 278 356 Z",
+        "anchor": {
+          "x": 292,
+          "y": 332
+        }
+      }
+    ]
+  },
   "tcl-rc802a": {
     "id": "tcl-rc802a",
     "ariaLabel": "TCL RC802A",

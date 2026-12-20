@@ -19,7 +19,8 @@
 | `rmfTx800c` | `rmf-tx800c.svg` | `src/devices/rmf-tx800c-remote/` | 由 `descriptor_registry.rs` 加载 | 蓝牙 HID（Sony TV VRC 001）+ ATVV 控制事件麦克风 |
 | `hisenseRcf3b65` | `hisense-rcf3b65.svg` | `src/devices/hisense-rcf3b65-remote/` | `src-tauri/src/devices/hisense_rcf3b65/` | 蓝牙 HID（18 键，音频待接入） |
 | `phicommDb1R` | `phicomm-db1-r.svg` | `src/devices/phicomm-db1-r-remote/` | `src-tauri/src/devices/phicomm_db1_r/` | 蓝牙 HID（12 键，音频待接入） |
-| `oneplusRc001a` | `oneplus-rc-001a-remote/` | `src/devices/oneplus-rc-001a-remote/` | `src-tauri/src/devices/oneplus_rc_001a/` | 蓝牙 HID（13 键，音频待接入） |
+| `oneplusRc001a` | `oneplus-rc-001a.svg` | `src/devices/oneplus-rc-001a-remote/` | `src-tauri/src/devices/oneplus_rc_001a/` | 蓝牙 HID（13 键，音频待接入） |
+| `siriRemote2` | `siri-remote-2.svg` | `src/devices/siri-remote-2/` | `src-tauri/src/devices/siri_remote_2/` | 蓝牙 / USB HID（A2540 / A2854，13 键，语音与触控滑动待接入） |
 | `xboxBluetooth` | `xbox.svg` | `src/devices/xbox-controller/` | `src-tauri/src/devices/xbox/`（回归测试） | 蓝牙 HID 手柄（按键 + 扳机/摇杆阈值 + 帽开关） |
 | `kivoK18Lite` | `kivo-k18-lite.svg` | `src/devices/kivo-k18-lite/` | `src-tauri/src/devices/kivo_k18_lite/` | USB Raw HID（免驱，18 键 + OLED 屏幕配置） |
 | `g17Touch` | `g17-touch.svg` | `src/devices/g17-touch/` | 由 `descriptor_registry.rs` 加载 | USB Raw HID（免驱，17 机械键 + 4 段电容滑条） |
