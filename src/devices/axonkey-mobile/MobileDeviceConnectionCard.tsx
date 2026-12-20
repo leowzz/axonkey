@@ -288,7 +288,11 @@ export function MobileDeviceConnectionCard({ native, instanceId, controller }: M
     const root = typeof document !== 'undefined' ? document.getElementById('root') : null
     const wasInert = root?.inert ?? false
     if (root) root.inert = true
-    pairDialogRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
+    const initialFocus =
+      pairDialogRef.current?.querySelector<HTMLButtonElement>(
+        '.dialog-close:not(:disabled), button:not(:disabled):not(.settings-help)',
+      ) ?? pairDialogRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')
+    initialFocus?.focus()
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented) {
         setDialogOpen(false)

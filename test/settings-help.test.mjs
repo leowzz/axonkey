@@ -110,8 +110,19 @@ test('settings help stays open while selecting or scrolling inside its popover a
     await new Promise(resolve => setTimeout(resolve, 180))
     assert.equal(view.root.findAllByProps({ className: 'settings-help-popover' }).length, 0)
 
-    // Keyboard blur when pointer is not inside popover closes after delay.
-    act(() => trigger.props.onFocus())
+    // Focusing the help button (e.g. initial modal focus) must not auto-open the popover.
+    assert.equal(trigger.props.onFocus, undefined)
+    assert.equal(view.root.findAllByProps({ className: 'settings-help-popover' }).length, 0)
+
+    // Hovering opens the popover and leaving schedules delayed close.
+    act(() => trigger.props.onMouseEnter())
+    assert.equal(view.root.findAllByProps({ className: 'settings-help-popover' }).length, 1)
+    act(() => trigger.props.onMouseLeave())
+    await new Promise(resolve => setTimeout(resolve, 180))
+    assert.equal(view.root.findAllByProps({ className: 'settings-help-popover' }).length, 0)
+
+    // Click (or keyboard Enter/Space) opens, and blur when pointer is not inside popover closes after delay.
+    act(() => trigger.props.onClick())
     assert.equal(view.root.findAllByProps({ className: 'settings-help-popover' }).length, 1)
     act(() => trigger.props.onBlur({ relatedTarget: null }))
     await new Promise(resolve => setTimeout(resolve, 180))

@@ -70,6 +70,8 @@ type Props = {
   mappingStyle: MappingEditorStyle
   bindInstanceId?: string | null
   onBindingOpened?: () => void
+  openAddDevice?: boolean
+  onAddDeviceOpened?: () => void
   selectedInstanceId: string | null
   onSelectInstance: (id: string | null) => void
   captureOpen?: boolean
@@ -184,6 +186,8 @@ export function DeviceHub(props: Props) {
     : 0
   function openNewCapture() {
     setIntegration(null)
+    setSelected(null)
+    setTroubleshootOpen(false)
     setEditingLocalKind(null)
     setCaptureOpen(true)
   }
@@ -322,6 +326,12 @@ export function DeviceHub(props: Props) {
     setIntegration({ kind: target.kind, instance: target })
     props.onBindingOpened?.()
   }, [props.bindInstanceId, props.onBindingOpened, snapshot.store.instances])
+  useEffect(() => {
+    if (!props.openAddDevice) return
+    setTroubleshootOpen(false)
+    setIntegration({})
+    props.onAddDeviceOpened?.()
+  }, [props.openAddDevice, props.onAddDeviceOpened])
   const instance = snapshot.store.instances.find(i => i.id === selected)
   const instanceById = new Map(snapshot.store.instances.map(item => [item.id, item]))
   const allCardIds = [...snapshot.store.instances.map(item => item.id), systemMouseCardId]

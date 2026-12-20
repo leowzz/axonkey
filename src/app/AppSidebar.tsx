@@ -43,7 +43,7 @@ export type AppSidebarProps = {
   onBrandClick: () => void
   onOpenHome: () => void
   onSelectDevice: (id: string) => void
-  onOpenCapture: () => void
+  onAddDevice: () => void
   onOpenAgentConfig: () => void
   onOpenCloud: () => void
   onOpenSettings: () => void
@@ -78,7 +78,7 @@ export function AppSidebar({
   onBrandClick,
   onOpenHome,
   onSelectDevice,
-  onOpenCapture,
+  onAddDevice,
   onOpenAgentConfig,
   onOpenCloud,
   onOpenSettings,
@@ -141,10 +141,10 @@ export function AppSidebar({
               <button
                 type="button"
                 className="ax-sidebar-group-action"
-                aria-label="适配新设备"
-                aria-current={activeSection === 'capture' ? 'page' : undefined}
-                title="适配新设备"
-                onClick={onOpenCapture}
+                aria-label="添加设备"
+                aria-haspopup="dialog"
+                title="添加设备"
+                onClick={onAddDevice}
               >
                 <Plus size={13} strokeWidth={2} aria-hidden="true" />
               </button>
@@ -179,10 +179,10 @@ export function AppSidebar({
             <button
               type="button"
               className="ax-sidebar-item ax-sidebar-add"
-              aria-label="适配新设备"
-              aria-current={activeSection === 'capture' ? 'page' : undefined}
-              title="适配新设备"
-              onClick={onOpenCapture}
+              aria-label="添加设备"
+              aria-haspopup="dialog"
+              title="添加设备"
+              onClick={onAddDevice}
             >
               <Plus size={15} strokeWidth={1.8} aria-hidden="true" />
             </button>

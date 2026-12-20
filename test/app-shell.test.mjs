@@ -55,7 +55,7 @@ const baseSidebarProps = {
   onBrandClick() {},
   onOpenHome() {},
   onSelectDevice() {},
-  onOpenCapture() {},
+  onAddDevice() {},
   onOpenAgentConfig() {},
   onOpenCloud() {},
   onOpenSettings() {},
@@ -68,7 +68,7 @@ test('nextThemePreference cycles light -> dark -> system -> light', () => {
   assert.equal(nextThemePreference('system'), 'light')
 })
 
-test('AppSidebar routes devices, capture, AI config, settings, theme, and global power toggle', () => {
+test('AppSidebar routes devices, add device, AI config, settings, theme, and global power toggle', () => {
   const events = []
   const renderer = Renderer.create(
     React.createElement(AppSidebar, {
@@ -76,7 +76,7 @@ test('AppSidebar routes devices, capture, AI config, settings, theme, and global
       onToggleCollapsed: () => events.push('collapse'),
       onOpenHome: () => events.push('home'),
       onSelectDevice: id => events.push(`device:${id}`),
-      onOpenCapture: () => events.push('capture'),
+      onAddDevice: () => events.push('add-device'),
       onOpenAgentConfig: () => events.push('ai'),
       onOpenCloud: () => events.push('cloud'),
       onOpenSettings: () => events.push('settings'),
@@ -91,7 +91,9 @@ test('AppSidebar routes devices, capture, AI config, settings, theme, and global
     renderer.root.findByProps({ 'aria-label': '设备总览' }).props.onClick()
     renderer.root.findByProps({ 'aria-label': '小米遥控器 · 已连接' }).props.onClick()
     renderer.root.findByProps({ 'aria-label': '系统鼠标 · 系统输入源' }).props.onClick()
-    renderer.root.findByProps({ 'aria-label': '适配新设备' }).props.onClick()
+    const addDeviceButton = renderer.root.findByProps({ 'aria-label': '添加设备' })
+    assert.equal(addDeviceButton.props['aria-haspopup'], 'dialog')
+    addDeviceButton.props.onClick()
     renderer.root.findByProps({ 'aria-label': 'AI / CLI 配置' }).props.onClick()
     renderer.root.findByProps({ 'aria-label': '账号与同步' }).props.onClick()
     renderer.root.findByProps({ 'aria-label': '设置' }).props.onClick()
@@ -104,7 +106,7 @@ test('AppSidebar routes devices, capture, AI config, settings, theme, and global
       'home',
       'device:inst-1',
       'device:system-mouse',
-      'capture',
+      'add-device',
       'ai',
       'cloud',
       'settings',
@@ -138,6 +140,8 @@ test('AppSidebar reflects active device, collapsed icon mode, update badge, and 
     assert.ok(renderer.root.findByProps({ 'aria-label': '关于，有新版本可用' }))
     assert.equal(renderer.root.findByProps({ 'aria-label': '软件功能总开关：已暂停' }).props['aria-pressed'], false)
 
+    assert.equal(renderer.root.findByProps({ 'aria-label': '添加设备' }).props['aria-haspopup'], 'dialog')
+
     renderer.update(
       React.createElement(AppSidebar, {
         ...baseSidebarProps,
@@ -145,7 +149,7 @@ test('AppSidebar reflects active device, collapsed icon mode, update badge, and 
         activeDeviceId: null,
       }),
     )
-    assert.equal(renderer.root.findByProps({ 'aria-label': '适配新设备' }).props['aria-current'], 'page')
+    assert.equal(renderer.root.findByProps({ 'aria-label': '添加设备' }).props['aria-current'], undefined)
     assert.equal(renderer.root.findByProps({ 'aria-label': '设备总览' }).props['aria-current'], undefined)
   } finally {
     renderer.unmount()

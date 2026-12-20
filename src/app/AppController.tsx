@@ -117,6 +117,7 @@ function AppController({
   const [deviceSettingsOpen, setDeviceSettingsOpen] = useState(false)
   const [agentConfigOpen, setAgentConfigOpen] = useState(false)
   const [captureOpen, setCaptureOpen] = useState(false)
+  const [pendingAddDevice, setPendingAddDevice] = useState(false)
   const [deviceOrderRevision, setDeviceOrderRevision] = useState(0)
 
   const [audioTestOpen, setAudioTestOpen] = useState(false)
@@ -203,12 +204,15 @@ function AppController({
     setSelectedInstanceId(id)
   }
 
-  const openCaptureWorkbench = () => {
+  const openAddDevice = () => {
     setDeviceSettingsOpen(false)
-    setSelectedInstanceId(null)
-    setWorkspacePage('home')
-    setActivePage('home')
-    setCaptureOpen(true)
+    setCaptureOpen(false)
+    if (activePage !== 'home' || workspacePage !== 'home') {
+      setSelectedInstanceId(null)
+      setWorkspacePage('home')
+      setActivePage('home')
+    }
+    setPendingAddDevice(true)
   }
 
   const openSettingsTab = (panel: 'settings' | 'cloud' | 'about') => {
@@ -535,7 +539,7 @@ function AppController({
             onBrandClick={handleBrandClick}
             onOpenHome={() => navigateToPage('home')}
             onSelectDevice={selectSidebarDevice}
-            onOpenCapture={openCaptureWorkbench}
+            onAddDevice={openAddDevice}
             onOpenAgentConfig={() => setAgentConfigOpen(true)}
             onOpenCloud={() => openSettingsTab('cloud')}
             onOpenSettings={() => openSettingsTab('settings')}
@@ -675,6 +679,8 @@ function AppController({
                         selectedInstanceId={selectedInstanceId}
                         bindInstanceId={pendingBindingId}
                         onBindingOpened={() => setPendingBindingId(null)}
+                        openAddDevice={pendingAddDevice}
+                        onAddDeviceOpened={() => setPendingAddDevice(false)}
                         onSelectInstance={setSelectedInstanceId}
                         captureOpen={captureOpen}
                         onCaptureOpenChange={setCaptureOpen}

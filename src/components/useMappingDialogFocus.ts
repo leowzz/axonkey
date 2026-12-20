@@ -12,7 +12,12 @@ export function useMappingDialogFocus(ref: RefObject<HTMLElement>, enabled = tru
     const previousFocus = origin.current
     if (root) root.inert = true
     document.body.style.overflow = 'hidden'
-    if (!ref.current?.contains(document.activeElement)) ref.current?.querySelector<HTMLElement>('button')?.focus()
+    if (!ref.current?.contains(document.activeElement)) {
+      const initialFocus =
+        ref.current?.querySelector<HTMLElement>('button:not(.settings-help)') ??
+        ref.current?.querySelector<HTMLElement>('button')
+      initialFocus?.focus()
+    }
     return () => {
       if (root) root.inert = wasInert
       document.body.style.overflow = overflow

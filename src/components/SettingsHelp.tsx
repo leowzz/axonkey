@@ -82,10 +82,6 @@ export function SettingsHelp({ id, label, children }: { id: string; label: strin
           setOpen(true)
         }}
         onMouseLeave={leave}
-        onFocus={() => {
-          cancel()
-          setOpen(true)
-        }}
         onBlur={event => {
           if (insidePanel.current || (event.relatedTarget && panel.current?.contains(event.relatedTarget as Node)))
             return

@@ -211,11 +211,6 @@
     color: var(--text-primary);
   }
 
-  .ax-sidebar-group-action[aria-current='page'] {
-    background: var(--accent-soft);
-    color: var(--accent-text);
-  }
-
   .ax-sidebar-item {
     position: relative;
     display: flex;
