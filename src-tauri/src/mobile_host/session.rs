@@ -206,7 +206,7 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
             context_revision: 1,
             last_managed_keys: HashSet::new(),
             audio_gain_db: 0,
-            voice_trigger_mode: RecordingMode::Hold,
+            voice_trigger_mode: RecordingMode::Click,
             active_voice: None,
             legacy_audio_active: false,
             #[cfg(windows)]
@@ -2520,7 +2520,11 @@ mod tests {
                 _ => unreachable!(),
             };
 
-            // 1. Normal utterance: VoiceBegin -> AKA1 PCM -> VoiceEnd (must NOT clear or release Alt yet!)
+            // 1. Normal utterance in hold mode: VoiceBegin -> AKA1 PCM -> VoiceEnd (must NOT clear or release Alt yet!)
+            coord
+                .lock()
+                .unwrap()
+                .set_voice_trigger_mode(RecordingMode::Hold);
             let out_begin = coord.lock().unwrap().handle_session_message_with_effects(
                 &sid,
                 ClientMessage::VoiceBegin {

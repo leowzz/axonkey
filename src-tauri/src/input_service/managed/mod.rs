@@ -181,7 +181,7 @@ fn default_recording_mode_for_kind(
 ) -> crate::devices::cmiot_a15::recording::RecordingMode {
     use crate::devices::cmiot_a15::recording::RecordingMode;
     if kind == "axonkeyMobile" {
-        return RecordingMode::Hold;
+        return RecordingMode::Click;
     }
     let Some(modes) = crate::devices::descriptor_registry::descriptor_for_kind(kind)
         .and_then(|descriptor| descriptor.voices.first())

@@ -1112,8 +1112,14 @@ mod tests {
                 let log = backend_log.lock().unwrap();
                 assert!(log.contains(&"move:14,0".to_owned()));
                 assert!(log.contains(&"abs:0.50,0.25".to_owned()));
-                assert!(log.contains(&"key:Alt:true".to_owned()));
-                assert!(log.contains(&"key:Alt:false".to_owned()));
+                assert!(
+                    log.ends_with(&["behaviors:1".to_owned(), "behaviors:1".to_owned()]),
+                    "default click recording mode should tap voice shortcut on begin and drain: {log:?}"
+                );
+                assert!(
+                    !log.iter().any(|entry| entry.starts_with("key:Alt:")),
+                    "default click recording mode must not hold Alt across utterance: {log:?}"
+                );
             }
 
             // 6. Optimistic-lock deck update

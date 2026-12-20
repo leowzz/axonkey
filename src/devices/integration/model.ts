@@ -454,7 +454,7 @@ export function supportsDeviceInformation(kind: DeviceKind) {
   )
 }
 export function defaultRecordingMode(kind: DeviceKind): 'hold' | 'click' {
-  if (kind === 'axonkeyMobile') return 'hold'
+  if (kind === 'axonkeyMobile') return 'click'
   const modes = packageFor(kind).remoteView?.voice?.triggerModes ?? []
   return modes.length && !modes.includes('click') ? 'hold' : 'click'
 }

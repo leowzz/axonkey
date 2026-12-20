@@ -444,6 +444,7 @@ test('bundled capabilities retain recording defaults and platform support for al
     ['hisenseRcf3b65', 'click', false], ['phicommDb1R', 'click', false], ['oneplusRc001a', 'click', false],
     ['kivoK18Lite', 'click', false, false, true],
     ['g17Touch', 'click', false, false, true],
+    ['axonkeyMobile', 'click', false, true, false],
   ]) {
     assert.equal(model.newInstance(kind, null).cmiotA15RecordingMode, mode)
     assert.equal(model.usesHidVoice(kind), hidVoice)
