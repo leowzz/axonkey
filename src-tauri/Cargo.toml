@@ -1,6 +1,6 @@
 [package]
 name = "axonkey"
-version = "1.10.10"
+version = "0.10.12"
 default-run = "axonkey"
 description = "Axonkey local device mapping tool"
 authors = ["Axonkey"]
