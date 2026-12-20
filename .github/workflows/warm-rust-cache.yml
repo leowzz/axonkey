@@ -14,6 +14,9 @@ on:
       - '.node-version'
       - 'package.json'
       - 'package-lock.json'
+  schedule:
+    # GitHub Actions evicts caches unused for 7 days; touch or rebuild twice a week.
+    - cron: '17 19 * * 1,4'
   workflow_dispatch:
 
 permissions:
@@ -29,6 +32,7 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'schedule' ||
       !startsWith(github.event.head_commit.message, 'chore: release v'))
     name: Warm Rust cache (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -65,22 +69,26 @@ jobs:
 
       # Tags can restore main's cache, but cannot restore another tag's cache.
       - name: Cache Rust build dependencies
+        id: rust_cache
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
           shared-key: release-${{ runner.os }}-${{ runner.arch }}
 
       - name: Prepare build environment
+        if: github.event_name != 'schedule' || steps.rust_cache.outputs.cache-hit != 'true'
         run: cp .env.example .env
 
       - name: Install dependencies
+        if: github.event_name != 'schedule' || steps.rust_cache.outputs.cache-hit != 'true'
         run: npm ci
 
       - name: Build macOS audio resources
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && (github.event_name != 'schedule' || steps.rust_cache.outputs.cache-hit != 'true')
         env:
           MACOS_ARCH: universal
         run: ./scripts/build-macos-audio-package.sh
 
       - name: Compile release without packaging
+        if: github.event_name != 'schedule' || steps.rust_cache.outputs.cache-hit != 'true'
         run: npm run tauri build -- --no-bundle --config src-tauri/tauri.updater.conf.json ${{ matrix.args }}
