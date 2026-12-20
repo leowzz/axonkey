@@ -21,9 +21,12 @@ import {
 import {
   applyPresetPayloadToDeviceController,
   convertPresetPayloadToProfileBehaviors,
+  hydrateDynamicMobileSupportPackageFromCache,
   inferActiveStarterPreset,
   inferVoicePresetFromSummary,
+  loadCachedMobileDeck,
   resetSyncedPresetRevisionForTest,
+  saveCachedMobileDeck,
 } from '../src/devices/axonkey-mobile/presetSync.ts'
 
 function makeTile(id, label, overrides = {}) {
@@ -598,4 +601,48 @@ test('inline voice-dock zone renders mobile.voice in place with padHeight and av
     svgText.indexOf('id="key-voice"') < svgText.indexOf('data-ak-key="t.back"'),
     'inline voice-dock SVG group must appear before following action tiles',
   )
+})
+
+test('cached mobile deck hydrates dynamic support package synchronously before async IPC', () => {
+  const store = new Map()
+  const prevWindow = globalThis.window
+  globalThis.window = {
+    localStorage: {
+      getItem: key => (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => store.set(key, String(value)),
+      removeItem: key => store.delete(key),
+    },
+  }
+  try {
+    resetRuntimeSupportPackages()
+    const snap = makeBaseSnapshot(
+      [
+        {
+          id: 'cached-gesture-console',
+          name: '手势触控台',
+          layout: 'remote',
+          columns: 4,
+          tiles: [makeTile('t.custom.enter', '回车', { colSpan: 2, actionSummary: 'Enter' })],
+          zones: [
+            { id: 'z-voice', kind: 'voice-dock', padHeight: 'standard', tileIds: [] },
+            { id: 'z-grid', kind: 'bento-grid', columns: 4, tileIds: ['t.custom.enter'] },
+          ],
+        },
+      ],
+      'cached-gesture-console',
+    )
+    saveCachedMobileDeck({ revision: 9, snapshot: snap })
+    assert.equal(loadCachedMobileDeck()?.revision, 9)
+
+    const hydrated = hydrateDynamicMobileSupportPackageFromCache()
+    assert.equal(hydrated?.snapshot.activePageId, 'cached-gesture-console')
+    assert.deepEqual(
+      packageFor('axonkeyMobile').inputs.map(i => i.id),
+      ['mobile.voice', 't.custom.enter'],
+    )
+  } finally {
+    resetRuntimeSupportPackages()
+    if (prevWindow === undefined) delete globalThis.window
+    else globalThis.window = prevWindow
+  }
 })

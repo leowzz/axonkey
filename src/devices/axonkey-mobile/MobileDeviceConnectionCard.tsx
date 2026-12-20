@@ -24,7 +24,12 @@ import { setDynamicSupportPackageOverride } from '../integration/model'
 import type { DeviceController } from '../integration/useDeviceInstances'
 import { buildDynamicMobileSupportPackage, type DeckSnapshot } from './dynamicSvg'
 import { MOBILE_LATEST_RELEASE_URL, MobileAppDownloadCard } from './MobileAppDownloadCard'
-import { applyPresetPayloadToDeviceController, type MobilePresetAppliedPayload } from './presetSync'
+import {
+  applyPresetPayloadToDeviceController,
+  loadCachedMobileDeck,
+  saveCachedMobileDeck,
+  type MobilePresetAppliedPayload,
+} from './presetSync'
 import './MobileDeviceConnectionCard.css'
 
 const UDP_DISCOVERY_PORT = 49671
@@ -109,10 +114,18 @@ type MobileDeviceConnectionCardProps = {
 export function MobileDeviceConnectionCard({ native, instanceId, controller }: MobileDeviceConnectionCardProps) {
   const [status, setStatus] = useState<MobileHostStatus | null>(null)
   const [peers, setPeers] = useState<PairedPeerSummary[]>([])
-  const [deckSnapshot, setDeckSnapshot] = useState<DeckSnapshot | null>(null)
-  const [selectedPageId, setSelectedPageId] = useState<string | null>(null)
+  const initialCachedDeckRef = useRef<MobileDeckResponse | null | undefined>(undefined)
+  if (initialCachedDeckRef.current === undefined) {
+    initialCachedDeckRef.current = native ? loadCachedMobileDeck() : null
+  }
+  const [deckSnapshot, setDeckSnapshot] = useState<DeckSnapshot | null>(
+    () => initialCachedDeckRef.current?.snapshot ?? null,
+  )
+  const [selectedPageId, setSelectedPageId] = useState<string | null>(
+    () => initialCachedDeckRef.current?.snapshot.activePageId ?? null,
+  )
   const lastDeckRevisionRef = useRef(0)
-  const lastPhoneActivePageIdRef = useRef<string | null>(null)
+  const lastPhoneActivePageIdRef = useRef<string | null>(initialCachedDeckRef.current?.snapshot.activePageId ?? null)
   const pairDialogRef = useRef<HTMLElement>(null)
   const compatDialogRef = useRef<HTMLElement>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -130,6 +143,7 @@ export function MobileDeviceConnectionCard({ native, instanceId, controller }: M
     if (payload.revision < lastDeckRevisionRef.current) return
     lastDeckRevisionRef.current = payload.revision
     const nextSnapshot = payload.snapshot
+    saveCachedMobileDeck(payload)
     setDeckSnapshot(nextSnapshot)
 
     if (forceActivePage || nextSnapshot.activePageId !== lastPhoneActivePageIdRef.current) {

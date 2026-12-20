@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { createBehavior, normalizeBehavior, type Behavior } from '../../behaviorModel.ts'
 import { replaceInstanceProfileBehaviors, type InstanceProfileBehaviors } from '../integration/instanceProfiles.ts'
@@ -18,11 +19,81 @@ export interface TileActionBindingsDto {
   holdKeys?: string[]
 }
 
+export interface MobileDeckCachePayload {
+  revision: number
+  snapshot: DeckSnapshot
+}
+
 export interface MobilePresetAppliedPayload {
   revision: number
   snapshot: DeckSnapshot
   bindings?: Record<string, TileActionBindingsDto>
   behaviors?: Record<string, unknown>
+}
+
+const CACHED_MOBILE_DECK_STORAGE_KEY = 'axonkey.mobile.cachedDeck.v1'
+
+export function loadCachedMobileDeck(): MobileDeckCachePayload | null {
+  if (typeof window === 'undefined' || !('localStorage' in window)) return null
+  try {
+    const raw = window.localStorage.getItem(CACHED_MOBILE_DECK_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<MobileDeckCachePayload> | null
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      !parsed.snapshot ||
+      typeof parsed.snapshot !== 'object' ||
+      !Array.isArray(parsed.snapshot.pages) ||
+      parsed.snapshot.pages.length === 0 ||
+      typeof parsed.snapshot.activePageId !== 'string'
+    ) {
+      return null
+    }
+    return {
+      revision: typeof parsed.revision === 'number' && Number.isFinite(parsed.revision) ? parsed.revision : 0,
+      snapshot: parsed.snapshot,
+    }
+  } catch {
+    return null
+  }
+}
+
+export function saveCachedMobileDeck(payload: MobileDeckCachePayload | null | undefined): void {
+  if (
+    !payload?.snapshot ||
+    !Array.isArray(payload.snapshot.pages) ||
+    payload.snapshot.pages.length === 0 ||
+    typeof window === 'undefined' ||
+    !('localStorage' in window)
+  ) {
+    return
+  }
+  try {
+    window.localStorage.setItem(
+      CACHED_MOBILE_DECK_STORAGE_KEY,
+      JSON.stringify({ revision: payload.revision, snapshot: payload.snapshot }),
+    )
+  } catch {
+    /* Ignore storage quota or restricted webview errors */
+  }
+}
+
+function applyDynamicPackageFromDeck(snapshot: DeckSnapshot, pageId?: string): boolean {
+  try {
+    const pkg = buildDynamicMobileSupportPackage(snapshot, pageId ?? snapshot.activePageId)
+    setDynamicSupportPackageOverride('axonkeyMobile', pkg)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function hydrateDynamicMobileSupportPackageFromCache(): MobileDeckCachePayload | null {
+  const cached = loadCachedMobileDeck()
+  if (!cached) return null
+  applyDynamicPackageFromDeck(cached.snapshot, cached.snapshot.activePageId)
+  return cached
 }
 
 function normalizeBehaviorArray(items: unknown, prefix: string): Behavior[] {
@@ -112,12 +183,8 @@ export async function applyPresetPayloadToDeviceController(
   if (payload.revision <= lastSyncedPresetRevision) return false
   lastSyncedPresetRevision = payload.revision
 
-  try {
-    const pkg = buildDynamicMobileSupportPackage(payload.snapshot, payload.snapshot.activePageId)
-    setDynamicSupportPackageOverride('axonkeyMobile', pkg)
-  } catch {
-    /* Ignore malformed snapshot */
-  }
+  saveCachedMobileDeck({ revision: payload.revision, snapshot: payload.snapshot })
+  applyDynamicPackageFromDeck(payload.snapshot, payload.snapshot.activePageId)
 
   const nextBehaviors = convertPresetPayloadToProfileBehaviors(payload)
   const mobileInstances = controller.snapshot.store.instances.filter(
@@ -140,17 +207,37 @@ export async function applyPresetPayloadToDeviceController(
 export function useAxonkeyMobilePresetSync(native: boolean, controller: DeviceController) {
   const controllerRef = useRef(controller)
   controllerRef.current = controller
+  const hydratedCacheRef = useRef(false)
+  if (native && !hydratedCacheRef.current) {
+    hydratedCacheRef.current = true
+    hydrateDynamicMobileSupportPackageFromCache()
+  }
 
   useEffect(() => {
     if (!native) return
     let alive = true
-    const unlistenPromise = listen<MobilePresetAppliedPayload>('axonkey-mobile-preset-applied', event => {
+    const applyDeckUpdate = (payload: MobileDeckCachePayload | null | undefined) => {
+      if (!alive || !payload?.snapshot) return
+      saveCachedMobileDeck(payload)
+      applyDynamicPackageFromDeck(payload.snapshot, payload.snapshot.activePageId)
+    }
+
+    void invoke<MobileDeckCachePayload>('mobile_host_get_deck')
+      .then(res => applyDeckUpdate(res))
+      .catch(() => {})
+
+    const unlistenDeckPromise = listen<MobileDeckCachePayload>('axonkey-mobile-deck-changed', event => {
+      applyDeckUpdate(event.payload)
+    })
+
+    const unlistenPresetPromise = listen<MobilePresetAppliedPayload>('axonkey-mobile-preset-applied', event => {
       if (!alive) return
       void applyPresetPayloadToDeviceController(controllerRef.current, event.payload)
     })
     return () => {
       alive = false
-      void unlistenPromise.then(unlisten => unlisten()).catch(() => {})
+      void unlistenDeckPromise.then(unlisten => unlisten()).catch(() => {})
+      void unlistenPresetPromise.then(unlisten => unlisten()).catch(() => {})
     }
   }, [native])
 }
