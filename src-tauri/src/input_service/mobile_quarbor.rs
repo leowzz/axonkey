@@ -848,14 +848,7 @@ pub(super) fn try_key_edge(key: &str, down: bool) -> Result<bool, String> {
     Ok(send_chord_edge(chord, down))
 }
 
-pub(super) fn try_mouse_button_edge(button: MouseButton, down: bool) -> Result<bool, String> {
-    let Some(hid) = mouse_button_hid_key(button) else {
-        return Ok(false);
-    };
-    Ok(send_chord_edge(vec![hid], down))
-}
-
-pub(super) fn try_relative_motion(dx: i32, dy: i32) -> bool {
+fn try_relative_motion(dx: i32, dy: i32) -> bool {
     if dx == 0 && dy == 0 {
         return true;
     }

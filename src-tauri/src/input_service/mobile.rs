@@ -183,10 +183,9 @@ impl MobileInputBackend for SystemMobileBackend {
     fn inject_relative_motion(&self, dx: i32, dy: i32) -> Result<(), String> {
         #[cfg(windows)]
         {
-            #[cfg(not(test))]
-            if super::mobile_quarbor::try_relative_motion(dx, dy) {
-                return Ok(());
-            }
+            // Bypass Quarbor's 10ms (~15.6ms Windows tick) ReportPipe polling hops for
+            // high-rate trackpad motion; keeps pointer moves sub-millisecond and ordered
+            // with `inject_absolute_pointer`, `inject_wheel`, and `inject_mouse_button`.
             return super::windows::inject_relative_motion(dx, dy);
         }
         #[cfg(target_os = "macos")]
@@ -235,10 +234,8 @@ impl MobileInputBackend for SystemMobileBackend {
     fn inject_mouse_button(&self, button: MouseButton, down: bool) -> Result<(), String> {
         #[cfg(windows)]
         {
-            #[cfg(not(test))]
-            if super::mobile_quarbor::try_mouse_button_edge(button, down)? {
-                return Ok(());
-            }
+            // Keep pointer button edges on the same SendInput path as relative motion so
+            // press-then-drag and move-then-click stay strictly FIFO without pipe lag.
             return super::windows::inject_mouse_button_edge(button, down);
         }
         #[cfg(target_os = "macos")]
