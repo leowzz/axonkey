@@ -34,6 +34,7 @@ struct QuarborContext {
     reader: Option<super::windows_quarbor::Client>,
     switch_profile: Option<Arc<dyn Fn(super::ProfileDirection, bool) + Send + Sync>>,
     keyboard: RemoteKeyboard,
+    mobile_held_keys: std::collections::HashSet<super::remote_actions::HidKey>,
     events: std::collections::VecDeque<super::windows_quarbor::Event>,
     keys: std::collections::VecDeque<RemoteKeyEvent>,
     voice_taps: std::collections::VecDeque<Instant>,
@@ -66,6 +67,7 @@ impl Default for QuarborContext {
             reader: None,
             switch_profile: None,
             keyboard: RemoteKeyboard::default(),
+            mobile_held_keys: std::collections::HashSet::new(),
             events: std::collections::VecDeque::new(),
             keys: std::collections::VecDeque::new(),
             voice_taps: std::collections::VecDeque::new(),
@@ -193,6 +195,7 @@ fn quarbor_drain_events(context: &mut QuarborContext, ble_monitor: &BleLinkMonit
             Ok(None) => break,
             Err(error) => {
                 context.reader = None;
+                context.mobile_held_keys.clear();
                 quarbor_release_inputs(context, ReleaseReason::PipeError);
                 quarbor_read_error(context, format!("Quarbor Universal receive: {error}"));
                 break;
@@ -260,6 +263,7 @@ fn quarbor_wait_with_timeout(
             }
             Err(error) => {
                 context.reader = None;
+                context.mobile_held_keys.clear();
                 quarbor_release_inputs(context, ReleaseReason::PipeError);
                 quarbor_read_error(context, format!("Quarbor Universal receive: {error}"));
                 break;
@@ -386,7 +390,7 @@ fn quarbor_accept_event(context: &mut QuarborContext, event: super::windows_quar
             context.dropped = metadata.dropped;
             if metadata.status != 0 {
                 quarbor_release_inputs(context, ReleaseReason::StatusError);
-                quarbor_reset_driver_output(context);
+                quarbor_reset_driver_output_if_mobile_idle(context);
                 quarbor_read_error(
                     context,
                     format!("Quarbor HID read NTSTATUS=0x{:08X}", metadata.status),
@@ -407,6 +411,7 @@ fn quarbor_accept_event(context: &mut QuarborContext, event: super::windows_quar
                 context.obe_pcm_accumulator.clear();
             }
             // Each connection starts with a neutral output state.
+            context.mobile_held_keys.clear();
             quarbor_reset_driver_output(context);
         }
         Event::CommandAccepted(id) => {
@@ -432,10 +437,22 @@ enum ReleaseReason {
 
 #[cfg(windows)]
 fn quarbor_reset_driver_output(context: &mut QuarborContext) {
+    #[cfg(test)]
+    DRIVER_RESET_COUNT.with(|count| count.set(count.get() + 1));
     if let Some(client) = context.reader.as_mut().filter(|client| client.ready()) {
         if let Err(error) = client.reset_input() {
             quarbor_output_error(context, error);
         }
+    }
+}
+
+/// Skip `ResetInput` when Axonkey Mobile is actively holding keys on this shared
+/// Quarbor pipe, so a physical BLE remote sleeping/disconnecting cannot release
+/// an ongoing mobile voice shortcut or held key.
+#[cfg(windows)]
+fn quarbor_reset_driver_output_if_mobile_idle(context: &mut QuarborContext) {
+    if context.mobile_held_keys.is_empty() {
+        quarbor_reset_driver_output(context);
     }
 }
 
@@ -489,9 +506,15 @@ fn quarbor_release_inputs(context: &mut QuarborContext, reason: ReleaseReason) {
     context.a15_pcm.clear();
     context.obe_pcm.clear();
     context.obe_pcm_accumulator.clear();
+    let preserve_mobile_keys =
+        !matches!(reason, ReleaseReason::Shutdown | ReleaseReason::PipeError);
+    let mobile_held_keys = &context.mobile_held_keys;
     let mut driver_release_error = None;
     context.keyboard.reset(
         |key, down| {
+            if !down && preserve_mobile_keys && mobile_held_keys.contains(&key) {
+                return;
+            }
             if let Some(client) = context.reader.as_mut() {
                 if let Err(error) = client.send_key(key.page, key.usage, down) {
                     if driver_release_error.is_none() {
@@ -506,6 +529,7 @@ fn quarbor_release_inputs(context: &mut QuarborContext, reason: ReleaseReason) {
     );
     if let Some(error) = driver_release_error {
         context.reader = None;
+        context.mobile_held_keys.clear();
         quarbor_read_error(
             context,
             format!("Quarbor Universal keyboard release: {error}"),
@@ -581,6 +605,7 @@ fn quarbor_output_error(context: &mut QuarborContext, error: std::io::Error) {
     // Closing the writer makes the driver clear its queue and submit neutral
     // reports, including keys whose release was rejected or only partly sent.
     context.reader = None;
+    context.mobile_held_keys.clear();
     quarbor_read_error(
         context,
         format!("Quarbor Universal keyboard output: {error}"),
@@ -1027,7 +1052,8 @@ fn run_context(context: &mut QuarborContext, shared: &Shared, target: String) {
         }
         quarbor_publish_events(context, shared);
         #[cfg(not(test))]
-        if let Some(error) = shared_mobile.pump(&mut context.reader) {
+        if let Some(error) = shared_mobile.pump(&mut context.reader, &mut context.mobile_held_keys)
+        {
             quarbor_output_error(context, error);
             actions.cancel();
         } else {
@@ -1042,7 +1068,7 @@ fn run_context(context: &mut QuarborContext, shared: &Shared, target: String) {
         );
     }
     #[cfg(not(test))]
-    shared_mobile.unregister(&mut context.reader);
+    shared_mobile.unregister(&mut context.reader, &mut context.mobile_held_keys);
     quarbor_shutdown_context(context, shared, &mut actions);
 }
 
@@ -1054,7 +1080,7 @@ fn quarbor_handle_ble_disconnect(context: &mut QuarborContext) {
         context.device_id
     );
     quarbor_release_inputs(context, ReleaseReason::BleDisconnect);
-    quarbor_reset_driver_output(context);
+    quarbor_reset_driver_output_if_mobile_idle(context);
 }
 
 #[cfg(windows)]
@@ -2500,6 +2526,7 @@ fn wheel_input(delta: i32, horizontal: bool) -> Input {
 thread_local! {
     static A15_RECORDING_REPORTS: std::cell::RefCell<Vec<[u8; 2]>> = const { std::cell::RefCell::new(Vec::new()) };
     static FAIL_NEXT_A15_RECORDING_REPORT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static DRIVER_RESET_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static RC902_VOICE_KEY_EDGES: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
     static MOUSE_KEY_BATCHES: std::cell::RefCell<Vec<Vec<(u16, u32)>>> = const { std::cell::RefCell::new(Vec::new()) };
     static WHEEL_EVENTS: std::cell::RefCell<Vec<i32>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -3980,6 +4007,61 @@ mod tests {
             MOUSE_KEY_BATCHES.with(|events| {
                 assert_eq!(*events.borrow(), vec![vec![(0xa5, 1)], vec![(0xa5, 3)]])
             });
+        }
+
+        #[test]
+        fn ble_disconnect_and_status_error_skip_driver_reset_while_mobile_holds_keys() {
+            let settings: NativeSettings = serde_json::from_value(json!({
+                "enabled": true,
+                "behaviors": {
+                    "cmiotA15.up": {"click": [{"type": "key", "key": "A"}]}
+                }
+            }))
+            .unwrap();
+            let mut harness = Harness::new(settings.clone());
+            harness.context.descriptor =
+                crate::devices::descriptor_registry::descriptor_for_kind("cmiotA15");
+
+            let mobile_key = crate::input_service::remote_actions::HidKey {
+                page: 0x07,
+                usage: 0x07, // D
+            };
+            harness.context.mobile_held_keys.insert(mobile_key);
+
+            a15_report(&mut harness.context, 1, vec![1, 0, 0, 0x52, 0, 0, 0, 0, 0]);
+            harness.tick(&settings, 0, &[]);
+            assert_eq!(harness.context.keyboard.held.len(), 1);
+
+            DRIVER_RESET_COUNT.with(|count| count.set(0));
+            quarbor_handle_ble_disconnect(&mut harness.context);
+            assert!(harness.context.keyboard.held.is_empty());
+            assert!(harness.context.mobile_held_keys.contains(&mobile_key));
+            DRIVER_RESET_COUNT.with(|count| {
+                assert_eq!(
+                    count.get(),
+                    0,
+                    "BLE disconnect must not ResetInput while Axonkey Mobile holds keys on the shared pipe"
+                )
+            });
+
+            // Physical HID read NTSTATUS error must also avoid ResetInput while mobile holds keys.
+            quarbor_accept_event(
+                &mut harness.context,
+                crate::input_service::windows_quarbor::Event::Status(
+                    crate::input_service::windows_quarbor::Metadata {
+                        sequence: 2,
+                        dropped: 0,
+                        status: 0xC000_009D,
+                    },
+                ),
+            );
+            DRIVER_RESET_COUNT.with(|count| assert_eq!(count.get(), 0));
+            assert!(harness.context.mobile_held_keys.contains(&mobile_key));
+
+            // Once mobile releases its held keys, BLE disconnect restores normal ResetInput cleanup.
+            harness.context.mobile_held_keys.clear();
+            quarbor_handle_ble_disconnect(&mut harness.context);
+            DRIVER_RESET_COUNT.with(|count| assert_eq!(count.get(), 1));
         }
 
         #[test]

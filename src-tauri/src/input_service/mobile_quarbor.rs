@@ -75,7 +75,6 @@ struct SharedChannelSlot {
 
 pub(super) struct SharedChannelRegistration {
     slot: Arc<SharedChannelSlot>,
-    held_by_mobile: HashSet<HidKey>,
 }
 
 static SHARED_CHANNELS: OnceLock<Mutex<Vec<Arc<SharedChannelSlot>>>> = OnceLock::new();
@@ -94,10 +93,7 @@ pub(super) fn register_shared_channel() -> SharedChannelRegistration {
         queue: Mutex::new(VecDeque::new()),
     });
     lock_or_recover(shared_channels()).push(Arc::clone(&slot));
-    SharedChannelRegistration {
-        slot,
-        held_by_mobile: HashSet::new(),
-    }
+    SharedChannelRegistration { slot }
 }
 
 impl SharedChannelRegistration {
@@ -109,12 +105,16 @@ impl SharedChannelRegistration {
         &self.slot.wake
     }
 
-    pub(super) fn pump(&mut self, reader: &mut Option<Client>) -> Option<io::Error> {
+    pub(super) fn pump(
+        &mut self,
+        reader: &mut Option<Client>,
+        held_by_mobile: &mut HashSet<HidKey>,
+    ) -> Option<io::Error> {
         let is_ready = reader.as_ref().is_some_and(|c| c.ready());
         self.slot.ready.store(is_ready, Ordering::Release);
         if !self.slot.has_work.load(Ordering::Acquire) {
             if !is_ready {
-                self.held_by_mobile.clear();
+                held_by_mobile.clear();
             }
             return None;
         }
@@ -129,13 +129,13 @@ impl SharedChannelRegistration {
                 continue;
             }
             let Some(client) = reader.as_mut().filter(|c| c.ready()) else {
-                self.held_by_mobile.clear();
+                held_by_mobile.clear();
                 self.slot.ready.store(false, Ordering::Release);
                 let _ = item.reply.send(false);
                 continue;
             };
-            let outcome = execute_on_shared_client(client, &mut self.held_by_mobile, item.cmd)
-                .and_then(|handled| {
+            let outcome =
+                execute_on_shared_client(client, held_by_mobile, item.cmd).and_then(|handled| {
                     client.flush_outgoing()?;
                     Ok(handled)
                 });
@@ -157,7 +157,7 @@ impl SharedChannelRegistration {
                         "Shared Quarbor output failed on channel {}: {err}",
                         self.slot.id
                     );
-                    self.held_by_mobile.clear();
+                    held_by_mobile.clear();
                     self.slot.ready.store(false, Ordering::Release);
                     let _ = item.reply.send(false);
                     fatal_error = Some(err);
@@ -167,16 +167,20 @@ impl SharedChannelRegistration {
         fatal_error
     }
 
-    pub(super) fn unregister(&mut self, reader: &mut Option<Client>) {
+    pub(super) fn unregister(
+        &mut self,
+        reader: &mut Option<Client>,
+        held_by_mobile: &mut HashSet<HidKey>,
+    ) {
         self.slot.ready.store(false, Ordering::Release);
-        if !self.held_by_mobile.is_empty() {
+        if !held_by_mobile.is_empty() {
             if let Some(client) = reader.as_mut().filter(|c| c.ready()) {
-                for hid in self.held_by_mobile.drain() {
+                for hid in held_by_mobile.drain() {
                     let _ = client.send_key(hid.page, hid.usage, false);
                 }
                 let _ = client.flush_outgoing();
             } else {
-                self.held_by_mobile.clear();
+                held_by_mobile.clear();
             }
         }
         for item in drain_slot_queue(&self.slot) {

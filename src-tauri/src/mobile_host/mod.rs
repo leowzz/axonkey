@@ -641,14 +641,13 @@ impl<B: MobileInputBackend + 'static> MobileHostHandle<B> {
             .map(|obj| obj.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
             .unwrap_or_default();
         let behaviors = crate::input_service::parse_tolerant_behavior_map(&raw_map);
-        self.coordinator
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .sync_from_managed_instance_with_gain(
-                profile.name.clone(),
-                instance.audio_gain_db,
-                &behaviors,
-            );
+        let mut coord = self.coordinator.lock().unwrap_or_else(|e| e.into_inner());
+        coord.set_voice_trigger_mode(instance.cmiot_a15_recording_mode);
+        coord.sync_from_managed_instance_with_gain(
+            profile.name.clone(),
+            instance.audio_gain_db,
+            &behaviors,
+        );
     }
 
     #[cfg(test)]

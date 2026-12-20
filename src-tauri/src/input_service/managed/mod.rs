@@ -144,7 +144,7 @@ pub struct Profile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<ProfileDisplayConfig>,
 }
-#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Instance {
     pub id: String,
@@ -174,6 +174,91 @@ pub struct Instance {
     pub application_profiles: Vec<ApplicationProfile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<DeviceDisplaySettings>,
+}
+
+fn default_recording_mode_for_kind(
+    kind: &str,
+) -> crate::devices::cmiot_a15::recording::RecordingMode {
+    use crate::devices::cmiot_a15::recording::RecordingMode;
+    if kind == "axonkeyMobile" {
+        return RecordingMode::Hold;
+    }
+    let Some(modes) = crate::devices::descriptor_registry::descriptor_for_kind(kind)
+        .and_then(|descriptor| descriptor.voices.first())
+        .and_then(|voice| voice.attributes.get("trigger-modes"))
+    else {
+        return RecordingMode::Click;
+    };
+    if modes
+        .split_whitespace()
+        .any(|supported| supported == "click")
+    {
+        RecordingMode::Click
+    } else {
+        RecordingMode::Hold
+    }
+}
+
+impl<'de> Deserialize<'de> for Instance {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct RawInstance {
+            id: String,
+            kind: String,
+            name: String,
+            binding: Option<String>,
+            #[serde(default)]
+            binding_quality: Option<String>,
+            #[serde(default)]
+            binding_pairing_id: Option<String>,
+            #[serde(default)]
+            audio_gain_db: i16,
+            #[serde(default)]
+            cmiot_a15_recording_mode: Option<crate::devices::cmiot_a15::recording::RecordingMode>,
+            #[serde(default)]
+            voice_target: Option<String>,
+            #[serde(default)]
+            quarbor_target: Option<String>,
+            #[serde(default)]
+            hide_driver_missing_reminder: Option<bool>,
+            enabled: bool,
+            profiles: Vec<Profile>,
+            active_profile_id: String,
+            #[serde(default)]
+            app_profile_switching: bool,
+            #[serde(default)]
+            application_profiles: Vec<ApplicationProfile>,
+            #[serde(default)]
+            display: Option<DeviceDisplaySettings>,
+        }
+        let raw = RawInstance::deserialize(deserializer)?;
+        let cmiot_a15_recording_mode = raw
+            .cmiot_a15_recording_mode
+            .unwrap_or_else(|| default_recording_mode_for_kind(&raw.kind));
+        Ok(Self {
+            id: raw.id,
+            kind: raw.kind,
+            name: raw.name,
+            binding: raw.binding,
+            binding_quality: raw.binding_quality,
+            binding_pairing_id: raw.binding_pairing_id,
+            audio_gain_db: raw.audio_gain_db,
+            cmiot_a15_recording_mode,
+            voice_target: raw.voice_target,
+            quarbor_target: raw.quarbor_target,
+            hide_driver_missing_reminder: raw.hide_driver_missing_reminder,
+            enabled: raw.enabled,
+            profiles: raw.profiles,
+            active_profile_id: raw.active_profile_id,
+            app_profile_switching: raw.app_profile_switching,
+            application_profiles: raw.application_profiles,
+            display: raw.display,
+        })
+    }
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

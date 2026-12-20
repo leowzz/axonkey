@@ -11,6 +11,7 @@ use super::protocol::{
 };
 #[cfg(test)]
 use super::protocol::{DeckLayoutPatch, StarterPresetId, VoicePresetKind};
+use crate::devices::cmiot_a15::recording::RecordingMode;
 use crate::input_service::mobile::{MobileInputBackend, MobileInputController};
 use crate::input_service::{MouseButton, NativeBehavior};
 use std::collections::{BTreeMap, HashSet, VecDeque};
@@ -100,8 +101,24 @@ struct ActiveVoiceStream {
     session_id: String,
     stream_id: u64,
     phase: VoicePhase,
+    trigger_mode: RecordingMode,
+    toggle_keys: Vec<String>,
     next_sample_index: u64,
     final_sample_exclusive: Option<u64>,
+}
+
+fn voice_toggle_behaviors(keys: &[String]) -> Vec<NativeBehavior> {
+    match keys {
+        [] => Vec::new(),
+        [single] => vec![NativeBehavior::Key {
+            enabled: true,
+            key: single.clone(),
+        }],
+        many => vec![NativeBehavior::Shortcut {
+            enabled: true,
+            keys: many.to_vec(),
+        }],
+    }
 }
 
 pub struct SessionOutcome {
@@ -135,6 +152,7 @@ pub struct MobileCoordinator<B: MobileInputBackend> {
     context_revision: u64,
     last_managed_keys: HashSet<String>,
     audio_gain_db: i16,
+    voice_trigger_mode: RecordingMode,
     active_voice: Option<ActiveVoiceStream>,
     legacy_audio_active: bool,
     #[cfg(windows)]
@@ -188,6 +206,7 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
             context_revision: 1,
             last_managed_keys: HashSet::new(),
             audio_gain_db: 0,
+            voice_trigger_mode: RecordingMode::Hold,
             active_voice: None,
             legacy_audio_active: false,
             #[cfg(windows)]
@@ -280,6 +299,10 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
         self.received_audio_packets
     }
 
+    pub fn set_voice_trigger_mode(&mut self, mode: RecordingMode) {
+        self.voice_trigger_mode = mode;
+    }
+
     pub fn set_audio_gain_db(&mut self, gain_db: i16) {
         let clamped = crate::audio_service::clamp_gain_db(gain_db);
         self.audio_gain_db = clamped;
@@ -345,16 +368,32 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
         })
     }
 
+    fn finish_voice_trigger(&self, voice: &ActiveVoiceStream, press_id: &str) {
+        match voice.trigger_mode {
+            RecordingMode::Hold => {
+                let _ = self
+                    .input
+                    .hold_keys(&voice.session_id, press_id, Vec::new(), false);
+            }
+            RecordingMode::Click => {
+                if !voice.toggle_keys.is_empty() {
+                    let behaviors = voice_toggle_behaviors(&voice.toggle_keys);
+                    let _ = self.input.execute_behaviors(&behaviors);
+                }
+            }
+        }
+    }
+
     pub fn complete_voice_drain(&mut self, session_id: &str, stream_id: u64) -> bool {
         if !self.is_voice_draining(session_id, stream_id) {
             return false;
         }
-        self.active_voice = None;
+        let Some(voice) = self.active_voice.take() else {
+            return false;
+        };
         self.received_audio_packets = false;
         let press_id = format!("voice:{stream_id}");
-        let _ = self
-            .input
-            .hold_keys(session_id, &press_id, Vec::new(), false);
+        self.finish_voice_trigger(&voice, &press_id);
         if self.ui_presses.remove(&press_id).is_some() {
             self.emit_ui_presses();
         }
@@ -392,9 +431,7 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
         let has_active = self.active.is_some();
         if let Some(voice) = self.active_voice.take() {
             let press_id = format!("voice:{}", voice.stream_id);
-            let _ = self
-                .input
-                .hold_keys(&voice.session_id, &press_id, Vec::new(), false);
+            self.finish_voice_trigger(&voice, &press_id);
             #[cfg(windows)]
             self.audio_source.clear();
             #[cfg(target_os = "macos")]
@@ -1193,9 +1230,21 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                 self.audio_diagnostics.control(0x04);
 
                 let keys = self.deck.resolve_voice_hold_keys();
+                let trigger_mode = self.voice_trigger_mode;
                 let press_id = format!("voice:{stream_id}");
+                let mut toggle_keys = Vec::new();
                 if !keys.is_empty() {
-                    if let Err(e) = self.input.hold_keys(&session_id, &press_id, keys, true) {
+                    let trigger_result = match trigger_mode {
+                        RecordingMode::Hold => {
+                            self.input.hold_keys(&session_id, &press_id, keys, true)
+                        }
+                        RecordingMode::Click => {
+                            let behaviors = voice_toggle_behaviors(&keys);
+                            toggle_keys = keys;
+                            self.input.execute_behaviors(&behaviors)
+                        }
+                    };
+                    if let Err(e) = trigger_result {
                         #[cfg(windows)]
                         self.audio_source.clear();
                         #[cfg(target_os = "macos")]
@@ -1212,6 +1261,8 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                     session_id: session_id.clone(),
                     stream_id,
                     phase: VoicePhase::Streaming,
+                    trigger_mode,
+                    toggle_keys,
                     next_sample_index: 0,
                     final_sample_exclusive: None,
                 });
@@ -2520,6 +2571,188 @@ mod tests {
                 ]
             );
         });
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn click_voice_trigger_mode_taps_shortcut_on_begin_drain_and_cancel_without_holding() {
+        let dir = std::env::temp_dir().join(format!("axonkey-voice-click-{}", Uuid::new_v4()));
+        let pairing = PairingStore::load(dir.join("peers.json")).unwrap();
+        let mut deck = DeckStore::load(dir.join("mobile-deck.json")).unwrap();
+        deck.set_tile_binding(
+            VOICE_KEY_ID.into(),
+            super::super::deck::TileActionBindings {
+                tap: vec![NativeBehavior::Shortcut {
+                    enabled: true,
+                    keys: vec!["Ctrl".into(), "Shift".into(), "D".into()],
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        struct RecordingBackend {
+            events: Arc<Mutex<Vec<String>>>,
+        }
+        impl MobileInputBackend for RecordingBackend {
+            fn execute_behaviors(&self, behaviors: &[NativeBehavior]) -> Result<(), String> {
+                let mut log = self.events.lock().unwrap();
+                for behavior in behaviors {
+                    match behavior {
+                        NativeBehavior::Key { key, .. } => log.push(format!("tap:{key}")),
+                        NativeBehavior::Shortcut { keys, .. } => {
+                            log.push(format!("tap:{}", keys.join("+")))
+                        }
+                        _ => log.push("tap:other".into()),
+                    }
+                }
+                Ok(())
+            }
+            fn inject_relative_motion(&self, _: i32, _: i32) -> Result<(), String> {
+                Ok(())
+            }
+            fn inject_absolute_pointer(&self, _: f64, _: f64) -> Result<(), String> {
+                Ok(())
+            }
+            fn inject_wheel(&self, _: i32, _: bool) -> Result<(), String> {
+                Ok(())
+            }
+            fn inject_mouse_button(&self, _: MouseButton, _: bool) -> Result<(), String> {
+                Ok(())
+            }
+            fn inject_key_edge(&self, key: &str, down: bool) -> Result<(), String> {
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push(format!("key:{key}:{down}"));
+                Ok(())
+            }
+        }
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let input = Arc::new(MobileInputController::new(RecordingBackend {
+            events: Arc::clone(&events),
+        }));
+        let mut coord = MobileCoordinator::new(
+            "host-click-voice".into(),
+            "ClickPC".into(),
+            "CA".into(),
+            pairing,
+            deck,
+            input,
+        );
+        coord.set_voice_trigger_mode(RecordingMode::Click);
+
+        let offer = coord.create_pairing_offer(vec!["127.0.0.1:49672".into()]);
+        let ServerMessage::PairResult {
+            peer_id: Some(pid),
+            peer_token: Some(ptok),
+            ..
+        } = coord.handle_pair_request(&offer.pair_token, "Phone")
+        else {
+            panic!("pair failed");
+        };
+        let (tx, _rx) = mpsc::channel(16);
+        let t0 = Instant::now();
+        let (sid, ready) = coord
+            .claim_control(&pid, &ptok, "Phone", tx, t0)
+            .expect("auth");
+        let ServerMessage::ServerReady {
+            input_epoch: epoch,
+            input_generation: gen,
+            lease_id: lease,
+            ..
+        } = ready
+        else {
+            panic!("expected ready");
+        };
+
+        // 1. VoiceBegin sends a single tap (never key_edge hold)
+        let begin1 = coord.handle_session_message_with_effects(
+            &sid,
+            ClientMessage::VoiceBegin {
+                session_id: sid.clone(),
+                input_epoch: epoch,
+                input_generation: gen,
+                seq: 1,
+                lease_id: lease,
+                request_id: "vb-click-1".into(),
+                stream_id: 1,
+            },
+            t0,
+        );
+        assert!(matches!(
+            begin1.reply,
+            Some(ServerMessage::CommandResult { ok: true, .. })
+        ));
+        assert_eq!(*events.lock().unwrap(), vec!["tap:Ctrl+Shift+D"]);
+
+        // Switching mode to Hold mid-utterance must not break the active Click stream's closing tap.
+        coord.set_voice_trigger_mode(RecordingMode::Hold);
+
+        let end1 = coord.handle_session_message_with_effects(
+            &sid,
+            ClientMessage::VoiceEnd {
+                session_id: sid.clone(),
+                input_epoch: epoch,
+                input_generation: gen,
+                seq: 2,
+                request_id: "ve-click-1".into(),
+                stream_id: 1,
+                final_sample_exclusive: 0,
+            },
+            t0,
+        );
+        assert_eq!(end1.voice_drain, Some((sid.clone(), 1)));
+        // Closing tap waits until drain completes
+        assert_eq!(*events.lock().unwrap(), vec!["tap:Ctrl+Shift+D"]);
+        assert!(coord.complete_voice_drain(&sid, 1));
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec!["tap:Ctrl+Shift+D", "tap:Ctrl+Shift+D"]
+        );
+
+        // 2. VoiceCancel on a Click stream sends the closing tap immediately and only once
+        coord.set_voice_trigger_mode(RecordingMode::Click);
+        coord.handle_session_message_with_effects(
+            &sid,
+            ClientMessage::VoiceBegin {
+                session_id: sid.clone(),
+                input_epoch: epoch,
+                input_generation: gen,
+                seq: 3,
+                lease_id: lease,
+                request_id: "vb-click-2".into(),
+                stream_id: 2,
+            },
+            t0,
+        );
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec!["tap:Ctrl+Shift+D", "tap:Ctrl+Shift+D", "tap:Ctrl+Shift+D"]
+        );
+        coord.handle_session_message_with_effects(
+            &sid,
+            ClientMessage::VoiceCancel {
+                session_id: sid.clone(),
+                input_epoch: epoch,
+                stream_id: 2,
+                reason: "cancelled".into(),
+            },
+            t0,
+        );
+        assert!(!coord.is_voice_active());
+        assert!(!coord.complete_voice_drain(&sid, 2));
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec![
+                "tap:Ctrl+Shift+D",
+                "tap:Ctrl+Shift+D",
+                "tap:Ctrl+Shift+D",
+                "tap:Ctrl+Shift+D"
+            ]
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

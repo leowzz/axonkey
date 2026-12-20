@@ -66,7 +66,13 @@ pub async fn run_wss_server<B: MobileInputBackend + 'static>(
     let conn_semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
     let mut tick_interval = tokio::time::interval(Duration::from_millis(DEFAULT_TICK_INTERVAL_MS));
     let mut last_fg_gen: u64 = 0;
-    let mut last_synced_sig: Option<(String, u64, String, i16)> = None;
+    let mut last_synced_sig: Option<(
+        String,
+        u64,
+        String,
+        i16,
+        crate::devices::cmiot_a15::recording::RecordingMode,
+    )> = None;
     #[cfg(target_os = "macos")]
     let mut last_mac_audio_enabled: Option<bool> = None;
     let host_id = coordinator
@@ -122,6 +128,7 @@ pub async fn run_wss_server<B: MobileInputBackend + 'static>(
                             snap.store.revision,
                             active_id.clone(),
                             instance.audio_gain_db,
+                            instance.cmiot_a15_recording_mode,
                         );
                         if last_synced_sig.as_ref() != Some(&sig) {
                             if let Some(profile) = instance
@@ -145,6 +152,7 @@ pub async fn run_wss_server<B: MobileInputBackend + 'static>(
                                 parsed_sync = Some((
                                     profile.name.clone(),
                                     instance.audio_gain_db,
+                                    instance.cmiot_a15_recording_mode,
                                     behaviors,
                                 ));
                                 last_synced_sig = Some(sig);
@@ -171,7 +179,10 @@ pub async fn run_wss_server<B: MobileInputBackend + 'static>(
                         };
                         guard.update_foreground_context(app_id, app_name);
                     }
-                    if let Some((profile_name, gain_db, behaviors)) = parsed_sync {
+                    if let Some((profile_name, gain_db, voice_trigger_mode, behaviors)) =
+                        parsed_sync
+                    {
+                        guard.set_voice_trigger_mode(voice_trigger_mode);
                         guard.sync_from_managed_instance_with_gain(
                             profile_name,
                             gain_db,

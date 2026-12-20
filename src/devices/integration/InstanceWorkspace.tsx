@@ -1072,10 +1072,37 @@ export function InstanceWorkspace({
                       </div>
                     </div>
                   )}
-                  {voice?.transport !== 'network' &&
-                    voiceModes.includes('hold') &&
+                  {voiceModes.includes('hold') &&
                     voiceModes.includes('click') &&
-                    (platform === 'windows' || platform === 'macos') && (
+                    (platform === 'windows' || platform === 'macos') &&
+                    (isNetworkDevice ? (
+                      <div className="settings-form-row">
+                        <label className="settings-form-label" htmlFor="mobile-voice-trigger-mode">
+                          语音按键：
+                        </label>
+                        <div className="settings-form-control">
+                          <span className="manual-key-select cmiot-recording-select">
+                            <select
+                              id="mobile-voice-trigger-mode"
+                              value={instance.cmiotA15RecordingMode ?? defaultRecordingMode(instance.kind)}
+                              onChange={event => {
+                                const cmiotA15RecordingMode = event.target.value === 'click' ? 'click' : 'hold'
+                                update(item => ({ ...item, cmiotA15RecordingMode }))
+                              }}
+                            >
+                              <option value="hold">录音期间持续按住</option>
+                              <option value="click">开始与结束各按一次</option>
+                            </select>
+                            <span className="manual-key-select-icon" aria-hidden="true">
+                              <ChevronDown size={14} />
+                            </span>
+                          </span>
+                          <SettingsHelp id="mobile-voice-trigger-mode-help" label="语音按键触发方式">
+                            控制手机端语音流开始和结束时，电脑端如何触发语音键绑定的快捷键：持续按住适合按住说话类应用；开始与结束各按一次适合单击切换录音的快捷键。
+                          </SettingsHelp>
+                        </div>
+                      </div>
+                    ) : (
                       <label className="settings-form-row">
                         <span className="settings-form-label">语音录制：</span>
                         <span className="settings-form-control">
@@ -1096,7 +1123,7 @@ export function InstanceWorkspace({
                           </span>
                         </span>
                       </label>
-                    )}
+                    ))}
                   <label className="settings-form-row">
                     <span className="settings-form-label">设备名称：</span>
                     <input
