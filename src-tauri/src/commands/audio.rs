@@ -91,9 +91,11 @@ pub(crate) fn probe_audio_state(
     app: tauri::AppHandle,
 ) -> AudioServiceStatus {
     if is_axonkey_mobile_instance(&app, instance_id.as_deref()) {
-        if let Some(mobile_host) = app.try_state::<mobile_host::MobileHostHandle>() {
-            mobile_host.refresh_audio();
-            return mobile_host.audio_status_and_level().0;
+        if let Some(mobile_host) = app.try_state::<mobile_host::ManagedMobileHost>() {
+            if let Some(mobile_host) = mobile_host.running() {
+                mobile_host.refresh_audio();
+                return mobile_host.audio_status_and_level().0;
+            }
         }
     }
     audio_service.refresh(instance_id.as_deref());
@@ -109,8 +111,9 @@ pub(crate) async fn restart_audio_service(
     {
         if is_axonkey_mobile_instance(&app, instance_id.as_deref()) {
             return tauri::async_runtime::spawn_blocking(move || {
-                app.try_state::<mobile_host::MobileHostHandle>()
+                app.try_state::<mobile_host::ManagedMobileHost>()
                     .ok_or_else(|| "手机连接服务尚未启动".to_string())?
+                    .handle()?
                     .restart_audio_service()
             })
             .await
@@ -221,8 +224,10 @@ pub(crate) fn get_audio_test_state(
     app: tauri::AppHandle,
 ) -> (AudioServiceStatus, audio_service::AudioLevel) {
     if is_axonkey_mobile_instance(&app, instance_id.as_deref()) {
-        if let Some(mobile_host) = app.try_state::<mobile_host::MobileHostHandle>() {
-            return mobile_host.audio_status_and_level();
+        if let Some(mobile_host) = app.try_state::<mobile_host::ManagedMobileHost>() {
+            if let Some(mobile_host) = mobile_host.running() {
+                return mobile_host.audio_status_and_level();
+            }
         }
     }
     (
@@ -238,8 +243,10 @@ pub(crate) fn get_audio_level(
     app: tauri::AppHandle,
 ) -> audio_service::AudioLevel {
     if is_axonkey_mobile_instance(&app, instance_id.as_deref()) {
-        if let Some(mobile_host) = app.try_state::<mobile_host::MobileHostHandle>() {
-            return mobile_host.audio_status_and_level().1;
+        if let Some(mobile_host) = app.try_state::<mobile_host::ManagedMobileHost>() {
+            if let Some(mobile_host) = mobile_host.running() {
+                return mobile_host.audio_status_and_level().1;
+            }
         }
     }
     audio_service.level(instance_id.as_deref())
@@ -270,8 +277,10 @@ pub(crate) fn set_audio_gain(
     app: tauri::AppHandle,
 ) -> Result<(), String> {
     if is_axonkey_mobile_instance(&app, instance_id.as_deref()) {
-        if let Some(mobile_host) = app.try_state::<mobile_host::MobileHostHandle>() {
-            mobile_host.set_audio_gain_db(gain);
+        if let Some(mobile_host) = app.try_state::<mobile_host::ManagedMobileHost>() {
+            if let Some(mobile_host) = mobile_host.running() {
+                mobile_host.set_audio_gain_db(gain);
+            }
         }
         return Ok(());
     }

@@ -133,11 +133,7 @@ mod windows {
     }
 
     fn journal_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-        Ok(app
-            .path()
-            .app_data_dir()
-            .map_err(|e| e.to_string())?
-            .join("quarbor-device-migration.json"))
+        Ok(crate::resolve_app_data_dir(app)?.join("quarbor-device-migration.json"))
     }
 
     fn load(path: &Path) -> Result<Option<Plan>, String> {

@@ -2501,4 +2501,76 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn unknown_future_layout_enum_values_roundtrip_losslessly_while_non_strings_still_fail() {
+        let dir = std::env::temp_dir().join(format!("axonkey-unknown-enum-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("mobile-deck.json");
+
+        // Seed a valid deck first, then inject future unknown string variants into the persisted JSON.
+        let _seed = DeckStore::load(path.clone()).unwrap();
+        let mut raw: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        raw["snapshot"]["pages"][0]["layout"] = serde_json::json!("split-future");
+        raw["snapshot"]["pages"][0]["tiles"][0]["accent"] = serde_json::json!("neon-cyan");
+        raw["snapshot"]["pages"][0]["zones"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "id": "z-future",
+                "kind": "rotary-dial",
+                "pointerMode": "gyro-v2",
+                "padHeight": "super-fill",
+                "tileIds": []
+            }));
+        fs::write(&path, serde_json::to_string_pretty(&raw).unwrap()).unwrap();
+
+        let loaded =
+            DeckStore::load(path.clone()).expect("unknown future strings must load cleanly");
+        let page = &loaded.snapshot().pages[0];
+        assert_eq!(page.layout, PageLayout::Unknown("split-future".into()));
+        assert_eq!(
+            page.tiles[0].accent,
+            TileAccent::Unknown("neon-cyan".into())
+        );
+        let future_zone = page.zones.iter().find(|z| z.id == "z-future").unwrap();
+        assert_eq!(
+            future_zone.kind,
+            DeckZoneKind::Unknown("rotary-dial".into())
+        );
+        assert_eq!(
+            future_zone.pointer_mode,
+            Some(EmbeddedPointerMode::Unknown("gyro-v2".into()))
+        );
+        assert_eq!(
+            future_zone.pad_height,
+            Some(EmbeddedPadHeight::Unknown("super-fill".into()))
+        );
+
+        // Verify wire JSON preserves all unknown string variants verbatim.
+        let wire = serde_json::to_value(loaded.snapshot()).unwrap();
+        assert_eq!(wire["pages"][0]["layout"], "split-future");
+        assert_eq!(wire["pages"][0]["tiles"][0]["accent"], "neon-cyan");
+        let wire_zone = wire["pages"][0]["zones"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|z| z["id"] == "z-future")
+            .unwrap();
+        assert_eq!(wire_zone["kind"], "rotary-dial");
+        assert_eq!(wire_zone["pointerMode"], "gyro-v2");
+        assert_eq!(wire_zone["padHeight"], "super-fill");
+
+        // Truly corrupt non-string values must still be rejected.
+        raw["snapshot"]["pages"][0]["zones"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap()["padHeight"] = serde_json::json!(12345);
+        fs::write(&path, serde_json::to_string_pretty(&raw).unwrap()).unwrap();
+        assert!(DeckStore::load(path).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

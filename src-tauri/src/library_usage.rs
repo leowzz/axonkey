@@ -5,7 +5,6 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tauri::Manager;
 use uuid::Uuid;
 
 static WRITER: OnceLock<mpsc::SyncSender<Message>> = OnceLock::new();
@@ -92,7 +91,7 @@ fn run_writer_loop(store: &mut Store, receiver: mpsc::Receiver<Message>) {
 }
 
 pub(crate) fn initialize(app: &tauri::AppHandle) {
-    let directory = match app.path().app_data_dir() {
+    let directory = match crate::resolve_app_data_dir(app) {
         Ok(path) => path,
         Err(error) => {
             log::warn!("Cannot locate usage database: {error}");

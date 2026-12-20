@@ -525,8 +525,10 @@ pub(crate) fn shutdown_device_services(app: &tauri::AppHandle) {
         audio.sync_instances(&[]);
         audio.pause(None);
     }
-    if let Some(mobile_host) = app.try_state::<mobile_host::MobileHostHandle>() {
-        mobile_host.shutdown();
+    if let Some(mobile_host) = app.try_state::<mobile_host::ManagedMobileHost>() {
+        if let Some(mobile_host) = mobile_host.running() {
+            mobile_host.shutdown();
+        }
     }
     #[cfg(windows)]
     crate::input_service::mobile_quarbor::pause();

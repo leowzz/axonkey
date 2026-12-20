@@ -121,7 +121,7 @@ pub fn run() {
             library_usage::initialize(app.handle());
             input_service::text_output::initialize(app.handle().clone());
             clipboard_history::initialize(app.handle());
-            let app_data_dir = app.path().app_data_dir().map_err(std::io::Error::other)?;
+            let app_data_dir = resolve_app_data_dir(app.handle()).map_err(std::io::Error::other)?;
             device_capture::set_state_dir(app_data_dir.clone());
             device_capture::recover_unconfirmed_driver_attach(
                 app.path().resource_dir().ok().as_deref(),
@@ -129,15 +129,17 @@ pub fn run() {
             app.manage(app_storage::AppConfigStore::open(
                 app_data_dir.join("app-config.json"),
             ));
-            match mobile_host::MobileHostHandle::start(app_data_dir.clone()) {
+            let managed_mobile_host = match mobile_host::MobileHostHandle::start(app_data_dir.clone()) {
                 Ok(handle) => {
                     handle.attach_app_handle(app.handle().clone());
-                    app.manage(handle);
+                    mobile_host::ManagedMobileHost::started(handle)
                 }
                 Err(error) => {
                     log::warn!(target: "axonkey::mobile", "Failed to start Axonkey Mobile WSS host: {error}");
+                    mobile_host::ManagedMobileHost::failed(error)
                 }
-            }
+            };
+            app.manage(managed_mobile_host);
 
             let default_panic_hook = std::panic::take_hook();
             std::panic::set_hook(Box::new(move |panic| {
@@ -146,10 +148,11 @@ pub fn run() {
             }));
             log::info!(
                 target: "axonkey::runtime",
-                "Axonkey {} starting on {} ({})",
+                "Axonkey {} starting on {} ({}), data_dir={}",
                 env!("CARGO_PKG_VERSION"),
                 std::env::consts::OS,
                 std::env::consts::ARCH,
+                app_data_dir.display(),
             );
             match runtime_log_info(app.handle()) {
                 Ok(info) => log::info!(
@@ -377,6 +380,38 @@ pub fn run() {
 #[cfg(all(test, target_os = "windows"))]
 #[link(name = "resource")]
 extern "C" {}
+
+const USE_PROD_DATA_DIR_ENV: &str = "AXONKEY_USE_PROD_DATA_DIR";
+
+fn resolve_app_data_dir_from_base(
+    base: std::path::PathBuf,
+    is_debug: bool,
+    use_prod_override: Option<&std::ffi::OsStr>,
+) -> std::path::PathBuf {
+    if !is_debug {
+        return base;
+    }
+    let force_prod = use_prod_override
+        .and_then(|value| value.to_str())
+        .map(str::trim)
+        .is_some_and(|value| matches!(value, "1" | "true" | "TRUE" | "yes" | "YES"));
+    if force_prod {
+        base
+    } else {
+        base.join("dev")
+    }
+}
+
+/// Resolves the app data directory, isolating debug builds under `<app_data_dir>/dev`
+/// unless `AXONKEY_USE_PROD_DATA_DIR=1` is set so development schemas never pollute release installs.
+pub(crate) fn resolve_app_data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    let base = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    Ok(resolve_app_data_dir_from_base(
+        base,
+        cfg!(debug_assertions),
+        std::env::var_os(USE_PROD_DATA_DIR_ENV).as_deref(),
+    ))
+}
 
 #[cfg(test)]
 mod tests {
@@ -616,6 +651,35 @@ mod tests {
                 "悬浮终端"
             )
             .as_slice()
+        );
+    }
+
+    #[test]
+    fn isolates_debug_app_data_dir_unless_explicitly_overridden() {
+        let base = std::path::PathBuf::from("/tmp/com.axonkey.app");
+        assert_eq!(
+            super::resolve_app_data_dir_from_base(base.clone(), false, None),
+            base
+        );
+        assert_eq!(
+            super::resolve_app_data_dir_from_base(base.clone(), true, None),
+            base.join("dev")
+        );
+        assert_eq!(
+            super::resolve_app_data_dir_from_base(
+                base.clone(),
+                true,
+                Some(std::ffi::OsStr::new("1"))
+            ),
+            base
+        );
+        assert_eq!(
+            super::resolve_app_data_dir_from_base(
+                base.clone(),
+                true,
+                Some(std::ffi::OsStr::new("0"))
+            ),
+            base.join("dev")
         );
     }
 }

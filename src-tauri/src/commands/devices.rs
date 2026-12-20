@@ -38,8 +38,10 @@ pub(crate) fn enrich_device_snapshot_with_app(
     if let Some(audio_service) = app.try_state::<AudioServiceManager>() {
         apply_gatt_recording_status(snapshot, &audio_service);
     }
-    if let Some(mobile_host) = app.try_state::<mobile_host::MobileHostHandle>() {
-        mobile_host.enrich_device_snapshot(snapshot);
+    if let Some(mobile_host) = app.try_state::<mobile_host::ManagedMobileHost>() {
+        if let Some(mobile_host) = mobile_host.running() {
+            mobile_host.enrich_device_snapshot(snapshot);
+        }
     }
 }
 
@@ -122,7 +124,7 @@ fn hydrate_native_settings_from_store(app: &tauri::AppHandle) {
 }
 
 pub(crate) fn start_device_services(app: &tauri::AppHandle) -> Result<(), String> {
-    let app_data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let app_data_dir = crate::resolve_app_data_dir(app)?;
     devices::descriptor_registry::load_persisted_cloud_descriptors(&app_data_dir);
     let _ = devices::descriptor_registry::load_local_custom_descriptors(&app_data_dir);
     let device_path = app_data_dir.join("device-instances.json");
@@ -143,9 +145,11 @@ pub(crate) fn start_device_services(app: &tauri::AppHandle) -> Result<(), String
     app.manage(device_manager);
     app.state::<AudioServiceManager>()
         .sync_instances(&audio_targets(&initial_snapshot));
-    if let Some(mobile_host) = app.try_state::<mobile_host::MobileHostHandle>() {
-        mobile_host.attach_app_handle(app.clone());
-        mobile_host.sync_from_device_snapshot(&initial_snapshot);
+    if let Some(mobile_host) = app.try_state::<mobile_host::ManagedMobileHost>() {
+        if let Some(mobile_host) = mobile_host.running() {
+            mobile_host.attach_app_handle(app.clone());
+            mobile_host.sync_from_device_snapshot(&initial_snapshot);
+        }
     }
     app.state::<InputService>().set_event_app(app.clone());
     hydrate_native_settings_from_store(app);
@@ -183,8 +187,10 @@ pub(crate) async fn device_snapshot(
 ) -> Result<DeviceSnapshot, String> {
     let mut snapshot = manager.snapshot();
     apply_gatt_recording_status(&mut snapshot, &audio_service);
-    if let Some(mobile_host) = app.try_state::<mobile_host::MobileHostHandle>() {
-        mobile_host.enrich_device_snapshot(&mut snapshot);
+    if let Some(mobile_host) = app.try_state::<mobile_host::ManagedMobileHost>() {
+        if let Some(mobile_host) = mobile_host.running() {
+            mobile_host.enrich_device_snapshot(&mut snapshot);
+        }
     }
     Ok(snapshot)
 }
@@ -196,7 +202,7 @@ pub(crate) fn sync_cloud_device_descriptors(
 ) -> devices::descriptor_registry::CloudDescriptorSyncResult {
     let (result, valid_descriptors) =
         devices::descriptor_registry::sync_cloud_descriptors_with_valid(&descriptors);
-    if let Ok(app_data_dir) = app.path().app_data_dir() {
+    if let Ok(app_data_dir) = crate::resolve_app_data_dir(&app) {
         devices::descriptor_registry::save_persisted_cloud_descriptors(
             &app_data_dir,
             &valid_descriptors,
@@ -227,9 +233,7 @@ pub(crate) async fn install_local_custom_device(
     svg_content: String,
     markdown_content: Option<String>,
 ) -> Result<InstalledLocalCustomDeviceResult, String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
+    let app_data_dir = crate::resolve_app_data_dir(&app)
         .map_err(|error| format!("无法获取应用数据目录：{error}"))?;
     let (entry, _changed) = devices::descriptor_registry::install_local_custom_descriptor(
         &app_data_dir,
@@ -279,9 +283,7 @@ pub(crate) async fn delete_local_custom_device(
     app: tauri::AppHandle,
     kind: String,
 ) -> Result<bool, String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
+    let app_data_dir = crate::resolve_app_data_dir(&app)
         .map_err(|error| format!("无法获取应用数据目录：{error}"))?;
     let deleted =
         devices::descriptor_registry::delete_local_custom_descriptor(&app_data_dir, &kind)?;
@@ -306,9 +308,7 @@ pub(crate) fn read_local_custom_device_svg(
     app: tauri::AppHandle,
     kind: String,
 ) -> Result<devices::descriptor_registry::LocalCustomDeviceEntry, String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
+    let app_data_dir = crate::resolve_app_data_dir(&app)
         .map_err(|error| format!("无法获取应用数据目录：{error}"))?;
     devices::descriptor_registry::read_local_custom_descriptor_svg(&app_data_dir, &kind)
 }
@@ -317,9 +317,7 @@ pub(crate) fn read_local_custom_device_svg(
 pub(crate) fn list_local_custom_devices(
     app: tauri::AppHandle,
 ) -> Result<Vec<devices::descriptor_registry::LocalCustomDeviceEntry>, String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
+    let app_data_dir = crate::resolve_app_data_dir(&app)
         .map_err(|error| format!("无法获取应用数据目录：{error}"))?;
     let (changed, entries) =
         devices::descriptor_registry::load_local_custom_descriptors(&app_data_dir);
@@ -422,9 +420,7 @@ pub(crate) async fn open_local_custom_devices_dir(
     app: tauri::AppHandle,
     highlight_file: Option<String>,
 ) -> Result<String, String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
+    let app_data_dir = crate::resolve_app_data_dir(&app)
         .map_err(|error| format!("无法获取应用数据目录：{error}"))?;
     let dir = devices::descriptor_registry::custom_devices_dir(&app_data_dir);
     std::fs::create_dir_all(&dir).map_err(|error| format!("无法创建本机设备目录：{error}"))?;
@@ -460,9 +456,11 @@ pub(crate) fn put_device_instance(
     let mut snapshot = manager.put(revision, instance)?;
     audio_service.sync_instances(&audio_targets(&snapshot));
     apply_gatt_recording_status(&mut snapshot, &audio_service);
-    if let Some(mobile_host) = app.try_state::<mobile_host::MobileHostHandle>() {
-        mobile_host.sync_from_device_snapshot(&snapshot);
-        mobile_host.enrich_device_snapshot(&mut snapshot);
+    if let Some(mobile_host) = app.try_state::<mobile_host::ManagedMobileHost>() {
+        if let Some(mobile_host) = mobile_host.running() {
+            mobile_host.sync_from_device_snapshot(&snapshot);
+            mobile_host.enrich_device_snapshot(&mut snapshot);
+        }
     }
     Ok(snapshot)
 }

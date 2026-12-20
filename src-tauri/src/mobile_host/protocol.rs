@@ -478,15 +478,59 @@ pub enum TileGestureKind {
     Long,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum TileAccent {
-    Slate,
-    Blue,
-    Emerald,
-    Amber,
-    Rose,
-    Violet,
+/// Defines a string-backed UI/layout enum that preserves unrecognized future string variants
+/// losslessly across JSON load/save/sync round-trips instead of failing deserialization.
+macro_rules! string_enum_with_unknown {
+    (
+        $(#[$meta:meta])*
+        $vis:vis enum $name:ident {
+            $($variant:ident => $wire:literal),+ $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(Clone, Debug, PartialEq, Eq)]
+        $vis enum $name {
+            $($variant,)+
+            Unknown(String),
+        }
+
+        impl Serialize for $name {
+            fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+            where
+                S: serde::Serializer,
+            {
+                let value = match self {
+                    $(Self::$variant => $wire,)+
+                    Self::Unknown(raw) => raw.as_str(),
+                };
+                serializer.serialize_str(value)
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                let raw = String::deserialize(deserializer)?;
+                Ok(match raw.as_str() {
+                    $($wire => Self::$variant,)+
+                    _ => Self::Unknown(raw),
+                })
+            }
+        }
+    };
+}
+
+string_enum_with_unknown! {
+    pub enum TileAccent {
+        Slate => "slate",
+        Blue => "blue",
+        Emerald => "emerald",
+        Amber => "amber",
+        Rose => "rose",
+        Violet => "violet",
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -511,42 +555,43 @@ pub enum TextCommitMode {
     Type,
 }
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum PageLayout {
-    Remote,
-    #[default]
-    Grid,
+string_enum_with_unknown! {
+    pub enum PageLayout {
+        Remote => "remote",
+        Grid => "grid",
+    }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub enum DeckZoneKind {
-    #[serde(rename = "bento-grid")]
-    BentoGrid,
-    #[serde(rename = "dpad-3x3")]
-    Dpad3x3,
-    #[serde(rename = "pointer-pad")]
-    PointerPad,
-    #[serde(rename = "gesture-pad")]
-    GesturePad,
-    #[serde(rename = "voice-dock")]
-    VoiceDock,
+impl Default for PageLayout {
+    fn default() -> Self {
+        Self::Grid
+    }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum EmbeddedPointerMode {
-    Trackpad,
-    Relative,
+string_enum_with_unknown! {
+    pub enum DeckZoneKind {
+        BentoGrid => "bento-grid",
+        Dpad3x3 => "dpad-3x3",
+        PointerPad => "pointer-pad",
+        GesturePad => "gesture-pad",
+        VoiceDock => "voice-dock",
+    }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum EmbeddedPadHeight {
-    Compact,
-    Standard,
-    Tall,
-    Fill,
+string_enum_with_unknown! {
+    pub enum EmbeddedPointerMode {
+        Trackpad => "trackpad",
+        Relative => "relative",
+    }
+}
+
+string_enum_with_unknown! {
+    pub enum EmbeddedPadHeight {
+        Compact => "compact",
+        Standard => "standard",
+        Tall => "tall",
+        Fill => "fill",
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]

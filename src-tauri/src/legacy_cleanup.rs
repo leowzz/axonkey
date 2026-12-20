@@ -119,11 +119,7 @@ mod windows {
     }
 
     fn record_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-        Ok(app
-            .path()
-            .app_data_dir()
-            .map_err(|e| e.to_string())?
-            .join("interception-cleanup.json"))
+        Ok(crate::resolve_app_data_dir(app)?.join("interception-cleanup.json"))
     }
 
     fn load(path: &Path) -> Result<Option<UninstallRecord>, String> {

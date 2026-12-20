@@ -723,49 +723,75 @@ async fn bind_wss_listener(preferred_port: u16) -> Result<tokio::net::TcpListene
     }
 }
 
+/// Managed Tauri state wrapper for `MobileHostHandle` so mobile host commands never fail with
+/// `state not managed` if startup encounters an error (e.g. corrupt state or bind failure).
+pub struct ManagedMobileHost {
+    state: Result<MobileHostHandle, String>,
+}
+
+impl ManagedMobileHost {
+    pub fn started(handle: MobileHostHandle) -> Self {
+        Self { state: Ok(handle) }
+    }
+
+    pub fn failed(error: String) -> Self {
+        Self { state: Err(error) }
+    }
+
+    pub fn handle(&self) -> Result<&MobileHostHandle, String> {
+        self.state
+            .as_ref()
+            .map_err(|error| format!("手机配对服务启动失败：{error}"))
+    }
+
+    pub fn running(&self) -> Option<&MobileHostHandle> {
+        self.state.as_ref().ok()
+    }
+}
+
 #[tauri::command]
 pub fn mobile_host_status(
-    host: tauri::State<'_, MobileHostHandle>,
+    host: tauri::State<'_, ManagedMobileHost>,
 ) -> Result<MobileHostStatus, String> {
-    Ok(host.status())
+    Ok(host.handle()?.status())
 }
 
 #[tauri::command]
 pub fn mobile_host_start_pairing(
-    host: tauri::State<'_, MobileHostHandle>,
+    host: tauri::State<'_, ManagedMobileHost>,
 ) -> Result<MobilePairingOfferResponse, String> {
-    host.start_pairing()
+    host.handle()?.start_pairing()
 }
 
 #[tauri::command]
 pub fn mobile_host_list_peers(
-    host: tauri::State<'_, MobileHostHandle>,
+    host: tauri::State<'_, ManagedMobileHost>,
 ) -> Result<Vec<PairedPeerSummary>, String> {
-    Ok(host.list_peers())
+    Ok(host.handle()?.list_peers())
 }
 
 #[tauri::command]
 pub fn mobile_host_rename_peer(
-    host: tauri::State<'_, MobileHostHandle>,
+    host: tauri::State<'_, ManagedMobileHost>,
     peer_id: String,
     remark: Option<String>,
 ) -> Result<PairedPeerSummary, String> {
-    host.rename_peer(&peer_id, remark)
+    host.handle()?.rename_peer(&peer_id, remark)
 }
 
 #[tauri::command]
 pub fn mobile_host_revoke_peer(
-    host: tauri::State<'_, MobileHostHandle>,
+    host: tauri::State<'_, ManagedMobileHost>,
     peer_id: String,
 ) -> Result<bool, String> {
-    host.revoke_peer(&peer_id)
+    host.handle()?.revoke_peer(&peer_id)
 }
 
 #[tauri::command]
 pub fn mobile_host_get_deck(
-    host: tauri::State<'_, MobileHostHandle>,
+    host: tauri::State<'_, ManagedMobileHost>,
 ) -> Result<MobileDeckResponse, String> {
-    Ok(host.get_deck())
+    Ok(host.handle()?.get_deck())
 }
 
 #[cfg(test)]
@@ -1544,5 +1570,16 @@ mod tests {
             let stable = bind_wss_listener(occupied_port).await.unwrap();
             assert_eq!(stable.local_addr().unwrap().port(), occupied_port);
         });
+    }
+
+    #[test]
+    fn managed_mobile_host_failed_preserves_startup_error_without_missing_state() {
+        let managed = ManagedMobileHost::failed("port busy".into());
+        assert!(managed.running().is_none());
+        let err = managed
+            .handle()
+            .err()
+            .expect("failed host must return error");
+        assert!(err.contains("port busy"));
     }
 }

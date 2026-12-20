@@ -5,7 +5,6 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
-use tauri::Manager;
 use uuid::Uuid;
 
 const MANAGED_REFRESH_TOKEN_PLACEHOLDER: &str = "__axonkey_rust_managed__";
@@ -207,10 +206,7 @@ mod dpapi {
 
 #[tauri::command]
 pub(crate) fn load_relay_session(app: tauri::AppHandle) -> Result<Option<Value>, String> {
-    let directory = app
-        .path()
-        .app_data_dir()
-        .map_err(|_| "无法读取软件数据目录")?;
+    let directory = crate::resolve_app_data_dir(&app).map_err(|_| "无法读取软件数据目录")?;
     load_session_for_webview(&directory.join("relay-session.json"), token_cache())
         .inspect_err(|error| log::error!(target: "axonkey::relay", "session.load failed: {error}"))
 }
@@ -220,10 +216,7 @@ pub(crate) fn save_relay_session(
     app: tauri::AppHandle,
     session: Option<Value>,
 ) -> Result<(), String> {
-    let directory = app
-        .path()
-        .app_data_dir()
-        .map_err(|_| "无法读取软件数据目录")?;
+    let directory = crate::resolve_app_data_dir(&app).map_err(|_| "无法读取软件数据目录")?;
     fs::create_dir_all(&directory).map_err(|error| {
         log::error!(target: "axonkey::relay", "session.directory failed kind={:?}", error.kind());
         "无法创建软件数据目录"
@@ -441,9 +434,7 @@ pub(crate) async fn relay_request(
     if_none_match: Option<String>,
 ) -> Result<RelayResponse, String> {
     validate_request(&method, &path)?;
-    let session_path = app
-        .path()
-        .app_data_dir()
+    let session_path = crate::resolve_app_data_dir(&app)
         .map(|dir| dir.join("relay-session.json"))
         .ok();
     let body = if let Some(ref sp) = session_path {
