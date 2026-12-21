@@ -306,7 +306,13 @@ int main(void) {
         [bridge beginVoiceSession];
         [bridge startDiagnostics];
         [bridge startDiagnostics];
-        PumpMainRunLoop(1.1);
+        // The 1s repeating timer uses 100ms GCD leeway; wait past leeway + scheduling jitter under parallel load,
+        // then confirm a brief settle window does not emit a second report from the duplicate startDiagnostics call.
+        NSTimeInterval diagDeadline = NSProcessInfo.processInfo.systemUptime + 1.8;
+        while (events.reports == 0 && NSProcessInfo.processInfo.systemUptime < diagDeadline) {
+            PumpMainRunLoop(0.02);
+        }
+        PumpMainRunLoop(0.15);
         CHECK(events.reports == 1 && events.activeReports == 1 && events.lastWindow >= 900,
               "silent active session did not produce one diagnostic event");
         [bridge setGainDecibels:6];
@@ -342,7 +348,10 @@ int main(void) {
         CHECK(events.renderedSamples == 8, "rendered samples were double counted");
         [bridge beginVoiceSession];
         [bridge endVoiceSession];
-        PumpMainRunLoop(5.1);
+        NSTimeInterval idleDeadline = NSProcessInfo.processInfo.systemUptime + 5.8;
+        while (!engine.stopped && NSProcessInfo.processInfo.systemUptime < idleDeadline) {
+            PumpMainRunLoop(0.05);
+        }
         CHECK(engine.stopped && [bridge valueForKey:@"engine"] == engine,
               "idle output did not pause while retaining its graph");
         [bridge beginVoiceSession];
