@@ -11,6 +11,7 @@ import {
   Menu,
   Mic,
   Power,
+  RefreshCw,
   Settings,
   Tv,
   Undo2,
@@ -57,6 +58,8 @@ export const iconFor = (kind: RemoteButton['icon'], size = 16) => {
       return <Hash {...props} />
     case 'delete':
       return <Delete {...props} />
+    case 'flip':
+      return <RefreshCw {...props} />
     case 'm':
       return (
         <svg

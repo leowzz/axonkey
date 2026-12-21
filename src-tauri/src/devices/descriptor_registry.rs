@@ -919,8 +919,13 @@ pub(crate) fn input_key(input: &super::device_descriptor::InputDescriptor) -> &s
 }
 
 pub(crate) fn profile_key(kind: &str, key: &str) -> Option<&'static str> {
-    if kind == "axonkeyMobile" && key == "mobile.voice" {
-        return Some("mobile.voice");
+    if kind == "axonkeyMobile" {
+        if key == "mobile.voice" {
+            return Some("mobile.voice");
+        }
+        if key == "mobile.flip" {
+            return Some("mobile.flip");
+        }
     }
     descriptor_for_kind(kind)?
         .inputs

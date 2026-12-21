@@ -41,6 +41,7 @@ export type RemoteButton<Id extends string = ButtonId> = {
     | 'm'
     | 'number'
     | 'delete'
+    | 'flip'
 }
 
 export type Platform = 'windows' | 'macos' | 'unsupported'

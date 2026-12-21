@@ -1,6 +1,6 @@
 use super::deck::{
     bindings_to_profile_behaviors_json, bindings_to_trigger_behaviors_dto, DeckStore,
-    DeckUpdateError, TileActionBindings, VOICE_KEY_ID,
+    DeckUpdateError, TileActionBindings, FLIP_KEY_ID, VOICE_KEY_ID,
 };
 use super::pairing::{PairedPeerSummary, PairingStore};
 use super::protocol::{
@@ -853,6 +853,28 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
         tx: mpsc::Sender<ServerMessage>,
         now: Instant,
     ) -> Result<(String, ServerMessage), ServerMessage> {
+        self.claim_control_with_capabilities(
+            peer_id,
+            peer_token,
+            device_name,
+            handshake,
+            None,
+            tx,
+            now,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn claim_control_with_capabilities(
+        &mut self,
+        peer_id: &str,
+        peer_token: &str,
+        device_name: &str,
+        handshake: &ClientVersionHandshake,
+        rear_flip_enabled: Option<bool>,
+        tx: mpsc::Sender<ServerMessage>,
+        now: Instant,
+    ) -> Result<(String, ServerMessage), ServerMessage> {
         let peer = self
             .pairing
             .authenticate(peer_id, peer_token, device_name)
@@ -921,6 +943,11 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
             audio.set_enabled(true);
             let _ = audio.set_gain_db(self.audio_gain_db);
             audio.set_a15_input_state(true, false);
+        }
+
+        let next_rear_flip = rear_flip_enabled.unwrap_or(false);
+        if let Ok(Some((rev, snap))) = self.deck.set_rear_flip_enabled(next_rear_flip) {
+            self.emit_deck_changed(rev, snap);
         }
 
         let ready = ServerMessage::ServerReady {
@@ -1254,6 +1281,23 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                                 session.device_name = summary.device_name;
                             }
                         }
+                    }
+                }
+                None
+            }
+            ClientMessage::ClientCapabilities {
+                session_id,
+                rear_flip_enabled,
+            } => {
+                if self
+                    .active
+                    .as_ref()
+                    .is_some_and(|s| s.session_id == conn_session_id && s.session_id == session_id)
+                {
+                    if let Ok(Some((rev, snap))) =
+                        self.deck.set_rear_flip_enabled(rear_flip_enabled)
+                    {
+                        self.emit_deck_changed(rev, snap);
                     }
                 }
                 None
@@ -1666,6 +1710,13 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                     };
                 }
                 let Some(actions) = self.deck.resolve_gesture(&tile_id, gesture) else {
+                    if tile_id == FLIP_KEY_ID {
+                        self.next_flash_id += 1;
+                        let token = format!("flash:{session_id}:{}", self.next_flash_id);
+                        self.ui_presses.insert(token.clone(), tile_id);
+                        self.emit_ui_presses();
+                        outcome.ui_flash_release = Some((token, TILE_ACTIVATE_FLASH_MS));
+                    }
                     return SessionOutcome {
                         reply: Some(cmd_err(request_id, "unbound_tile", "该按键未绑定动作")),
                         ..outcome
@@ -2182,7 +2233,7 @@ mod tests {
 
     #[derive(Default)]
     struct MockBackend {
-        events: Mutex<Vec<String>>,
+        events: Arc<Mutex<Vec<String>>>,
     }
 
     impl MobileInputBackend for MockBackend {
@@ -3693,6 +3744,146 @@ mod tests {
         assert!(persist_req.layout.pages[0].tiles[0]
             .action_summary
             .is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rear_flip_capability_syncs_deck_flag_and_triggers_mobile_flip_binding() {
+        let dir = std::env::temp_dir().join(format!("axonkey-rear-flip-cap-{}", Uuid::new_v4()));
+        let pairing = PairingStore::load(dir.join("peers.json")).unwrap();
+        let deck = DeckStore::load(dir.join("mobile-deck.json")).unwrap();
+        let backend = MockBackend::default();
+        let recorded_events = Arc::clone(&backend.events);
+        let input = Arc::new(MobileInputController::new(backend));
+        let mut coord = MobileCoordinator::new(
+            "host-flip".into(),
+            "TestPC".into(),
+            "CA".into(),
+            pairing,
+            deck,
+            Arc::clone(&input),
+        );
+        let (deck_tx, mut deck_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (ui_tx, mut ui_rx) = tokio::sync::mpsc::unbounded_channel();
+        coord.set_deck_event_sender(deck_tx);
+        coord.set_ui_event_sender(ui_tx);
+
+        let offer = coord.create_pairing_offer(vec!["127.0.0.1:49672".into()]);
+        let (peer_id, peer_token) =
+            match coord.handle_pair_request(&offer.pair_token, "Xiaomi 17 Pro") {
+                ServerMessage::PairResult {
+                    ok: true,
+                    peer_id: Some(id),
+                    peer_token: Some(tok),
+                    ..
+                } => (id, tok),
+                other => panic!("pair failed: {other:?}"),
+            };
+        let (tx, _rx) = tokio::sync::mpsc::channel(16);
+        let now = Instant::now();
+
+        // 1. Auth with rear_flip_enabled = true updates deck snapshot and emits deck-changed.
+        let (sid, ready) = coord
+            .claim_control_with_capabilities(
+                &peer_id,
+                &peer_token,
+                "Xiaomi 17 Pro",
+                &ClientVersionHandshake::current_compatible_default(),
+                Some(true),
+                tx,
+                now,
+            )
+            .unwrap();
+        let (epoch, lease) = match ready {
+            ServerMessage::ServerReady {
+                input_epoch,
+                lease_id,
+                deck_snapshot,
+                ..
+            } => {
+                assert!(deck_snapshot.rear_flip_enabled);
+                (input_epoch, lease_id)
+            }
+            other => panic!("unexpected ready: {other:?}"),
+        };
+        let deck_evt = deck_rx.try_recv().unwrap();
+        assert!(deck_evt.snapshot.rear_flip_enabled);
+
+        // 2. Unbound mobile.flip still flashes desktop UI while returning unbound_tile.
+        let unbound_reply = coord.handle_session_message(
+            &sid,
+            ClientMessage::TileActivate {
+                session_id: sid.clone(),
+                input_epoch: epoch,
+                seq: 1,
+                lease_id: lease,
+                request_id: "flip-unbound".into(),
+                tile_id: FLIP_KEY_ID.into(),
+                gesture: crate::mobile_host::protocol::TileGestureKind::Tap,
+            },
+            now,
+        );
+        assert!(matches!(
+            unbound_reply,
+            Some(ServerMessage::CommandResult {
+                ok: false,
+                code: Some(ref c),
+                ..
+            }) if c == "unbound_tile"
+        ));
+        assert_eq!(ui_rx.try_recv().unwrap(), vec![FLIP_KEY_ID.to_owned()]);
+
+        // 3. Configure a binding for mobile.flip and verify TileActivate executes it.
+        coord
+            .set_tile_binding_from_desktop(
+                FLIP_KEY_ID.into(),
+                TileActionBindings {
+                    tap: vec![NativeBehavior::Key {
+                        enabled: true,
+                        key: "F13".into(),
+                    }],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let epoch_after_bind = coord.active_session_info().unwrap().input_epoch;
+        let bound_reply = coord.handle_session_message(
+            &sid,
+            ClientMessage::TileActivate {
+                session_id: sid.clone(),
+                input_epoch: epoch_after_bind,
+                seq: 2,
+                lease_id: lease,
+                request_id: "flip-bound".into(),
+                tile_id: FLIP_KEY_ID.into(),
+                gesture: crate::mobile_host::protocol::TileGestureKind::Tap,
+            },
+            now,
+        );
+        assert!(matches!(
+            bound_reply,
+            Some(ServerMessage::CommandResult { ok: true, .. })
+        ));
+        assert!(recorded_events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| e == "behaviors:1"));
+
+        // 4. Runtime ClientCapabilities toggle turns rear_flip_enabled off cleanly.
+        let _ = deck_rx.try_recv();
+        coord.handle_session_message(
+            &sid,
+            ClientMessage::ClientCapabilities {
+                session_id: sid.clone(),
+                rear_flip_enabled: false,
+            },
+            now,
+        );
+        assert!(!coord.deck_state().1.rear_flip_enabled);
+        let toggled_evt = deck_rx.try_recv().unwrap();
+        assert!(!toggled_evt.snapshot.rear_flip_enabled);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

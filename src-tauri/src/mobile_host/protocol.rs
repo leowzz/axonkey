@@ -691,6 +691,8 @@ pub struct DeckSnapshot {
     pub long_press_window_ms: u64,
     #[serde(default)]
     pub voice_binding_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rear_flip_enabled: bool,
     pub pages: Vec<MobileDeckPage>,
 }
 
@@ -802,6 +804,8 @@ pub enum ClientMessage {
         min_required_host_api: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         min_recommended_host_version: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rear_flip_enabled: Option<bool>,
     },
     #[serde(rename = "client.alive", rename_all = "camelCase")]
     ClientAlive { session_id: String, lease_id: u64 },
@@ -809,6 +813,12 @@ pub enum ClientMessage {
     ClientRename {
         session_id: String,
         device_name: String,
+    },
+    #[serde(rename = "client.capabilities", rename_all = "camelCase")]
+    ClientCapabilities {
+        session_id: String,
+        #[serde(default)]
+        rear_flip_enabled: bool,
     },
     #[serde(rename = "tile.activate", rename_all = "camelCase")]
     TileActivate {

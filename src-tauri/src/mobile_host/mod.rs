@@ -1062,6 +1062,7 @@ mod tests {
                 protocol_api: Some(2),
                 min_required_host_api: Some(1),
                 min_recommended_host_version: Some("1.9.0".into()),
+                rear_flip_enabled: None,
             })
             .unwrap();
             ws.send(Message::Text(auth_msg.into())).await.unwrap();
@@ -1354,6 +1355,7 @@ mod tests {
                     protocol_api: Some(2),
                     min_required_host_api: Some(1),
                     min_recommended_host_version: None,
+                    rear_flip_enabled: None,
                 })
                 .unwrap()
                 .into(),
