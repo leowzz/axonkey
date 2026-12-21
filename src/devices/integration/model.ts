@@ -21,8 +21,10 @@ import { kivoK18S3SupportPackage } from '../kivo-k18-s3/definition.ts'
 import { g17TouchSupportPackage } from '../g17-touch/definition.ts'
 import { axonkeyMobileSupportPackage } from '../axonkey-mobile/definition.ts'
 import { createDefaultAxonkeyMobileBehaviors } from '../axonkey-mobile/defaultBehaviors.ts'
+import { createDefaultMobileDeckLayout, type MobileDeckLayout } from '../axonkey-mobile/deckLayout.ts'
 
 export type { BuiltinDeviceKind, DeviceKind } from '../types.ts'
+export type { MobileDeckLayout } from '../axonkey-mobile/deckLayout.ts'
 export const deviceScreenSelectionId = '__screen__'
 export type ProfileDisplayMode = 'auto' | 'custom'
 export type ProfileDisplayConfig = {
@@ -52,6 +54,7 @@ export type InstanceProfile = {
   name: string
   behaviors: Record<string, TriggerBehaviors>
   display?: ProfileDisplayConfig
+  mobileDeck?: MobileDeckLayout
   quick?: boolean
   promptMode?: boolean
 }
@@ -498,6 +501,7 @@ export function newInstance(
         id: 'default',
         name: '默认配置',
         behaviors: kind === 'axonkeyMobile' ? createDefaultAxonkeyMobileBehaviors() : {},
+        ...(kind === 'axonkeyMobile' ? { mobileDeck: createDefaultMobileDeckLayout() } : {}),
       },
     ],
   }

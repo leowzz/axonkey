@@ -143,6 +143,8 @@ pub struct Profile {
     pub behaviors: serde_json::Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<ProfileDisplayConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mobile_deck: Option<crate::mobile_host::protocol::MobileDeckLayout>,
 }
 #[derive(Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -697,6 +699,15 @@ fn normalize_instance(instance: &mut Instance) {
                 )
             })
             .collect();
+        if let Some(layout) = profile.mobile_deck.take() {
+            if instance.kind == "axonkeyMobile" {
+                if let Ok(sanitized) =
+                    crate::mobile_host::deck::validate_and_sanitize_mobile_deck_layout(layout)
+                {
+                    profile.mobile_deck = Some(sanitized);
+                }
+            }
+        }
     }
     let modes = crate::devices::descriptor_registry::descriptor_for_kind(&instance.kind)
         .and_then(|descriptor| descriptor.voices.first())
@@ -800,6 +811,12 @@ fn validate(store: &Store) -> Result<(), String> {
                 if cfg.line1.chars().count() > 64 || cfg.line2.chars().count() > 64 {
                     return Err("屏幕自定义文本过长".into());
                 }
+            }
+            if let Some(layout) = &profile.mobile_deck {
+                if instance.kind != "axonkeyMobile" {
+                    return Err("仅 Axonkey Mobile 配置支持移动端组件布局".into());
+                }
+                crate::mobile_host::deck::validate_and_sanitize_mobile_deck_layout(layout.clone())?;
             }
             let Some(maps) = profile.behaviors.as_object() else {
                 return Err("映射无效：必须是键值对象".into());
@@ -1378,6 +1395,104 @@ impl DeviceManager {
                 .mapping_errors = updated_errors;
         }
         Ok(snapshot.clone())
+    }
+
+    /// Persists an Axonkey Mobile deck layout (and optional preset behaviors) onto the active or
+    /// specified `axonkeyMobile` profile without causing a no-op revision bump when unchanged.
+    pub fn persist_mobile_profile_deck(
+        &self,
+        profile_id: Option<&str>,
+        layout: crate::mobile_host::protocol::MobileDeckLayout,
+        behaviors: Option<serde_json::Value>,
+    ) -> Result<Option<Snapshot>, String> {
+        let sanitized_layout =
+            crate::mobile_host::deck::validate_and_sanitize_mobile_deck_layout(layout)?;
+        let _write_guard = lock_or_recover(&self.shared.store_write_lock);
+        let (next, updated_id, updated_errors) = {
+            let snapshot = lock_or_recover(&self.shared.snapshot);
+            if let Some(error) = &snapshot.error {
+                return Err(error.clone());
+            }
+            let Some(inst_idx) = snapshot
+                .store
+                .instances
+                .iter()
+                .position(|i| i.kind == "axonkeyMobile" && i.enabled)
+                .or_else(|| {
+                    snapshot
+                        .store
+                        .instances
+                        .iter()
+                        .position(|i| i.kind == "axonkeyMobile")
+                })
+            else {
+                return Ok(None);
+            };
+            let instance = &snapshot.store.instances[inst_idx];
+            let effective_id = snapshot
+                .runtime
+                .get(&instance.id)
+                .and_then(|r| r.effective_profile_id.as_deref())
+                .unwrap_or(&instance.active_profile_id);
+            let target_id = profile_id.unwrap_or(effective_id);
+            let Some(prof_idx) = instance
+                .profiles
+                .iter()
+                .position(|p| !p.quick && p.id == target_id)
+                .or_else(|| {
+                    instance
+                        .profiles
+                        .iter()
+                        .position(|p| !p.quick && p.id == instance.active_profile_id)
+                })
+            else {
+                return Ok(None);
+            };
+
+            let current_profile = &instance.profiles[prof_idx];
+            let layout_same = current_profile
+                .mobile_deck
+                .as_ref()
+                .map(|existing| existing.normalized() == sanitized_layout)
+                .unwrap_or(false);
+            let behaviors_same = behaviors
+                .as_ref()
+                .map(|next_b| &current_profile.behaviors == next_b)
+                .unwrap_or(true);
+            if layout_same && behaviors_same {
+                return Ok(None);
+            }
+
+            let mut next = snapshot.store.clone();
+            next.instances[inst_idx].profiles[prof_idx].mobile_deck = Some(sanitized_layout);
+            if let Some(next_behaviors) = behaviors {
+                next.instances[inst_idx].profiles[prof_idx].behaviors = next_behaviors;
+            }
+            validate(&next)?;
+            normalize_instance(&mut next.instances[inst_idx]);
+            let updated_id = next.instances[inst_idx].id.clone();
+            let updated_errors = instance_mapping_errors(&next.instances[inst_idx]);
+            next.revision += 1;
+            (next, updated_id, updated_errors)
+        };
+        self.shared.save_store(&next)?;
+        let mut snapshot = lock_or_recover(&self.shared.snapshot);
+        self.shared
+            .store_revision
+            .store(next.revision, Ordering::Release);
+        snapshot.store = next;
+        if updated_errors.is_empty() {
+            if let Some(status) = snapshot.runtime.get_mut(&updated_id) {
+                status.mapping_errors.clear();
+            }
+        } else {
+            snapshot
+                .runtime
+                .entry(updated_id)
+                .or_default()
+                .mapping_errors = updated_errors;
+        }
+        Ok(Some(snapshot.clone()))
     }
     pub fn remember_quarbor_target(
         &self,
@@ -3752,6 +3867,7 @@ mod tests {
                 prompt_mode: false,
                 behaviors: serde_json::json!({}),
                 display: None,
+                mobile_deck: None,
             }],
             active_profile_id: "default".into(),
             app_profile_switching: false,
@@ -5058,6 +5174,7 @@ mod tests {
             prompt_mode: false,
             behaviors: serde_json::json!({}),
             display: None,
+            mobile_deck: None,
         });
         let manager = offline_manager(vec![device]);
         let shared = &manager.shared;
@@ -5115,6 +5232,7 @@ mod tests {
                 prompt_mode: false,
                 behaviors: serde_json::json!({}),
                 display: None,
+                mobile_deck: None,
             },
             Profile {
                 id: "editor".into(),
@@ -5123,6 +5241,7 @@ mod tests {
                 prompt_mode: false,
                 behaviors: serde_json::json!({}),
                 display: None,
+                mobile_deck: None,
             },
         ]);
         first.app_profile_switching = true;
@@ -5545,6 +5664,7 @@ mod tests {
             prompt_mode: false,
             behaviors: serde_json::json!({}),
             display: None,
+            mobile_deck: None,
         });
         left.app_profile_switching = true;
         left.application_profiles.push(ApplicationProfile {
@@ -5710,6 +5830,7 @@ mod tests {
                 line1: "BUILD MODE".into(),
                 line2: "Rust / Tauri".into(),
             }),
+            mobile_deck: None,
         });
         dev.app_profile_switching = true;
         dev.application_profiles.push(ApplicationProfile {
@@ -5765,6 +5886,7 @@ mod tests {
             prompt_mode: false,
             behaviors: serde_json::json!({}),
             display: None,
+            mobile_deck: None,
         });
 
         let manager = offline_manager(vec![dev.clone()]);
@@ -6296,6 +6418,7 @@ mod tests {
                 "kivo.k18Lite.k02": { "click": [{ "type": "paste", "text": "帮我检查这段代码的边界条件" }] }
             }),
             display: None,
+            mobile_deck: None,
         });
         dev.profiles.push(Profile {
             id: "work".into(),
@@ -6304,6 +6427,7 @@ mod tests {
             prompt_mode: false,
             behaviors: serde_json::json!({}),
             display: None,
+            mobile_deck: None,
         });
 
         let mut bad = dev.clone();
@@ -6752,5 +6876,99 @@ mod tests {
         let _ = std::fs::remove_file(manager.shared.path.with_extension("bak"));
         let _ = std::fs::remove_file(&manager_for_stop.shared.path);
         let _ = std::fs::remove_file(manager_for_stop.shared.path.with_extension("bak"));
+    }
+
+    #[test]
+    fn mobile_profile_deck_persists_idempotently_and_validates_device_kind() {
+        let mut mobile = instance("mobile-1", "mobile-bind");
+        mobile.kind = "axonkeyMobile".into();
+        mobile.name = "Axonkey Mobile".into();
+        mobile.binding = None;
+        mobile.profiles.push(Profile {
+            id: "coding".into(),
+            name: "编程配置".into(),
+            quick: false,
+            prompt_mode: false,
+            behaviors: serde_json::json!({}),
+            display: None,
+            mobile_deck: None,
+        });
+        let manager = offline_manager(vec![mobile]);
+
+        let layout = crate::mobile_host::protocol::MobileDeckLayout {
+            active_page_id: "coding-page".into(),
+            trackpad_split: Some(0.0),
+            pointer_sensitivity: Some(1.5),
+            scroll_sensitivity: Some(1.0),
+            pages: vec![crate::mobile_host::protocol::MobileDeckPage {
+                id: "coding-page".into(),
+                name: "编程面板".into(),
+                layout: crate::mobile_host::protocol::PageLayout::Grid,
+                columns: 2,
+                tiles: vec![crate::mobile_host::protocol::MobileTile {
+                    id: "tile.run".into(),
+                    label: "运行".into(),
+                    subtitle: None,
+                    action_summary: Some("F5".into()),
+                    icon: "play".into(),
+                    accent: crate::mobile_host::protocol::TileAccent::Emerald,
+                    col_span: 1,
+                    row_span: 1,
+                    mode: crate::mobile_host::protocol::TileMode::Gesture,
+                    has_double_click: true,
+                    has_long_press: false,
+                }],
+                zones: Vec::new(),
+            }],
+        };
+
+        let saved = manager
+            .persist_mobile_profile_deck(Some("coding"), layout.clone(), None)
+            .unwrap()
+            .expect("first persist must save");
+        let saved_rev = saved.store.revision;
+        let coding_profile = saved.store.instances[0]
+            .profiles
+            .iter()
+            .find(|p| p.id == "coding")
+            .unwrap();
+        let stored_deck = coding_profile.mobile_deck.as_ref().unwrap();
+        assert_eq!(stored_deck.active_page_id, "coding-page");
+        assert!(stored_deck.pages[0].tiles[0].action_summary.is_none());
+        assert!(!stored_deck.pages[0].tiles[0].has_double_click);
+
+        // Persisting the same layout again is a no-op and does not bump store revision.
+        let noop = manager
+            .persist_mobile_profile_deck(Some("coding"), layout.clone(), None)
+            .unwrap();
+        assert!(noop.is_none());
+        assert_eq!(manager.snapshot().store.revision, saved_rev);
+
+        // Reloading from disk preserves mobile_deck.
+        let reloaded = load(&manager.shared.path).unwrap();
+        assert_eq!(
+            reloaded.instances[0]
+                .profiles
+                .iter()
+                .find(|p| p.id == "coding")
+                .unwrap()
+                .mobile_deck
+                .as_ref()
+                .unwrap()
+                .active_page_id,
+            "coding-page"
+        );
+
+        // Non-mobile device profiles must reject mobile_deck during validation.
+        let mut non_mobile = instance("rc", "physical-rc");
+        non_mobile.profiles[0].mobile_deck = Some(layout);
+        assert!(validate(&Store {
+            instances: vec![non_mobile],
+            ..Store::default()
+        })
+        .is_err());
+
+        let _ = std::fs::remove_file(&manager.shared.path);
+        let _ = std::fs::remove_file(manager.shared.path.with_extension("bak"));
     }
 }

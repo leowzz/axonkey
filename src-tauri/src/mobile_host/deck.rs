@@ -1,7 +1,7 @@
 use super::protocol::{
-    DeckLayoutPatch, DeckSnapshot, DeckZoneKind, EmbeddedPadHeight, EmbeddedPointerMode,
-    MobileDeckPage, MobileDeckZone, MobileTile, PageLayout, StarterPresetId, TileAccent,
-    TileGestureKind, TileMode, VoicePresetKind,
+    strip_derived_page_fields, DeckLayoutPatch, DeckSnapshot, DeckZoneKind, EmbeddedPadHeight,
+    EmbeddedPointerMode, MobileDeckLayout, MobileDeckPage, MobileDeckZone, MobileTile, PageLayout,
+    StarterPresetId, TileAccent, TileGestureKind, TileMode, VoicePresetKind,
 };
 use crate::input_service::{NativeBehavior, TriggerBehaviors};
 use serde::{Deserialize, Serialize};
@@ -137,6 +137,10 @@ impl DeckStore {
         self.snapshot.clone()
     }
 
+    pub fn current_layout(&self) -> MobileDeckLayout {
+        MobileDeckLayout::from_snapshot(&self.snapshot)
+    }
+
     #[cfg(test)]
     pub fn bindings(&self) -> HashMap<String, TileActionBindings> {
         self.bindings.clone()
@@ -233,14 +237,108 @@ impl DeckStore {
         Ok((self.revision, self.snapshot.clone()))
     }
 
-    /// Replaces bindings for keys present in the managed Axonkey `axonkeyMobile` device instance's
-    /// active profile (and restores baseline bindings for keys removed since the previous managed profile),
-    /// re-derives `action_summary` + `voice_binding_summary`, and bumps revision if anything changed.
-    pub fn sync_from_managed_profile_with_previous(
+    /// Syncs both the profile-scoped `mobile_deck` layout (when present) and key bindings
+    /// from the active `axonkeyMobile` managed profile.
+    ///
+    /// - When `layout` is `Some`, updates `self.snapshot` pages/activePage/sensitivities if they differ
+    ///   from the profile's stored layout, and reconciles bindings cleanly for the active profile.
+    /// - When `layout` is `None` (legacy profile before per-profile layouts), keeps the existing
+    ///   deck layout intact and updates bindings only.
+    pub fn sync_from_managed_profile_with_layout(
+        &mut self,
+        layout: Option<&MobileDeckLayout>,
+        behaviors: &HashMap<String, TriggerBehaviors>,
+        previous_managed_keys: &std::collections::HashSet<String>,
+        profile_switched: bool,
+        clear_all_if_empty: bool,
+    ) -> Result<Option<(u64, DeckSnapshot)>, String> {
+        let mut changed = false;
+
+        if let Some(target_layout) = layout {
+            let sanitized = validate_and_sanitize_mobile_deck_layout(target_layout.clone())?;
+            let current_pages = strip_derived_page_fields(&self.snapshot.pages);
+            let next_trackpad_split = sanitized
+                .trackpad_split
+                .unwrap_or(self.snapshot.trackpad_split);
+            let next_pointer_sens = sanitized
+                .pointer_sensitivity
+                .unwrap_or(self.snapshot.pointer_sensitivity);
+            let next_scroll_sens = sanitized
+                .scroll_sensitivity
+                .unwrap_or(self.snapshot.scroll_sensitivity);
+            let layout_differs = self.snapshot.active_page_id != sanitized.active_page_id
+                || current_pages != sanitized.pages
+                || self.snapshot.trackpad_split != next_trackpad_split
+                || self.snapshot.pointer_sensitivity != next_pointer_sens
+                || self.snapshot.scroll_sensitivity != next_scroll_sens;
+            if layout_differs {
+                self.snapshot.active_page_id = sanitized.active_page_id;
+                self.snapshot.pages = sanitized.pages;
+                self.snapshot.trackpad_split = next_trackpad_split;
+                self.snapshot.pointer_sensitivity = next_pointer_sens;
+                self.snapshot.scroll_sensitivity = next_scroll_sens;
+                changed = true;
+            }
+        }
+
+        let bindings_changed = if clear_all_if_empty && behaviors.is_empty() {
+            let had_non_empty = self.bindings.values().any(|b| !b.is_empty());
+            if had_non_empty || !self.preset_applied {
+                self.bindings.clear();
+                self.baseline_bindings.clear();
+                self.preset_applied = true;
+                true
+            } else {
+                false
+            }
+        } else if profile_switched || changed {
+            let mut next_bindings: HashMap<String, TileActionBindings> = HashMap::new();
+            for (key, trig) in behaviors {
+                let next = TileActionBindings {
+                    tap: trig.click.clone(),
+                    double: trig.double_click.clone(),
+                    long: trig.long_press.clone(),
+                    hold_keys: Vec::new(),
+                };
+                if !next.is_empty() {
+                    next_bindings.insert(key.clone(), next);
+                }
+            }
+            let same = self.bindings.len() == next_bindings.len()
+                && next_bindings.iter().all(|(k, next)| {
+                    self.bindings.get(k).is_some_and(|p| {
+                        p.tap == next.tap
+                            && p.double == next.double
+                            && p.long == next.long
+                            && p.hold_keys.is_empty()
+                    })
+                });
+            if !same || !self.preset_applied {
+                self.bindings = next_bindings.clone();
+                self.baseline_bindings = next_bindings;
+                self.preset_applied = true;
+                !same
+            } else {
+                false
+            }
+        } else {
+            self.apply_managed_bindings_delta(behaviors, previous_managed_keys)
+        };
+
+        if !changed && !bindings_changed {
+            return Ok(None);
+        }
+        self.revision += 1;
+        self.rehydrate_tile_metadata();
+        self.save()?;
+        Ok(Some((self.revision, self.snapshot.clone())))
+    }
+
+    fn apply_managed_bindings_delta(
         &mut self,
         behaviors: &HashMap<String, TriggerBehaviors>,
         previous_managed_keys: &std::collections::HashSet<String>,
-    ) -> Result<Option<(u64, DeckSnapshot)>, String> {
+    ) -> bool {
         let mut changed = false;
         if behaviors.is_empty() && !previous_managed_keys.is_empty() {
             let had_non_empty = self.bindings.values().any(|b| !b.is_empty());
@@ -293,23 +391,22 @@ impl DeckStore {
                 changed = true;
             }
         }
+        changed
+    }
+
+    /// Replaces bindings for keys present in the managed Axonkey `axonkeyMobile` device instance's
+    /// active profile (and restores baseline bindings for keys removed since the previous managed profile),
+    /// re-derives `action_summary` + `voice_binding_summary`, and bumps revision if anything changed.
+    #[cfg(test)]
+    pub fn sync_from_managed_profile_with_previous(
+        &mut self,
+        behaviors: &HashMap<String, TriggerBehaviors>,
+        previous_managed_keys: &std::collections::HashSet<String>,
+    ) -> Result<Option<(u64, DeckSnapshot)>, String> {
+        let changed = self.apply_managed_bindings_delta(behaviors, previous_managed_keys);
         if !changed {
             return Ok(None);
         }
-        self.revision += 1;
-        self.rehydrate_tile_metadata();
-        self.save()?;
-        Ok(Some((self.revision, self.snapshot.clone())))
-    }
-
-    pub fn clear_all_bindings(&mut self) -> Result<Option<(u64, DeckSnapshot)>, String> {
-        let had_non_empty = self.bindings.values().any(|b| !b.is_empty());
-        if !had_non_empty && self.preset_applied {
-            return Ok(None);
-        }
-        self.bindings.clear();
-        self.baseline_bindings.clear();
-        self.preset_applied = true;
         self.revision += 1;
         self.rehydrate_tile_metadata();
         self.save()?;
@@ -388,83 +485,7 @@ impl DeckStore {
             next.scroll_sensitivity = sens;
         }
         if let Some(pages) = patch.pages {
-            if pages.is_empty() || pages.len() > MAX_PAGES {
-                return Err(DeckUpdateError::Invalid(format!(
-                    "页面数量必须在 1..={MAX_PAGES} 之间"
-                )));
-            }
-            let mut sanitized_pages = Vec::with_capacity(pages.len());
-            for mut page in pages {
-                if page.id.trim().is_empty() || page.name.trim().is_empty() {
-                    return Err(DeckUpdateError::Invalid("页面 ID 和名称不能为空".into()));
-                }
-                if !(2..=4).contains(&page.columns) {
-                    return Err(DeckUpdateError::Invalid("列数仅支持 2、3、4".into()));
-                }
-                if page.tiles.len() > MAX_TILES_PER_PAGE {
-                    return Err(DeckUpdateError::Invalid(format!(
-                        "单页卡片数量不能超过 {MAX_TILES_PER_PAGE}"
-                    )));
-                }
-                if page.zones.len() > MAX_ZONES_PER_PAGE {
-                    return Err(DeckUpdateError::Invalid(format!(
-                        "单页区块数量不能超过 {MAX_ZONES_PER_PAGE}"
-                    )));
-                }
-                for tile in &mut page.tiles {
-                    tile.id = tile.id.trim().to_owned();
-                    if tile.id.is_empty() || tile.label.trim().is_empty() {
-                        return Err(DeckUpdateError::Invalid("卡片 ID 和标题不能为空".into()));
-                    }
-                    if !is_safe_icon_token(&tile.icon) {
-                        return Err(DeckUpdateError::Invalid(format!(
-                            "非法图标标识: {}",
-                            tile.icon
-                        )));
-                    }
-                    tile.label = tile.label.trim().chars().take(24).collect();
-                    tile.subtitle = tile
-                        .subtitle
-                        .as_deref()
-                        .map(|s| s.trim().chars().take(24).collect::<String>())
-                        .filter(|s| !s.is_empty());
-                    tile.col_span = tile.col_span.clamp(1, 2);
-                    tile.row_span = tile.row_span.clamp(1, 2);
-                }
-                for zone in &mut page.zones {
-                    zone.id = zone.id.trim().to_owned();
-                    if zone.id.is_empty() {
-                        return Err(DeckUpdateError::Invalid("区块 ID 不能为空".into()));
-                    }
-                    if let Some(cols) = zone.columns {
-                        if !(2..=4).contains(&cols) {
-                            return Err(DeckUpdateError::Invalid("区块列数仅支持 2、3、4".into()));
-                        }
-                    }
-                    for slot_id in &mut zone.tile_ids {
-                        *slot_id = slot_id.trim().to_owned();
-                    }
-                    if zone.kind == DeckZoneKind::VoiceDock {
-                        zone.tile_ids.clear();
-                    }
-                    if zone.kind == DeckZoneKind::GesturePad {
-                        if zone.tile_ids.len() > 6 {
-                            return Err(DeckUpdateError::Invalid(
-                                "手势触发垫最多支持 6 个手势槽位".into(),
-                            ));
-                        }
-                        for slot_id in &zone.tile_ids {
-                            if !slot_id.is_empty() && !page.tiles.iter().any(|t| t.id == *slot_id) {
-                                return Err(DeckUpdateError::Invalid(format!(
-                                    "手势触发垫引用的卡片不存在: {slot_id}"
-                                )));
-                            }
-                        }
-                    }
-                }
-                sanitized_pages.push(page);
-            }
-            next.pages = sanitized_pages;
+            next.pages = validate_and_sanitize_pages(pages).map_err(DeckUpdateError::Invalid)?;
         }
         if let Some(active) = patch.active_page_id {
             if !next.pages.iter().any(|p| p.id == active) {
@@ -721,6 +742,150 @@ pub struct DesktopTriggerBehaviorsDto {
     pub click: Vec<NativeBehavior>,
     pub double_click: Vec<NativeBehavior>,
     pub long_press: Vec<NativeBehavior>,
+}
+
+pub fn validate_and_sanitize_pages(
+    pages: Vec<MobileDeckPage>,
+) -> Result<Vec<MobileDeckPage>, String> {
+    if pages.is_empty() || pages.len() > MAX_PAGES {
+        return Err(format!("页面数量必须在 1..={MAX_PAGES} 之间"));
+    }
+    let mut sanitized_pages = Vec::with_capacity(pages.len());
+    for mut page in pages {
+        page.id = page.id.trim().to_owned();
+        page.name = page.name.trim().to_owned();
+        if page.id.is_empty() || page.name.is_empty() {
+            return Err("页面 ID 和名称不能为空".into());
+        }
+        if !(2..=4).contains(&page.columns) {
+            return Err("列数仅支持 2、3、4".into());
+        }
+        if page.tiles.len() > MAX_TILES_PER_PAGE {
+            return Err(format!("单页卡片数量不能超过 {MAX_TILES_PER_PAGE}"));
+        }
+        if page.zones.len() > MAX_ZONES_PER_PAGE {
+            return Err(format!("单页区块数量不能超过 {MAX_ZONES_PER_PAGE}"));
+        }
+        for tile in &mut page.tiles {
+            tile.id = tile.id.trim().to_owned();
+            if tile.id.is_empty() || tile.label.trim().is_empty() {
+                return Err("卡片 ID 和标题不能为空".into());
+            }
+            if !is_safe_icon_token(&tile.icon) {
+                return Err(format!("非法图标标识: {}", tile.icon));
+            }
+            tile.label = tile.label.trim().chars().take(24).collect();
+            tile.subtitle = tile
+                .subtitle
+                .as_deref()
+                .map(|s| s.trim().chars().take(24).collect::<String>())
+                .filter(|s| !s.is_empty());
+            tile.col_span = tile.col_span.clamp(1, 2);
+            tile.row_span = tile.row_span.clamp(1, 2);
+        }
+        for zone in &mut page.zones {
+            zone.id = zone.id.trim().to_owned();
+            if zone.id.is_empty() {
+                return Err("区块 ID 不能为空".into());
+            }
+            if let Some(cols) = zone.columns {
+                if !(2..=4).contains(&cols) {
+                    return Err("区块列数仅支持 2、3、4".into());
+                }
+            }
+            for slot_id in &mut zone.tile_ids {
+                *slot_id = slot_id.trim().to_owned();
+            }
+            if zone.kind == DeckZoneKind::VoiceDock {
+                zone.tile_ids.clear();
+            }
+            if zone.kind == DeckZoneKind::GesturePad {
+                if zone.tile_ids.len() > 6 {
+                    return Err("手势触发垫最多支持 6 个手势槽位".into());
+                }
+                for slot_id in &zone.tile_ids {
+                    if !slot_id.is_empty() && !page.tiles.iter().any(|t| t.id == *slot_id) {
+                        return Err(format!("手势触发垫引用的卡片不存在: {slot_id}"));
+                    }
+                }
+            }
+        }
+        sanitized_pages.push(page);
+    }
+    Ok(sanitized_pages)
+}
+
+pub fn validate_and_sanitize_mobile_deck_layout(
+    mut layout: MobileDeckLayout,
+) -> Result<MobileDeckLayout, String> {
+    if let Some(split) = layout.trackpad_split {
+        if !split.is_finite() || !(0.0..=1.0).contains(&split) {
+            return Err("trackpadSplit 必须在 0..=1 之间".into());
+        }
+    }
+    if let Some(sens) = layout.pointer_sensitivity {
+        if !sens.is_finite() || !(0.2..=5.0).contains(&sens) {
+            return Err("pointerSensitivity 必须在 0.2..=5.0 之间".into());
+        }
+    }
+    if let Some(sens) = layout.scroll_sensitivity {
+        if !sens.is_finite() || !(0.2..=5.0).contains(&sens) {
+            return Err("scrollSensitivity 必须在 0.2..=5.0 之间".into());
+        }
+    }
+    let pages = strip_derived_page_fields(&validate_and_sanitize_pages(layout.pages)?);
+    let active_page_id = layout.active_page_id.trim().to_owned();
+    if active_page_id.is_empty() || !pages.iter().any(|p| p.id == active_page_id) {
+        return Err("activePageId 不存在于当前页面列表".into());
+    }
+    layout.active_page_id = active_page_id;
+    layout.pages = pages;
+    Ok(layout)
+}
+
+/// Converts Rust `TileActionBindings` into desktop `Profile.behaviors` JSON with stable step IDs
+/// matching `presetSync.ts` (`preset-<tileId>-<trigger>-<index>`).
+pub fn bindings_to_profile_behaviors_json(
+    bindings: &HashMap<String, TileActionBindings>,
+) -> serde_json::Value {
+    let dto = bindings_to_trigger_behaviors_dto(bindings);
+    let mut map = serde_json::Map::with_capacity(dto.len());
+    for (tile_id, trig) in dto {
+        let with_ids = |items: &[NativeBehavior], trigger: &str| -> Vec<serde_json::Value> {
+            items
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, behavior)| {
+                    let mut value = serde_json::to_value(behavior).ok()?;
+                    if let Some(obj) = value.as_object_mut() {
+                        obj.insert(
+                            "id".into(),
+                            serde_json::Value::String(format!(
+                                "preset-{tile_id}-{trigger}-{}",
+                                idx + 1
+                            )),
+                        );
+                    }
+                    Some(value)
+                })
+                .collect()
+        };
+        let click = with_ids(&trig.click, "click");
+        let double_click = with_ids(&trig.double_click, "double");
+        let long_press = with_ids(&trig.long_press, "long");
+        if click.is_empty() && double_click.is_empty() && long_press.is_empty() {
+            continue;
+        }
+        map.insert(
+            tile_id,
+            serde_json::json!({
+                "click": click,
+                "doubleClick": double_click,
+                "longPress": long_press,
+            }),
+        );
+    }
+    serde_json::Value::Object(map)
 }
 
 pub fn bindings_to_trigger_behaviors_dto(

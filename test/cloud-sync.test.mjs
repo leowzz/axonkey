@@ -1156,9 +1156,34 @@ test('RelayClient sessionEpoch blocks concurrent refresh from resurrecting a log
   assert.equal(saved, null)
 })
 
-test('cloud restore accepts axonkeyMobile dynamic tile inputs across custom pages and rejects invalid keys', () => {
+test('cloud restore accepts axonkeyMobile dynamic tile inputs and per-profile mobileDeck, rejecting invalid data', async () => {
   stored.clear()
   const backup = initialBackup(createEmptyBehaviorMap())
+  const mobileDeck = {
+    activePageId: 'custom-work',
+    trackpadSplit: 0,
+    pointerSensitivity: 1.4,
+    scrollSensitivity: 1.0,
+    pages: [
+      {
+        id: 'custom-work',
+        name: '自定义面板',
+        layout: 'grid',
+        columns: 2,
+        tiles: [
+          {
+            id: 'tile.mxvwa7p1hxri2',
+            label: '确认',
+            icon: 'enter',
+            accent: 'blue',
+            colSpan: 1,
+            rowSpan: 1,
+            mode: 'gesture',
+          },
+        ],
+      },
+    ],
+  }
   const mobileInstance = {
     id: 'mobile-1',
     kind: 'axonkeyMobile',
@@ -1170,6 +1195,7 @@ test('cloud restore accepts axonkeyMobile dynamic tile inputs across custom page
       {
         id: 'p1',
         name: '通用遥控与语音输入',
+        mobileDeck,
         behaviors: {
           'tile.mxvwi1e5txsw7': { click: [], doubleClick: [], longPress: [] },
           'tile.mxvwa7p1hxri2': {
@@ -1201,7 +1227,7 @@ test('cloud restore accepts axonkeyMobile dynamic tile inputs across custom page
         model_id: 'model-mobile',
         config: {
           ...snap.documents[0].config,
-          profiles: snap.documents[0].config.profiles.map(p => ({ ...p, app_version: '1.10.16' })),
+          profiles: snap.documents[0].config.profiles.map(p => ({ ...p, app_version: '1.10.18' })),
         },
       },
     ],
@@ -1217,6 +1243,14 @@ test('cloud restore accepts axonkeyMobile dynamic tile inputs across custom page
   assert.equal(restored.instances[0].kind, 'axonkeyMobile')
   assert.equal(restored.instances[0].profiles[0].behaviors['tile.mxvwa7p1hxri2'].click[0].key, 'Enter')
   assert.deepEqual(restored.instances[0].profiles[0].behaviors['mobile.voice'].click[0].keys, ['Ctrl', 'Shift', 'D'])
+  assert.equal(restored.instances[0].profiles[0].mobileDeck?.activePageId, 'custom-work')
+  assert.equal(restored.instances[0].profiles[0].mobileDeck?.pages[0].tiles[0].label, '确认')
+
+  const { profileContent } = await import('../src/cloud/cloudMetadata.ts')
+  const fpA = profileContent(mobileInstance.profiles[0])
+  const editedLayoutProfile = structuredClone(mobileInstance.profiles[0])
+  editedLayoutProfile.mobileDeck.pages[0].tiles[0].label = '发送'
+  assert.notEqual(fpA, profileContent(editedLayoutProfile))
 
   const invalidCloud = structuredClone(cloud)
   invalidCloud.documents[0].config.profiles[0].behaviors['bad key with spaces'] = {
@@ -1228,6 +1262,18 @@ test('cloud restore accepts axonkeyMobile dynamic tile inputs across custom page
     () =>
       prepareCloudRestore(invalidCloud, backup, [], {
         devices: [{ documentId: 'doc-mobile', profileIds: ['p1'], targetId: 'new:mobile-invalid' }],
+        settings: false,
+        savedBehaviors: false,
+      }),
+    /云端设备配置包含不支持或不完整的数据/,
+  )
+
+  const invalidDeckCloud = structuredClone(cloud)
+  invalidDeckCloud.documents[0].config.profiles[0].mobileDeck.activePageId = 'missing'
+  assert.throws(
+    () =>
+      prepareCloudRestore(invalidDeckCloud, backup, [], {
+        devices: [{ documentId: 'doc-mobile', profileIds: ['p1'], targetId: 'new:mobile-invalid-deck' }],
         settings: false,
         savedBehaviors: false,
       }),

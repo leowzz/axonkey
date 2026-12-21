@@ -371,6 +371,7 @@ export function addInstanceProfile(instance: DeviceInstance, duplicate: boolean,
         name: duplicate ? `${active.name} 副本` : `配置 ${instance.profiles.length + 1}`,
         behaviors,
         ...(duplicate && active.display ? { display: structuredClone(active.display) } : {}),
+        ...(active.mobileDeck ? { mobileDeck: structuredClone(active.mobileDeck) } : {}),
       },
     ],
   }

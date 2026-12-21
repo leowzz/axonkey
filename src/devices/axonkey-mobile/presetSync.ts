@@ -11,6 +11,7 @@ import {
   type StarterPresetId,
   type VoicePresetKind,
 } from './dynamicSvg.ts'
+import { extractMobileDeckLayout } from './deckLayout.ts'
 
 export interface TileActionBindingsDto {
   tap?: unknown[]
@@ -192,13 +193,22 @@ export async function applyPresetPayloadToDeviceController(
   )
   if (mobileInstances.length === 0) return false
 
+  const nextMobileDeck = extractMobileDeckLayout(payload.snapshot)
   for (const inst of mobileInstances) {
     const effectiveId = controller.snapshot.runtime[inst.id]?.effectiveProfileId ?? inst.activeProfileId
     const targetProfile =
       inst.profiles.find(p => !p.quick && p.id === effectiveId) ?? inst.profiles.find(p => !p.quick) ?? inst.profiles[0]
     if (!targetProfile) continue
     await controller
-      .update(inst.id, current => replaceInstanceProfileBehaviors(current, targetProfile.id, nextBehaviors))
+      .update(inst.id, current => {
+        const withBehaviors = replaceInstanceProfileBehaviors(current, targetProfile.id, nextBehaviors)
+        return {
+          ...withBehaviors,
+          profiles: withBehaviors.profiles.map(p =>
+            p.id === targetProfile.id ? { ...p, mobileDeck: structuredClone(nextMobileDeck) } : p,
+          ),
+        }
+      })
       .catch(() => {})
   }
   return true
@@ -228,6 +238,7 @@ export function useAxonkeyMobilePresetSync(native: boolean, controller: DeviceCo
 
     const unlistenDeckPromise = listen<MobileDeckCachePayload>('axonkey-mobile-deck-changed', event => {
       applyDeckUpdate(event.payload)
+      void controllerRef.current.refresh()
     })
 
     const unlistenPresetPromise = listen<MobilePresetAppliedPayload>('axonkey-mobile-preset-applied', event => {

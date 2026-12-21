@@ -39,6 +39,8 @@ import { reportTencentEvent } from '../../telemetry'
 import { useForegroundApplications } from '../../useForegroundApplications'
 import { getPresetsForDevice, pickDefaultPreset } from '../bundledPresets.ts'
 import { KivoScreenEditor } from '../kivo-k18-lite/KivoScreenEditor'
+import { extractMobileDeckLayout } from '../axonkey-mobile/deckLayout'
+import { loadCachedMobileDeck } from '../axonkey-mobile/presetSync'
 import { MobileAppDownloadCard } from '../axonkey-mobile/MobileAppDownloadCard'
 import { DeviceSettingsDrawer } from '../shared/DeviceSettingsDrawer'
 import { DeviceWorkspaceHeader } from '../shared/DeviceWorkspaceHeader'
@@ -398,13 +400,30 @@ export function InstanceWorkspace({
   const configuredInputCount = useMemo(() => countConfiguredInputs(activeBehaviors, false), [activeBehaviors])
   const quickProfiles = useMemo(() => instance.profiles.filter(item => item.quick), [instance.profiles])
   const importPreviewInputs = useMemo(
-    () => resolveImportPreviewInputs(instance.kind, pkg.inputs),
-    [instance.kind, pkg.inputs],
+    () => resolveImportPreviewInputs(instance.kind, pkg.inputs, pendingProfileImport?.data.mobileDeck),
+    [instance.kind, pendingProfileImport?.data.mobileDeck, pkg.inputs],
   )
   const handleExportProfile = async () => {
     try {
+      const fallbackMobileDeck =
+        instance.kind === 'axonkeyMobile' && !profile.mobileDeck
+          ? (() => {
+              const cached = loadCachedMobileDeck()?.snapshot
+              return cached ? extractMobileDeckLayout(cached) : undefined
+            })()
+          : undefined
       const serialized = JSON.stringify(
-        createInstanceProfileExport(instance, { ...profile, behaviors: activeBehaviors }, pkg),
+        createInstanceProfileExport(
+          instance,
+          {
+            ...profile,
+            behaviors: activeBehaviors,
+            ...(profile.mobileDeck || fallbackMobileDeck
+              ? { mobileDeck: profile.mobileDeck ?? fallbackMobileDeck }
+              : {}),
+          },
+          pkg,
+        ),
         null,
         2,
       )
@@ -854,6 +873,11 @@ export function InstanceWorkspace({
                   native={native}
                   instanceId={instance.id}
                   controller={controller}
+                  editingProfile={profile}
+                  editingBehaviors={activeBehaviors}
+                  isEditingEffectiveProfile={
+                    !profile.quick && profile.id === (status?.effectiveProfileId ?? instance.activeProfileId)
+                  }
                   onToast={onToast}
                 />
               </Suspense>

@@ -78,6 +78,7 @@ mod tests {
             prompt_mode: false,
             behaviors: serde_json::json!({"xbox.a": {"click": [{"type": "key", "key": "A"}]}}),
             display: None,
+            mobile_deck: None,
         });
         first.application_profiles.push(ApplicationProfile {
             application: Application {

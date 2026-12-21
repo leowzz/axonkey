@@ -18,7 +18,8 @@ use pairing::{PairedPeerSummary, PairingStore};
 #[cfg(test)]
 use protocol::DeckLayoutPatch;
 use protocol::{
-    DeckSnapshot, PairingOfferQr, VersionCompatibilityNotice, DEFAULT_WSS_PORT, UDP_DISCOVERY_PORT,
+    DeckSnapshot, MobileDeckLayout, PairingOfferQr, VersionCompatibilityNotice, DEFAULT_WSS_PORT,
+    UDP_DISCOVERY_PORT,
 };
 use serde::Serialize;
 use session::{ActiveSessionInfo, MobileCoordinator};
@@ -76,9 +77,17 @@ pub struct MobileDeviceInputPayload {
     pub values: BTreeMap<String, f64>,
 }
 
+#[derive(Clone, Debug)]
+pub struct MobileDeckPersistRequest {
+    pub profile_id: Option<String>,
+    pub layout: MobileDeckLayout,
+    pub behaviors: Option<serde_json::Value>,
+}
+
 pub type UiInputSink = Arc<dyn Fn(Vec<String>) + Send + Sync>;
 pub type DeckChangeSink = Arc<dyn Fn(MobileDeckResponse) + Send + Sync>;
 pub type PresetAppliedSink = Arc<dyn Fn(MobilePresetAppliedPayload) + Send + Sync>;
+pub type DeckPersistSink = Arc<dyn Fn(MobileDeckPersistRequest) + Send + Sync>;
 
 pub struct MobileHostHandle<B: MobileInputBackend + 'static = SystemMobileBackend> {
     coordinator: Arc<Mutex<MobileCoordinator<B>>>,
@@ -87,6 +96,7 @@ pub struct MobileHostHandle<B: MobileInputBackend + 'static = SystemMobileBacken
     ui_sink: Arc<Mutex<Option<UiInputSink>>>,
     deck_sink: Arc<Mutex<Option<DeckChangeSink>>>,
     preset_sink: Arc<Mutex<Option<PresetAppliedSink>>>,
+    deck_persist_sink: Arc<Mutex<Option<DeckPersistSink>>>,
     shutdown_tx: Mutex<Option<watch::Sender<bool>>>,
     _runtime: Arc<tokio::runtime::Runtime>,
 }
@@ -136,6 +146,8 @@ impl<B: MobileInputBackend + 'static> MobileHostHandle<B> {
         let (ui_tx, mut ui_rx) = mpsc::unbounded_channel::<Vec<String>>();
         let (deck_tx, mut deck_rx) = mpsc::unbounded_channel::<MobileDeckResponse>();
         let (preset_tx, mut preset_rx) = mpsc::unbounded_channel::<MobilePresetAppliedPayload>();
+        let (deck_persist_tx, mut deck_persist_rx) =
+            mpsc::unbounded_channel::<MobileDeckPersistRequest>();
         let mut coord_inner = MobileCoordinator::new(
             identity.host_id,
             identity.host_name,
@@ -147,6 +159,7 @@ impl<B: MobileInputBackend + 'static> MobileHostHandle<B> {
         coord_inner.set_ui_event_sender(ui_tx);
         coord_inner.set_deck_event_sender(deck_tx);
         coord_inner.set_preset_event_sender(preset_tx);
+        coord_inner.set_deck_persist_sender(deck_persist_tx);
         let coordinator = Arc::new(Mutex::new(coord_inner));
 
         let runtime = Arc::new(
@@ -170,6 +183,7 @@ impl<B: MobileInputBackend + 'static> MobileHostHandle<B> {
         let ui_sink: Arc<Mutex<Option<UiInputSink>>> = Arc::new(Mutex::new(None));
         let deck_sink: Arc<Mutex<Option<DeckChangeSink>>> = Arc::new(Mutex::new(None));
         let preset_sink: Arc<Mutex<Option<PresetAppliedSink>>> = Arc::new(Mutex::new(None));
+        let deck_persist_sink: Arc<Mutex<Option<DeckPersistSink>>> = Arc::new(Mutex::new(None));
 
         // Spawn UI pressed-keys forwarder (`'axonkey-device-input'`)
         let ui_sink_for_task = Arc::clone(&ui_sink);
@@ -209,6 +223,20 @@ impl<B: MobileInputBackend + 'static> MobileHostHandle<B> {
                     .clone();
                 if let Some(cb) = sink {
                     cb(payload);
+                }
+            }
+        });
+
+        // Spawn profile deck persistence forwarder (writes phone edits / legacy backfills back to DeviceManager)
+        let deck_persist_sink_for_task = Arc::clone(&deck_persist_sink);
+        runtime.spawn(async move {
+            while let Some(req) = deck_persist_rx.recv().await {
+                let sink = deck_persist_sink_for_task
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                if let Some(cb) = sink {
+                    cb(req);
                 }
             }
         });
@@ -261,6 +289,7 @@ impl<B: MobileInputBackend + 'static> MobileHostHandle<B> {
             ui_sink,
             deck_sink,
             preset_sink,
+            deck_persist_sink,
             shutdown_tx: Mutex::new(Some(shutdown_tx)),
             _runtime: runtime,
         })
@@ -289,6 +318,23 @@ impl<B: MobileInputBackend + 'static> MobileHostHandle<B> {
         let app_for_preset = app.clone();
         self.set_preset_applied_sink(Arc::new(move |payload: MobilePresetAppliedPayload| {
             let _ = app_for_preset.emit("axonkey-mobile-preset-applied", payload);
+        }));
+
+        let app_for_persist = app.clone();
+        self.set_deck_persist_sink(Arc::new(move |req: MobileDeckPersistRequest| {
+            let Some(manager) = app_for_persist.try_state::<crate::DeviceManager>() else {
+                return;
+            };
+            if let Err(err) = manager.persist_mobile_profile_deck(
+                req.profile_id.as_deref(),
+                req.layout,
+                req.behaviors,
+            ) {
+                log::warn!(
+                    target: "axonkey::mobile",
+                    "Failed to persist mobile deck layout into DeviceManager profile: {err}"
+                );
+            }
         }));
 
         let app_for_emit = app;
@@ -332,6 +378,13 @@ impl<B: MobileInputBackend + 'static> MobileHostHandle<B> {
 
     pub fn set_preset_applied_sink(&self, sink: PresetAppliedSink) {
         *self.preset_sink.lock().unwrap_or_else(|e| e.into_inner()) = Some(sink);
+    }
+
+    pub fn set_deck_persist_sink(&self, sink: DeckPersistSink) {
+        *self
+            .deck_persist_sink
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(sink);
     }
 
     #[cfg(test)]
@@ -643,9 +696,11 @@ impl<B: MobileInputBackend + 'static> MobileHostHandle<B> {
         let behaviors = crate::input_service::parse_tolerant_behavior_map(&raw_map);
         let mut coord = self.coordinator.lock().unwrap_or_else(|e| e.into_inner());
         coord.set_voice_trigger_mode(instance.cmiot_a15_recording_mode);
-        coord.sync_from_managed_instance_with_gain(
+        coord.sync_from_managed_profile(
+            Some(profile.id.clone()),
             profile.name.clone(),
             instance.audio_gain_db,
+            profile.mobile_deck.as_ref(),
             &behaviors,
         );
     }

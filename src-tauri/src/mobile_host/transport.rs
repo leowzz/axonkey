@@ -150,9 +150,11 @@ pub async fn run_wss_server<B: MobileInputBackend + 'static>(
                                 let behaviors =
                                     crate::input_service::parse_tolerant_behavior_map(&raw_map);
                                 parsed_sync = Some((
+                                    profile.id.clone(),
                                     profile.name.clone(),
                                     instance.audio_gain_db,
                                     instance.cmiot_a15_recording_mode,
+                                    profile.mobile_deck.clone(),
                                     behaviors,
                                 ));
                                 last_synced_sig = Some(sig);
@@ -179,13 +181,21 @@ pub async fn run_wss_server<B: MobileInputBackend + 'static>(
                         };
                         guard.update_foreground_context(app_id, app_name);
                     }
-                    if let Some((profile_name, gain_db, voice_trigger_mode, behaviors)) =
-                        parsed_sync
+                    if let Some((
+                        profile_id,
+                        profile_name,
+                        gain_db,
+                        voice_trigger_mode,
+                        mobile_deck,
+                        behaviors,
+                    )) = parsed_sync
                     {
                         guard.set_voice_trigger_mode(voice_trigger_mode);
-                        guard.sync_from_managed_instance_with_gain(
+                        guard.sync_from_managed_profile(
+                            Some(profile_id),
                             profile_name,
                             gain_db,
+                            mobile_deck.as_ref(),
                             &behaviors,
                         );
                     }

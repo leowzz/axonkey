@@ -8,6 +8,7 @@ import {
   type TriggerBehaviors,
 } from '../../behaviorModel.ts'
 import type { DeviceKind, DeviceSupportPackage } from '../types.ts'
+import { extractMobileDeckLayout, parseMobileDeckLayout, type MobileDeckLayout } from '../axonkey-mobile/deckLayout.ts'
 import { setApplicationProfile } from './applicationProfiles.ts'
 import {
   bundledSupportPackages,
@@ -29,6 +30,7 @@ export type InstanceMappingTransfer = {
   enabled: boolean
   profileName?: string
   display?: ProfileDisplayConfig
+  mobileDeck?: MobileDeckLayout
   behaviors: Record<string, TriggerBehaviors>
 }
 
@@ -37,6 +39,7 @@ export type ImportedInstanceProfile = {
   enabled?: boolean
   profileName?: string
   display?: ProfileDisplayConfig
+  mobileDeck?: MobileDeckLayout
 }
 
 function sanitizeName(value: unknown): string {
@@ -97,7 +100,7 @@ function hasAnyBehavior(triggers: TriggerBehaviors): boolean {
 
 export function createInstanceProfileExport(
   instance: Pick<DeviceInstance, 'kind' | 'enabled'>,
-  profile: Pick<InstanceProfile, 'name' | 'behaviors' | 'display'>,
+  profile: Pick<InstanceProfile, 'name' | 'behaviors' | 'display' | 'mobileDeck'>,
   pkg: Pick<DeviceSupportPackage, 'inputs'>,
   exportedAt = new Date().toISOString(),
 ): InstanceMappingTransfer {
@@ -145,6 +148,9 @@ export function createInstanceProfileExport(
   const name = sanitizeName(profile.name)
   if (name) transfer.profileName = name
   if (profile.display) transfer.display = structuredClone(profile.display)
+  if (supportsDynamicInputs(instance.kind) && profile.mobileDeck) {
+    transfer.mobileDeck = extractMobileDeckLayout(profile.mobileDeck)
+  }
   return transfer
 }
 
@@ -233,12 +239,20 @@ export function parseInstanceProfileImport(
   }
 
   const display = parseOptionalDisplay(root.display)
+  let mobileDeck: MobileDeckLayout | undefined
+  if (root.mobileDeck !== undefined) {
+    if (!allowDynamicInputs) {
+      throw new Error('仅 Axonkey Mobile 配置文件支持移动端组件布局')
+    }
+    mobileDeck = parseMobileDeckLayout(root.mobileDeck)
+  }
   const profileName = sanitizeName(root.profileName)
   return {
     behaviors,
     enabled: typeof root.enabled === 'boolean' ? root.enabled : undefined,
     ...(profileName ? { profileName } : {}),
     ...(display ? { display } : {}),
+    ...(mobileDeck ? { mobileDeck } : {}),
   }
 }
 
@@ -247,10 +261,20 @@ const cachedMobileDeckStorageKey = 'axonkey.mobile.cachedDeck.v1'
 export function resolveImportPreviewInputs(
   kind: DeviceKind,
   inputs: readonly { id: string; label: string }[],
+  mobileDeck?: MobileDeckLayout,
 ): readonly { id: string; label: string }[] {
   if (!supportsDynamicInputs(kind)) return inputs
   const byId = new Map<string, { id: string; label: string }>()
-  for (const input of inputs) byId.set(input.id, { id: input.id, label: input.label })
+  for (const page of mobileDeck?.pages ?? []) {
+    for (const tile of page.tiles ?? []) {
+      const id = typeof tile.id === 'string' ? tile.id.trim() : ''
+      const label = typeof tile.label === 'string' ? tile.label.trim() : ''
+      if (id && !byId.has(id)) byId.set(id, { id, label: label || id })
+    }
+  }
+  for (const input of inputs) {
+    if (!byId.has(input.id)) byId.set(input.id, { id: input.id, label: input.label })
+  }
   if (typeof window !== 'undefined' && 'localStorage' in window) {
     try {
       const raw = window.localStorage.getItem(cachedMobileDeckStorageKey)
@@ -313,6 +337,7 @@ export function applyImportedInstanceProfile(
                 ...item,
                 behaviors: structuredClone(imported.behaviors),
                 ...(imported.display ? { display: structuredClone(imported.display) } : {}),
+                ...(imported.mobileDeck ? { mobileDeck: structuredClone(imported.mobileDeck) } : {}),
               }
             : item,
         ),
@@ -322,11 +347,18 @@ export function applyImportedInstanceProfile(
 
   const id = crypto.randomUUID()
   const profileName = uniqueInstanceProfileName(options.name, instance.profiles)
+  const fallbackMobileDeck =
+    !imported.mobileDeck && supportsDynamicInputs(instance.kind)
+      ? (instance.profiles.find(item => item.id === options.targetProfileId)?.mobileDeck ??
+        instance.profiles.find(item => item.id === instance.activeProfileId)?.mobileDeck)
+      : undefined
+  const resolvedMobileDeck = imported.mobileDeck ?? fallbackMobileDeck
   const nextProfile: InstanceProfile = {
     id,
     name: profileName,
     behaviors: structuredClone(imported.behaviors),
     ...(imported.display ? { display: structuredClone(imported.display) } : {}),
+    ...(resolvedMobileDeck ? { mobileDeck: structuredClone(resolvedMobileDeck) } : {}),
   }
   const nextInstance: DeviceInstance = {
     ...instance,

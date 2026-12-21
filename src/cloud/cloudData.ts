@@ -14,6 +14,7 @@ import {
   isValidDynamicInputId,
   supportsDynamicInputs,
 } from '../devices/integration/model.ts'
+import { extractMobileDeckLayout, parseMobileDeckLayout } from '../devices/axonkey-mobile/deckLayout.ts'
 import type { DeviceDisplaySettings, DeviceInstance, ProfileDisplayConfig } from '../devices/integration/model.ts'
 import { profileContent, profileMetadataKey, readProfileMetadata } from './cloudMetadata.ts'
 import type { ProfileMetadata, RestoreSource } from './cloudMetadata.ts'
@@ -207,7 +208,11 @@ export function createCloudSnapshot(
           instance =>
             memory[`${instance.kind}/${instance.id}`] ||
             instance.profiles.some(
-              profile => profile.quick || hasBehaviors(profile.behaviors) || hasCustomProfileDisplay(profile.display),
+              profile =>
+                profile.quick ||
+                hasBehaviors(profile.behaviors) ||
+                hasCustomProfileDisplay(profile.display) ||
+                Boolean(profile.mobileDeck),
             ) ||
             instance.applicationProfiles?.length ||
             hasNonDefaultDeviceDisplay(instance.display),
@@ -315,13 +320,22 @@ function isValidDisplayLine(value: string): boolean {
   return true
 }
 
-function portableInstance(instance: DeviceInstance, sanitizeOptions?: CloudSnapshotOptions): Record<string, unknown> {
-  const profiles = sanitizeOptions
-    ? instance.profiles.map(profile => ({
-        ...profile,
-        behaviors: sanitizeBehaviorMapForCloud(profile.behaviors, sanitizeOptions),
-      }))
-    : instance.profiles
+function portableInstance(
+  instance: DeviceInstance,
+  sanitizeOptions?: CloudSnapshotOptions,
+  allowDynamicOverride?: boolean,
+): Record<string, unknown> {
+  const allowDynamic = allowDynamicOverride ?? supportsDynamicInputs(instance.kind)
+  const profiles = instance.profiles.map(profile => {
+    const mobileDeck = allowDynamic && profile.mobileDeck ? extractMobileDeckLayout(profile.mobileDeck) : undefined
+    const next = {
+      ...profile,
+      behaviors: sanitizeOptions ? sanitizeBehaviorMapForCloud(profile.behaviors, sanitizeOptions) : profile.behaviors,
+    }
+    if (mobileDeck) next.mobileDeck = mobileDeck
+    else delete next.mobileDeck
+    return next
+  })
   return {
     name: instance.name,
     enabled: instance.enabled,
@@ -622,6 +636,14 @@ function parseInstanceConfig(value: Record<string, unknown>, inputs: string[], a
       )
         return fail()
     }
+    if (profile.mobileDeck !== undefined) {
+      if (!allowDynamicInputs) return fail()
+      try {
+        profile.mobileDeck = parseMobileDeckLayout(profile.mobileDeck)
+      } catch {
+        return fail()
+      }
+    }
     profileIds.add(profile.id)
     for (const [input, triggers] of Object.entries(profile.behaviors)) {
       if (
@@ -677,7 +699,7 @@ function parseInstanceConfig(value: Record<string, unknown>, inputs: string[], a
       applicationIds.add(app.id)
     }
   }
-  return portableInstance(value as DeviceInstance) as Pick<
+  return portableInstance(value as DeviceInstance, undefined, allowDynamicInputs) as Pick<
     DeviceInstance,
     | 'name'
     | 'enabled'

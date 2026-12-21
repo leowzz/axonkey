@@ -12,6 +12,11 @@ import type { Behavior, BehaviorMap, TriggerBehaviors } from './behaviorModel.ts
 import type { ApplicationProfile } from './applications.ts'
 import { devices } from './devices/index.ts'
 import type { DeviceId } from './devices/index.ts'
+import {
+  extractMobileDeckLayout,
+  parseMobileDeckLayout,
+  type MobileDeckLayout,
+} from './devices/axonkey-mobile/deckLayout.ts'
 import { getSupportPackages, isValidDynamicInputId, supportsDynamicInputs } from './devices/integration/model.ts'
 import type {
   DeviceDisplaySettings,
@@ -142,6 +147,9 @@ export function toBackupDeviceInstance(instance: DeviceInstance | BackupDeviceIn
         ...(profile.quick ? { quick: true } : {}),
         ...(profile.quick && profile.promptMode ? { promptMode: true } : {}),
         ...(profile.display ? { display: structuredClone(profile.display) } : {}),
+        ...(supportsDynamicInputs(instance.kind) && profile.mobileDeck
+          ? { mobileDeck: extractMobileDeckLayout(profile.mobileDeck) }
+          : {}),
       }
     }),
     ...(instance.appProfileSwitching === undefined ? {} : { appProfileSwitching: instance.appProfileSwitching }),
@@ -585,6 +593,15 @@ function parseBackupInstances(value: unknown): BackupDeviceInstance[] {
       const quick = rawProfile.quick === undefined ? false : boolean(rawProfile.quick, '快捷配置标记')
       const promptMode = rawProfile.promptMode === undefined ? false : boolean(rawProfile.promptMode, '纯 Prompt 模式')
       const profileDisplay = rawProfile.display === undefined ? undefined : parseProfileDisplay(rawProfile.display)
+      let mobileDeck: MobileDeckLayout | undefined
+      if (rawProfile.mobileDeck !== undefined) {
+        if (!allowDynamicInputs) return invalid(`设备“${name}”不支持移动端组件布局`)
+        try {
+          mobileDeck = parseMobileDeckLayout(rawProfile.mobileDeck)
+        } catch (error) {
+          return invalid(error instanceof Error ? error.message : '移动端组件布局数据不正确')
+        }
+      }
       const rawBehaviors = record(rawProfile.behaviors)
       const behaviors: Record<string, TriggerBehaviors> = {}
       for (const [inputId, rawTriggers] of Object.entries(rawBehaviors)) {
@@ -615,6 +632,7 @@ function parseBackupInstances(value: unknown): BackupDeviceInstance[] {
         ...(quick ? { quick: true } : {}),
         ...(quick && promptMode ? { promptMode: true } : {}),
         ...(profileDisplay ? { display: profileDisplay } : {}),
+        ...(mobileDeck ? { mobileDeck } : {}),
       }
     })
     const activeProfileId = string(raw.activeProfileId, '设备当前配置')

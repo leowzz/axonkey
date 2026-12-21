@@ -4,6 +4,11 @@ import type { Behavior, TriggerBehaviors, TriggerType } from '../behaviorModel.t
 import { behaviorSummary } from '../behaviorSummary.ts'
 import type { CatalogDeviceModel, CloudDevicePreset, CloudDevicePresetPlatform } from '../cloud/deviceModelCatalog.ts'
 import { createDefaultAxonkeyMobileBehaviors } from './axonkey-mobile/defaultBehaviors.ts'
+import {
+  createMobilePresetDeckLayout,
+  parseMobileDeckLayout,
+  type MobileDeckLayout,
+} from './axonkey-mobile/deckLayout.ts'
 import type { InstanceProfile, ProfileDisplayConfig } from './integration/model.ts'
 
 export type DevicePresetOption = {
@@ -18,6 +23,7 @@ export type DevicePresetOption = {
   sortOrder: number
   behaviors: Record<string, TriggerBehaviors>
   display?: ProfileDisplayConfig
+  mobileDeck?: MobileDeckLayout
   source: 'cloud' | 'bundled'
 }
 
@@ -52,6 +58,15 @@ function normalizeDisplay(raw: unknown): ProfileDisplayConfig | undefined {
     mode,
     line1: typeof record.line1 === 'string' ? record.line1 : '',
     line2: typeof record.line2 === 'string' ? record.line2 : '',
+  }
+}
+
+function normalizeMobileDeck(raw: unknown): MobileDeckLayout | undefined {
+  if (raw === undefined || raw === null) return undefined
+  try {
+    return parseMobileDeckLayout(raw)
+  } catch {
+    return undefined
   }
 }
 
@@ -185,7 +200,7 @@ function bundledPreset(
   name: string,
   description: string,
   behaviors: Record<string, TriggerBehaviors>,
-  options: { isDefault?: boolean; sortOrder?: number } = {},
+  options: { isDefault?: boolean; sortOrder?: number; mobileDeck?: MobileDeckLayout } = {},
 ): DevicePresetOption {
   return {
     id: `bundled:${kind}:${slug}`,
@@ -198,6 +213,7 @@ function bundledPreset(
     promptMode: false,
     sortOrder: options.sortOrder ?? 10,
     behaviors,
+    ...(options.mobileDeck ? { mobileDeck: structuredClone(options.mobileDeck) } : {}),
     source: 'bundled',
   }
 }
@@ -690,7 +706,7 @@ const BUNDLED_PRESETS_BY_KIND: Record<string, DevicePresetOption[]> = {
       '通用遥控与语音输入',
       '触控圆盘四向导航、确认、返回、音量与快捷按键开箱即用，底部语音键默认按住保持 Alt（可按需改为 Win+H 或清空仅用虚拟麦克风）。',
       createDefaultAxonkeyMobileBehaviors(),
-      { isDefault: true, sortOrder: 10 },
+      { isDefault: true, sortOrder: 10, mobileDeck: createMobilePresetDeckLayout('vibe-remote') },
     ),
     bundledPreset(
       'axonkeyMobile',
@@ -728,7 +744,7 @@ const BUNDLED_PRESETS_BY_KIND: Record<string, DevicePresetOption[]> = {
         'tile.terminal': makeTrigger([shortcutAct(['Ctrl', '`'])]),
         'mobile.voice': makeTrigger([keyAct('Alt')]),
       },
-      { isDefault: false, sortOrder: 20 },
+      { isDefault: false, sortOrder: 20, mobileDeck: createMobilePresetDeckLayout('ai-coding') },
     ),
     bundledPreset(
       'axonkeyMobile',
@@ -754,7 +770,7 @@ const BUNDLED_PRESETS_BY_KIND: Record<string, DevicePresetOption[]> = {
         'remote.q4': makeTrigger([keyAct('PageDown')]),
         'mobile.voice': makeTrigger([keyAct('Alt')]),
       },
-      { isDefault: false, sortOrder: 30 },
+      { isDefault: false, sortOrder: 30, mobileDeck: createMobilePresetDeckLayout('media-reading') },
     ),
     bundledPreset(
       'axonkeyMobile',
@@ -780,7 +796,7 @@ const BUNDLED_PRESETS_BY_KIND: Record<string, DevicePresetOption[]> = {
         'remote.q4': makeTrigger([keyAct('MediaPlayPause')]),
         'mobile.voice': makeTrigger([keyAct('Alt')]),
       },
-      { isDefault: false, sortOrder: 40 },
+      { isDefault: false, sortOrder: 40, mobileDeck: createMobilePresetDeckLayout('presentation') },
     ),
     bundledPreset(
       'axonkeyMobile',
@@ -788,13 +804,14 @@ const BUNDLED_PRESETS_BY_KIND: Record<string, DevicePresetOption[]> = {
       '纯净空白起步',
       '不包含任何预置按键动作与语音快捷键（纯虚拟麦克风模式），适合覆盖清空或从零创建自定义配置。',
       {},
-      { isDefault: false, sortOrder: 50 },
+      { isDefault: false, sortOrder: 50, mobileDeck: createMobilePresetDeckLayout('blank-canvas') },
     ),
   ],
 }
 
 function cloudPresetToOption(preset: CloudDevicePreset): DevicePresetOption {
   const display = normalizeDisplay(preset.display)
+  const mobileDeck = normalizeMobileDeck(preset.mobileDeck)
   return {
     id: preset.id,
     slug: preset.slug,
@@ -807,6 +824,7 @@ function cloudPresetToOption(preset: CloudDevicePreset): DevicePresetOption {
     sortOrder: preset.sort_order,
     behaviors: normalizePresetBehaviors(preset.behaviors),
     ...(display ? { display } : {}),
+    ...(mobileDeck ? { mobileDeck } : {}),
     source: 'cloud',
   }
 }
@@ -890,6 +908,7 @@ export function materializePresetToProfile(
     name,
     behaviors: clonePresetBehaviors(preset.behaviors, true),
     ...(preset.display ? { display: { ...preset.display } } : {}),
+    ...(preset.mobileDeck ? { mobileDeck: structuredClone(preset.mobileDeck) } : {}),
     ...(preset.quick ? { quick: true, ...(preset.promptMode ? { promptMode: true } : {}) } : {}),
   }
 }

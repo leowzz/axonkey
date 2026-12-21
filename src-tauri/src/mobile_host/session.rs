@@ -1,13 +1,15 @@
 use super::deck::{
-    bindings_to_trigger_behaviors_dto, DeckStore, DeckUpdateError, TileActionBindings, VOICE_KEY_ID,
+    bindings_to_profile_behaviors_json, bindings_to_trigger_behaviors_dto, DeckStore,
+    DeckUpdateError, TileActionBindings, VOICE_KEY_ID,
 };
 use super::pairing::{PairedPeerSummary, PairingStore};
 use super::protocol::{
     evaluate_current_client_handshake, Aka1AudioFrame, Akp1PointerFrame, Akp1PointerKind,
     ClientMessage, ClientVersionHandshake, DeckSnapshot, ForegroundContext, HostCapabilities,
-    PointerButtonName, PointerButtonPhase, ServerMessage, SystemTouchpadGesture, TextCommitMode,
-    VersionCompatSeverity, VersionCompatTarget, VersionCompatibilityNotice, DEFAULT_LEASE_TTL_MS,
-    DEFAULT_TICK_INTERVAL_MS, DEFAULT_VOICE_LEASE_TTL_MS, MAX_AUDIO_PCM_BYTES,
+    MobileDeckLayout, PointerButtonName, PointerButtonPhase, ServerMessage, SystemTouchpadGesture,
+    TextCommitMode, VersionCompatSeverity, VersionCompatTarget, VersionCompatibilityNotice,
+    DEFAULT_LEASE_TTL_MS, DEFAULT_TICK_INTERVAL_MS, DEFAULT_VOICE_LEASE_TTL_MS,
+    MAX_AUDIO_PCM_BYTES,
 };
 #[cfg(test)]
 use super::protocol::{DeckLayoutPatch, StarterPresetId, VoicePresetKind};
@@ -150,6 +152,7 @@ pub struct MobileCoordinator<B: MobileInputBackend> {
     next_generation: u64,
     context: ForegroundContext,
     context_revision: u64,
+    active_profile_id: Option<String>,
     last_managed_keys: HashSet<String>,
     audio_gain_db: i16,
     voice_trigger_mode: RecordingMode,
@@ -169,6 +172,7 @@ pub struct MobileCoordinator<B: MobileInputBackend> {
     ui_tx: Option<mpsc::UnboundedSender<Vec<String>>>,
     deck_event_tx: Option<mpsc::UnboundedSender<super::MobileDeckResponse>>,
     preset_event_tx: Option<mpsc::UnboundedSender<super::MobilePresetAppliedPayload>>,
+    deck_persist_tx: Option<mpsc::UnboundedSender<super::MobileDeckPersistRequest>>,
 }
 
 impl<B: MobileInputBackend> MobileCoordinator<B> {
@@ -204,6 +208,7 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                 profile_name: "默认配置".into(),
             },
             context_revision: 1,
+            active_profile_id: None,
             last_managed_keys: HashSet::new(),
             audio_gain_db: 0,
             voice_trigger_mode: RecordingMode::Click,
@@ -223,6 +228,7 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
             ui_tx: None,
             deck_event_tx: None,
             preset_event_tx: None,
+            deck_persist_tx: None,
         }
     }
 
@@ -254,6 +260,28 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
         tx: mpsc::UnboundedSender<super::MobilePresetAppliedPayload>,
     ) {
         self.preset_event_tx = Some(tx);
+    }
+
+    pub fn set_deck_persist_sender(
+        &mut self,
+        tx: mpsc::UnboundedSender<super::MobileDeckPersistRequest>,
+    ) {
+        self.deck_persist_tx = Some(tx);
+    }
+
+    fn emit_deck_persist(
+        &self,
+        profile_id: Option<String>,
+        layout: MobileDeckLayout,
+        behaviors: Option<serde_json::Value>,
+    ) {
+        if let Some(tx) = &self.deck_persist_tx {
+            let _ = tx.send(super::MobileDeckPersistRequest {
+                profile_id,
+                layout,
+                behaviors,
+            });
+        }
     }
 
     fn emit_deck_changed(&self, revision: u64, snapshot: DeckSnapshot) {
@@ -559,12 +587,15 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
         Ok((rev, snap))
     }
 
-    /// Syncs key mappings, audio gain, and active profile name from Axonkey's first-class
-    /// `DeviceManager` `axonkeyMobile` instance (including foreground app profile switches).
-    pub fn sync_from_managed_instance_with_gain(
+    /// Syncs key mappings, profile-scoped deck layout, audio gain, and active profile name from
+    /// Axonkey's first-class `DeviceManager` `axonkeyMobile` instance (including foreground app
+    /// profile switches).
+    pub fn sync_from_managed_profile(
         &mut self,
+        profile_id: Option<String>,
         profile_name: String,
         audio_gain_db: i16,
+        mobile_deck: Option<&MobileDeckLayout>,
         behaviors: &std::collections::HashMap<String, crate::input_service::TriggerBehaviors>,
     ) {
         let clamped_gain = crate::audio_service::clamp_gain_db(audio_gain_db);
@@ -587,6 +618,13 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                 });
             }
         }
+        let profile_switched = matches!(
+            (&self.active_profile_id, &profile_id),
+            (Some(prev), Some(next)) if prev != next
+        );
+        if let Some(id) = profile_id.clone() {
+            self.active_profile_id = Some(id);
+        }
         let prev_keys = std::mem::replace(
             &mut self.last_managed_keys,
             behaviors.keys().cloned().collect(),
@@ -595,12 +633,13 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
             && prev_keys.is_empty()
             && (self.context.profile_name.starts_with("纯净空白")
                 || self.context.profile_name.starts_with("空白配置"));
-        let sync_result = if is_explicit_blank_profile {
-            self.deck.clear_all_bindings()
-        } else {
-            self.deck
-                .sync_from_managed_profile_with_previous(behaviors, &prev_keys)
-        };
+        let sync_result = self.deck.sync_from_managed_profile_with_layout(
+            mobile_deck,
+            behaviors,
+            &prev_keys,
+            profile_switched,
+            is_explicit_blank_profile,
+        );
         if let Ok(Some((rev, snap))) = sync_result {
             self.cancel_voice_internal("profile_sync");
             self.clear_all_ui_presses();
@@ -620,6 +659,23 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
             }
             self.emit_deck_changed(rev, snap);
         }
+        // Backfill legacy profiles (created before per-profile mobileDeck existed) with the live deck layout
+        // so subsequent profile switches, exports, and backups preserve the user's existing layout.
+        if mobile_deck.is_none() {
+            if let Some(id) = profile_id {
+                self.emit_deck_persist(Some(id), self.deck.current_layout(), None);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn sync_from_managed_instance_with_gain(
+        &mut self,
+        profile_name: String,
+        audio_gain_db: i16,
+        behaviors: &std::collections::HashMap<String, crate::input_service::TriggerBehaviors>,
+    ) {
+        self.sync_from_managed_profile(None, profile_name, audio_gain_db, None, behaviors);
     }
 
     pub fn active_session_info(&self) -> Option<ActiveSessionInfo> {
@@ -1487,6 +1543,11 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                 match self.deck.apply_layout_patch(base_revision, layout_patch) {
                     Ok((rev, snap)) => {
                         self.emit_deck_changed(rev, snap.clone());
+                        self.emit_deck_persist(
+                            self.active_profile_id.clone(),
+                            self.deck.current_layout(),
+                            None,
+                        );
                         Some(ServerMessage::DeckUpdateResult {
                             request_id,
                             ok: true,
@@ -1555,7 +1616,13 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                                 input_generation: session.input_generation,
                             });
                         }
+                        let behaviors_json = bindings_to_profile_behaviors_json(&bindings);
                         self.emit_deck_changed(rev, snap.clone());
+                        self.emit_deck_persist(
+                            self.active_profile_id.clone(),
+                            self.deck.current_layout(),
+                            Some(behaviors_json),
+                        );
                         self.emit_preset_applied(rev, snap.clone(), bindings);
                         Some(ServerMessage::DeckUpdateResult {
                             request_id,
@@ -3456,6 +3523,177 @@ mod tests {
         assert!(!coord.has_received_audio());
 
         super::super::discovery::clear_host_gate("host-audio");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn profile_scoped_mobile_deck_switches_live_layout_persists_edits_and_backfills_legacy_profiles(
+    ) {
+        let dir = std::env::temp_dir().join(format!("axonkey-prof-deck-{}", Uuid::new_v4()));
+        let pairing = PairingStore::load(dir.join("peers.json")).unwrap();
+        let deck = DeckStore::load(dir.join("mobile-deck.json")).unwrap();
+        let input = Arc::new(MobileInputController::new(MockBackend::default()));
+        let mut coord = MobileCoordinator::new(
+            "host-prof".into(),
+            "Host".into(),
+            "CA".into(),
+            pairing,
+            deck,
+            input,
+        );
+        let (deck_tx, mut deck_rx) = mpsc::unbounded_channel();
+        let (persist_tx, mut persist_rx) = mpsc::unbounded_channel();
+        coord.set_deck_event_sender(deck_tx);
+        coord.set_deck_persist_sender(persist_tx);
+
+        let offer = coord.create_pairing_offer(vec!["wss://127.0.0.1:49672/ws".into()]);
+        let (peer_id, peer_token) = match coord.handle_pair_request(&offer.pair_token, "Phone") {
+            ServerMessage::PairResult {
+                peer_id: Some(id),
+                peer_token: Some(tok),
+                ..
+            } => (id, tok),
+            other => panic!("Expected PairResult, got {other:?}"),
+        };
+        let (tx, mut rx) = mpsc::channel(16);
+        let (sid, _) = coord
+            .claim_control(&peer_id, &peer_token, "Phone", tx, Instant::now())
+            .unwrap();
+
+        // 1. Legacy profile without mobile_deck keeps live layout and emits a backfill persist request.
+        let mut legacy_behaviors = std::collections::HashMap::new();
+        legacy_behaviors.insert(
+            "remote.back".into(),
+            crate::input_service::TriggerBehaviors {
+                click: vec![NativeBehavior::Key {
+                    enabled: true,
+                    key: "Backspace".into(),
+                }],
+                ..Default::default()
+            },
+        );
+        coord.sync_from_managed_profile(
+            Some("legacy-prof".into()),
+            "旧配置".into(),
+            0,
+            None,
+            &legacy_behaviors,
+        );
+        let backfill = persist_rx.try_recv().unwrap();
+        assert_eq!(backfill.profile_id.as_deref(), Some("legacy-prof"));
+        assert!(backfill.behaviors.is_none());
+        assert_eq!(backfill.layout.active_page_id, "classic-remote");
+
+        // Drain initial events.
+        while deck_rx.try_recv().is_ok() {}
+        while rx.try_recv().is_ok() {}
+
+        // 2. Switching to a profile with a custom mobile_deck updates DeckStore, pushes DeckSnapshotPush,
+        //    and replaces stale bindings cleanly.
+        let coding_layout = MobileDeckLayout {
+            active_page_id: "coding-page".into(),
+            trackpad_split: Some(0.0),
+            pointer_sensitivity: Some(1.6),
+            scroll_sensitivity: Some(1.2),
+            pages: vec![super::super::protocol::MobileDeckPage {
+                id: "coding-page".into(),
+                name: "编程面板".into(),
+                layout: super::super::protocol::PageLayout::Grid,
+                columns: 2,
+                tiles: vec![super::super::protocol::MobileTile {
+                    id: "tile.build".into(),
+                    label: "构建".into(),
+                    subtitle: None,
+                    action_summary: None,
+                    icon: "terminal".into(),
+                    accent: super::super::protocol::TileAccent::Blue,
+                    col_span: 1,
+                    row_span: 1,
+                    mode: super::super::protocol::TileMode::Gesture,
+                    has_double_click: false,
+                    has_long_press: false,
+                }],
+                zones: Vec::new(),
+            }],
+        };
+        let mut coding_behaviors = std::collections::HashMap::new();
+        coding_behaviors.insert(
+            "tile.build".into(),
+            crate::input_service::TriggerBehaviors {
+                click: vec![NativeBehavior::Key {
+                    enabled: true,
+                    key: "F5".into(),
+                }],
+                ..Default::default()
+            },
+        );
+        coord.sync_from_managed_profile(
+            Some("coding-prof".into()),
+            "编程配置".into(),
+            0,
+            Some(&coding_layout),
+            &coding_behaviors,
+        );
+        let (rev_after_switch, snap_after_switch) = coord.deck_state();
+        assert_eq!(snap_after_switch.active_page_id, "coding-page");
+        assert_eq!(snap_after_switch.pages[0].tiles[0].id, "tile.build");
+        assert_eq!(
+            snap_after_switch.pages[0].tiles[0]
+                .action_summary
+                .as_deref(),
+            Some("F5")
+        );
+        assert!(deck_rx.try_recv().is_ok());
+        assert!(persist_rx.try_recv().is_err());
+
+        let mut saw_coding_push = false;
+        while let Ok(msg) = rx.try_recv() {
+            if let ServerMessage::DeckSnapshotPush { deck_snapshot, .. } = msg {
+                if deck_snapshot.active_page_id == "coding-page" {
+                    saw_coding_push = true;
+                }
+            }
+        }
+        assert!(saw_coding_push);
+
+        // 3. Re-syncing the exact same profile layout + behaviors is strictly idempotent (no revision bump).
+        coord.sync_from_managed_profile(
+            Some("coding-prof".into()),
+            "编程配置".into(),
+            0,
+            Some(&coding_layout),
+            &coding_behaviors,
+        );
+        assert_eq!(coord.deck_state().0, rev_after_switch);
+        assert!(deck_rx.try_recv().is_err());
+
+        // 4. Phone-side DeckUpdate persists the edited layout back to the active profile ID.
+        let mut edited_pages = coding_layout.pages.clone();
+        edited_pages[0].tiles[0].label = "运行测试".into();
+        let update_reply = coord.handle_session_message(
+            &sid,
+            ClientMessage::DeckUpdate {
+                session_id: sid.clone(),
+                request_id: "upd-1".into(),
+                base_revision: rev_after_switch,
+                layout_patch: DeckLayoutPatch {
+                    pages: Some(edited_pages),
+                    ..Default::default()
+                },
+            },
+            Instant::now(),
+        );
+        assert!(matches!(
+            update_reply,
+            Some(ServerMessage::DeckUpdateResult { ok: true, .. })
+        ));
+        let persist_req = persist_rx.try_recv().unwrap();
+        assert_eq!(persist_req.profile_id.as_deref(), Some("coding-prof"));
+        assert_eq!(persist_req.layout.pages[0].tiles[0].label, "运行测试");
+        assert!(persist_req.layout.pages[0].tiles[0]
+            .action_summary
+            .is_none());
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -16,3 +16,4 @@
 | [0006](0006-cloud-device-preset-profiles.md) | 云端设备预制配置文件下发与实例化边界 | `accepted` |
 | [0007](0007-command-http-clipboard-behaviors-and-library-ia.md) | 命令 / HTTP / 剪贴板行为边界与行为库信息架构 | `accepted` |
 | [0008](0008-clipboard-history-quick-overlay.md) | 剪贴板浮窗（`clipboardOverlay`）与紧凑列表 HUD | `accepted` |
+| [0009](0009-mobile-profile-scoped-deck-layouts.md) | Axonkey Mobile 按 Profile 独立保存组件布局（`Profile.mobileDeck`） | `accepted` |

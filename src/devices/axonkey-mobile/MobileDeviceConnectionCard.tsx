@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import type { TriggerBehaviors } from '../../behaviorModel'
 import {
   AlertTriangle,
   Check,
@@ -20,8 +21,9 @@ import {
 import { QRCodeSVG } from 'qrcode.react'
 import { SettingsHelp } from '../../components/SettingsHelp'
 import { openExternalUrl } from '../../openExternalUrl'
-import { setDynamicSupportPackageOverride } from '../integration/model'
+import { setDynamicSupportPackageOverride, type InstanceProfile } from '../integration/model'
 import type { DeviceController } from '../integration/useDeviceInstances'
+import { buildDeckSnapshotFromLayout } from './deckLayout'
 import { buildDynamicMobileSupportPackage, type DeckSnapshot } from './dynamicSvg'
 import { MOBILE_LATEST_RELEASE_URL, MobileAppDownloadCard } from './MobileAppDownloadCard'
 import {
@@ -108,10 +110,20 @@ type MobileDeviceConnectionCardProps = {
   native: boolean
   instanceId?: string
   controller?: DeviceController
+  editingProfile?: InstanceProfile
+  editingBehaviors?: Record<string, TriggerBehaviors>
+  isEditingEffectiveProfile?: boolean
   onToast?: (message: string) => void
 }
 
-export function MobileDeviceConnectionCard({ native, instanceId, controller }: MobileDeviceConnectionCardProps) {
+export function MobileDeviceConnectionCard({
+  native,
+  instanceId,
+  controller,
+  editingProfile,
+  editingBehaviors,
+  isEditingEffectiveProfile = true,
+}: MobileDeviceConnectionCardProps) {
   const [status, setStatus] = useState<MobileHostStatus | null>(null)
   const [peers, setPeers] = useState<PairedPeerSummary[]>([])
   const initialCachedDeckRef = useRef<MobileDeckResponse | null | undefined>(undefined)
@@ -208,22 +220,39 @@ export function MobileDeviceConnectionCard({ native, instanceId, controller }: M
     }
   }, [applyDeckPayload, native])
 
+  const displayedDeckSnapshot = useMemo(() => {
+    if (editingProfile?.mobileDeck && (!isEditingEffectiveProfile || !deckSnapshot)) {
+      return buildDeckSnapshotFromLayout(editingProfile.mobileDeck, editingBehaviors, deckSnapshot)
+    }
+    return deckSnapshot
+  }, [deckSnapshot, editingBehaviors, editingProfile?.mobileDeck, isEditingEffectiveProfile])
+
+  const lastEditingProfileIdRef = useRef<string | undefined>(editingProfile?.id)
+  useEffect(() => {
+    if (editingProfile?.id === lastEditingProfileIdRef.current) return
+    lastEditingProfileIdRef.current = editingProfile?.id
+    const nextActivePage = editingProfile?.mobileDeck?.activePageId ?? displayedDeckSnapshot?.activePageId ?? null
+    if (nextActivePage) {
+      setSelectedPageId(nextActivePage)
+    }
+  }, [displayedDeckSnapshot?.activePageId, editingProfile?.id, editingProfile?.mobileDeck?.activePageId])
+
   const effectivePageId =
-    (selectedPageId && deckSnapshot?.pages.some(page => page.id === selectedPageId)
+    (selectedPageId && displayedDeckSnapshot?.pages.some(page => page.id === selectedPageId)
       ? selectedPageId
-      : deckSnapshot?.activePageId) ??
-    deckSnapshot?.pages[0]?.id ??
+      : displayedDeckSnapshot?.activePageId) ??
+    displayedDeckSnapshot?.pages[0]?.id ??
     null
 
   useEffect(() => {
-    if (!deckSnapshot) return
+    if (!displayedDeckSnapshot) return
     try {
-      const pkg = buildDynamicMobileSupportPackage(deckSnapshot, effectivePageId ?? undefined)
+      const pkg = buildDynamicMobileSupportPackage(displayedDeckSnapshot, effectivePageId ?? undefined)
       setDynamicSupportPackageOverride('axonkeyMobile', pkg)
     } catch {
       /* Fallback to previous or bundled package if malformed snapshot */
     }
-  }, [deckSnapshot, effectivePageId])
+  }, [displayedDeckSnapshot, effectivePageId])
 
   useEffect(() => {
     void refresh()
@@ -378,7 +407,7 @@ export function MobileDeviceConnectionCard({ native, instanceId, controller }: M
   const dotTone = connectedName ? 'online' : status?.running ? (pairedTotal > 0 ? 'ready' : 'waiting') : ''
   const lanSummary = status?.addrs?.length ? status.addrs.join(' · ') : null
 
-  const pages = deckSnapshot?.pages ?? []
+  const pages = displayedDeckSnapshot?.pages ?? []
 
   return (
     <>
@@ -404,7 +433,7 @@ export function MobileDeviceConnectionCard({ native, instanceId, controller }: M
           <div className="mobile-device-pages" role="tablist" aria-label="手机页面视图">
             {pages.map(page => {
               const isSelected = page.id === effectivePageId
-              const isPhoneActive = page.id === deckSnapshot?.activePageId
+              const isPhoneActive = isEditingEffectiveProfile && page.id === deckSnapshot?.activePageId
               const pageLabel = page.name?.trim() || page.id
               return (
                 <button

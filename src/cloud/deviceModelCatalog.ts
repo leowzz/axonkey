@@ -37,6 +37,7 @@ export type CloudDevicePreset = {
   sort_order: number
   behaviors: Record<string, unknown>
   display?: Record<string, unknown> | null
+  mobileDeck?: Record<string, unknown> | null
 }
 
 export type CloudDeviceModel = {
@@ -413,6 +414,7 @@ function normalizeCatalogPreset(raw: unknown): CloudDevicePreset | null {
     sort_order: typeof raw.sort_order === 'number' && Number.isFinite(raw.sort_order) ? Math.trunc(raw.sort_order) : 0,
     behaviors: isPlainObjectRecord(raw.behaviors) ? raw.behaviors : {},
     ...(isPlainObjectRecord(raw.display) ? { display: raw.display } : {}),
+    ...(isPlainObjectRecord(raw.mobileDeck) ? { mobileDeck: raw.mobileDeck } : {}),
   }
 }
 

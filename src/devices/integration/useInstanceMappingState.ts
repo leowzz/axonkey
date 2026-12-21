@@ -291,11 +291,17 @@ export function useInstanceMappingState({
     void controller
       .update(instance.id, item => {
         const replaced = replaceInstanceProfileBehaviors(item, targetProfileId, freshBehaviors)
-        if (!preset.display) return replaced
+        if (!preset.display && !preset.mobileDeck) return replaced
         return {
           ...replaced,
           profiles: replaced.profiles.map(entry =>
-            entry.id === targetProfileId ? { ...entry, display: { ...preset.display! } } : entry,
+            entry.id === targetProfileId
+              ? {
+                  ...entry,
+                  ...(preset.display ? { display: { ...preset.display } } : {}),
+                  ...(preset.mobileDeck ? { mobileDeck: structuredClone(preset.mobileDeck) } : {}),
+                }
+              : entry,
           ),
         }
       })

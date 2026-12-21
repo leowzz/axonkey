@@ -571,6 +571,11 @@ test('presetSync converts Rust bindings & behaviors, infers active preset/voice,
     const updatedBehaviors = currentInst.profiles[0].behaviors
     assert.ok(Boolean(updatedBehaviors['ppt.next']), 'ppt.next must be synced into active profile behaviors')
     assert.ok(!('remote.esc' in updatedBehaviors), 'old remote.esc must be replaced cleanly by preset behaviors')
+    assert.equal(
+      currentInst.profiles[0].mobileDeck?.activePageId,
+      'presentation-main',
+      'presetSync must persist profile-scoped mobileDeck alongside behaviors',
+    )
   } finally {
     resetRuntimeSupportPackages()
     resetSyncedPresetRevisionForTest()

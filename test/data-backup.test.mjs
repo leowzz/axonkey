@@ -434,7 +434,32 @@ test('parseBackupImport guides users when a single-device mapping file is opened
   )
 })
 
-test('full backup accepts axonkeyMobile dynamic tile inputs across custom pages', () => {
+test('full backup preserves axonkeyMobile dynamic tile inputs and per-profile mobileDeck layouts', () => {
+  const mobileDeck = {
+    activePageId: 'p-work',
+    trackpadSplit: 0,
+    pointerSensitivity: 1.5,
+    scrollSensitivity: 1.2,
+    pages: [
+      {
+        id: 'p-work',
+        name: '工作流面板',
+        layout: 'grid',
+        columns: 2,
+        tiles: [
+          {
+            id: 'tile.mxvwa7p1hxri2',
+            label: '确认',
+            icon: 'enter',
+            accent: 'blue',
+            colSpan: 1,
+            rowSpan: 1,
+            mode: 'gesture',
+          },
+        ],
+      },
+    ],
+  }
   const mobileInstance = {
     id: 'mobile-inst-1',
     kind: 'axonkeyMobile',
@@ -446,6 +471,7 @@ test('full backup accepts axonkeyMobile dynamic tile inputs across custom pages'
       {
         id: 'default',
         name: '通用遥控与语音输入',
+        mobileDeck,
         behaviors: {
           'tile.mxvwa7p1hxri2': {
             click: [{ id: 'tile-enter', enabled: true, type: 'key', key: 'Enter' }],
@@ -461,7 +487,13 @@ test('full backup accepts axonkeyMobile dynamic tile inputs across custom pages'
       },
     ],
   }
-  const document = createDataBackup({ ...sampleData(), instances: [mobileInstance] }, '1.10.16')
+  const document = createDataBackup({ ...sampleData(), instances: [mobileInstance] }, '1.10.18')
   const parsed = parseDataBackup(JSON.stringify(document))
   assert.equal(parsed.instances[0].profiles[0].behaviors['tile.mxvwa7p1hxri2'].click[0].key, 'Enter')
+  assert.equal(parsed.instances[0].profiles[0].mobileDeck?.activePageId, 'p-work')
+  assert.equal(parsed.instances[0].profiles[0].mobileDeck?.pages[0].tiles[0].label, '确认')
+
+  const badDoc = structuredClone(document)
+  badDoc.instances[0].profiles[0].mobileDeck.activePageId = 'does-not-exist'
+  assert.throws(() => parseDataBackup(JSON.stringify(badDoc)), /当前页面不存在/)
 })

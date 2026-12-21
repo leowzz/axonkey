@@ -7,6 +7,7 @@ import {
   createInstanceProfileExport,
   instanceProfileExportFilename,
   parseInstanceProfileImport,
+  resolveImportPreviewInputs,
 } from '../src/devices/integration/instanceProfileTransfer.ts'
 
 test('instance profile export/import round-trips for rc003 and remains compatible with legacy mapping transfer', () => {
@@ -233,5 +234,144 @@ test('axonkeyMobile profile export/import preserves dynamic tile inputs across p
         pkg,
       ),
     /不支持的按键/,
+  )
+})
+
+test('axonkeyMobile profile export/import round-trips profile-scoped mobileDeck, strips derived fields, and resolves preview labels', () => {
+  const pkg = packageFor('axonkeyMobile')
+  const rc003 = packageFor('rc003')
+  const customLayout = {
+    activePageId: 'custom-remote',
+    trackpadSplit: 0.25,
+    pointerSensitivity: 1.6,
+    scrollSensitivity: 1.1,
+    pages: [
+      {
+        id: 'custom-remote',
+        name: '自定义遥控',
+        layout: 'remote',
+        columns: 3,
+        tiles: [
+          {
+            id: 'tile.mxvwa7p1hxri2',
+            label: '发送确认',
+            actionSummary: 'Enter',
+            icon: 'enter',
+            accent: 'blue',
+            colSpan: 2,
+            rowSpan: 1,
+            mode: 'gesture',
+            hasDoubleClick: true,
+            hasLongPress: false,
+          },
+        ],
+        zones: [
+          {
+            id: 'zone-keys',
+            kind: 'bento-grid',
+            columns: 2,
+            tileIds: ['tile.mxvwa7p1hxri2'],
+          },
+          {
+            id: 'zone-voice',
+            kind: 'voice-dock',
+            padHeight: 'tall',
+            tileIds: ['should-be-cleared'],
+          },
+        ],
+      },
+    ],
+  }
+  const exported = createInstanceProfileExport(
+    { kind: 'axonkeyMobile', enabled: true },
+    {
+      name: '带布局配置',
+      mobileDeck: customLayout,
+      behaviors: {
+        'tile.mxvwa7p1hxri2': {
+          click: [createBehavior({ type: 'key', key: 'Enter' })],
+          doubleClick: [],
+          longPress: [],
+        },
+      },
+    },
+    pkg,
+    '2026-12-21T04:00:00.000Z',
+  )
+  assert.ok(exported.mobileDeck)
+  assert.equal(exported.mobileDeck.activePageId, 'custom-remote')
+  assert.equal('actionSummary' in exported.mobileDeck.pages[0].tiles[0], false)
+  assert.equal('hasDoubleClick' in exported.mobileDeck.pages[0].tiles[0], false)
+  assert.deepEqual(exported.mobileDeck.pages[0].zones[1].tileIds, [])
+
+  const parsed = parseInstanceProfileImport(JSON.stringify(exported), pkg)
+  assert.equal(parsed.mobileDeck?.pages[0].tiles[0].label, '发送确认')
+  assert.equal(parsed.mobileDeck?.pointerSensitivity, 1.6)
+
+  const previewInputs = resolveImportPreviewInputs('axonkeyMobile', [], parsed.mobileDeck)
+  assert.equal(previewInputs.find(item => item.id === 'tile.mxvwa7p1hxri2')?.label, '发送确认')
+
+  // Apply as new profile preserves imported mobileDeck; legacy import without mobileDeck inherits active layout
+  const baseInstance = {
+    id: 'mobile-1',
+    kind: 'axonkeyMobile',
+    name: 'Axonkey Mobile',
+    binding: null,
+    enabled: true,
+    activeProfileId: 'p-default',
+    profiles: [
+      {
+        id: 'p-default',
+        name: '默认配置',
+        behaviors: {},
+        mobileDeck: parsed.mobileDeck,
+      },
+    ],
+  }
+  const addedWithDeck = applyImportedInstanceProfile(baseInstance, parsed, {
+    mode: 'new',
+    name: '带布局配置',
+    targetProfileId: 'p-default',
+  })
+  assert.equal(addedWithDeck.instance.profiles[1].mobileDeck?.activePageId, 'custom-remote')
+
+  const legacyWithoutDeck = {
+    profileName: '旧配置',
+    behaviors: {
+      'remote.back': { click: [createBehavior({ type: 'key', key: 'Backspace' })], doubleClick: [], longPress: [] },
+    },
+  }
+  const overwritten = applyImportedInstanceProfile(baseInstance, legacyWithoutDeck, {
+    mode: 'overwrite',
+    name: '默认配置',
+    targetProfileId: 'p-default',
+  })
+  assert.equal(overwritten.instance.profiles[0].mobileDeck?.activePageId, 'custom-remote')
+
+  // Reject mobileDeck on non-mobile devices and invalid activePageId
+  assert.throws(
+    () =>
+      parseInstanceProfileImport(
+        JSON.stringify({
+          format: 'axonkey-mapping',
+          version: 2,
+          deviceId: 'rc003',
+          behaviors: {},
+          mobileDeck: exported.mobileDeck,
+        }),
+        rc003,
+      ),
+    /仅 Axonkey Mobile/,
+  )
+  assert.throws(
+    () =>
+      parseInstanceProfileImport(
+        JSON.stringify({
+          ...exported,
+          mobileDeck: { ...exported.mobileDeck, activePageId: 'missing-page' },
+        }),
+        pkg,
+      ),
+    /当前页面不存在/,
   )
 })

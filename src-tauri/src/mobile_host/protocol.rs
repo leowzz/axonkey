@@ -694,6 +694,75 @@ pub struct DeckSnapshot {
     pub pages: Vec<MobileDeckPage>,
 }
 
+/// Profile-scoped Axonkey Mobile deck layout stored on `managed::Profile.mobile_deck`
+/// and carried by profile export/import, backup, and cloud sync.
+/// Excludes derived silkscreen metadata (`actionSummary`, `hasDoubleClick`, `hasLongPress`,
+/// `voiceBindingSummary`) which is recomputed from profile behaviors on load.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileDeckLayout {
+    pub active_page_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trackpad_split: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer_sensitivity: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scroll_sensitivity: Option<f64>,
+    pub pages: Vec<MobileDeckPage>,
+}
+
+impl MobileDeckLayout {
+    pub fn from_snapshot(snapshot: &DeckSnapshot) -> Self {
+        Self {
+            active_page_id: snapshot.active_page_id.clone(),
+            trackpad_split: Some(snapshot.trackpad_split),
+            pointer_sensitivity: Some(snapshot.pointer_sensitivity),
+            scroll_sensitivity: Some(snapshot.scroll_sensitivity),
+            pages: strip_derived_page_fields(&snapshot.pages),
+        }
+    }
+
+    pub fn normalized(&self) -> Self {
+        Self {
+            active_page_id: self.active_page_id.clone(),
+            trackpad_split: self.trackpad_split,
+            pointer_sensitivity: self.pointer_sensitivity,
+            scroll_sensitivity: self.scroll_sensitivity,
+            pages: strip_derived_page_fields(&self.pages),
+        }
+    }
+}
+
+pub fn strip_derived_page_fields(pages: &[MobileDeckPage]) -> Vec<MobileDeckPage> {
+    pages
+        .iter()
+        .map(|page| MobileDeckPage {
+            id: page.id.clone(),
+            name: page.name.clone(),
+            layout: page.layout.clone(),
+            columns: page.columns,
+            tiles: page
+                .tiles
+                .iter()
+                .map(|tile| MobileTile {
+                    id: tile.id.clone(),
+                    label: tile.label.clone(),
+                    subtitle: tile.subtitle.clone(),
+                    action_summary: None,
+                    icon: tile.icon.clone(),
+                    accent: tile.accent.clone(),
+                    col_span: tile.col_span.clamp(1, 2),
+                    row_span: tile.row_span.clamp(1, 2),
+                    mode: tile.mode.clone(),
+                    has_double_click: false,
+                    has_long_press: false,
+                })
+                .collect(),
+            zones: page.zones.clone(),
+        })
+        .collect()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct DeckLayoutPatch {

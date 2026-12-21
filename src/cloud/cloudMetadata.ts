@@ -1,3 +1,4 @@
+import { extractMobileDeckLayout, type MobileDeckLayout } from '../devices/axonkey-mobile/deckLayout.ts'
 import { appStorage } from '../appStorage.ts'
 import { fingerprint } from './cloudSync.ts'
 import type { CloudSnapshot, CloudSource, SourcePlatform } from './cloudSync.ts'
@@ -25,6 +26,7 @@ type ProfileContent = {
   behaviors: unknown
   promptMode?: boolean
   display?: { mode: 'auto' | 'custom'; line1: string; line2: string }
+  mobileDeck?: MobileDeckLayout
 }
 export function profileContent(profile: ProfileContent): string {
   return fingerprint({
@@ -32,6 +34,7 @@ export function profileContent(profile: ProfileContent): string {
     behaviors: profile.behaviors,
     ...(profile.promptMode ? { promptMode: true } : {}),
     ...(profile.display === undefined ? {} : { display: profile.display }),
+    ...(profile.mobileDeck === undefined ? {} : { mobileDeck: extractMobileDeckLayout(profile.mobileDeck) }),
   })
 }
 export function readProfileMetadata(): Record<string, ProfileMetadata> {
