@@ -1838,12 +1838,11 @@ impl Reader {
         }
         let empty_mapping = TriggerBehaviors::default();
         let mapping = self.maps.get(key).unwrap_or(&empty_mapping);
-        if down
-            && self.voice_double_hold_key == Some(key)
-            && hold::hold_behavior(mapping).is_some()
+        if down && self.voice_double_hold_key == Some(key) && hold::hold_behavior(mapping).is_some()
         {
-            self.voice_hold
-                .press(self.voice_hold_time(now), || (key.to_owned(), mapping.clone()));
+            self.voice_hold.press(self.voice_hold_time(now), || {
+                (key.to_owned(), mapping.clone())
+            });
             return;
         }
         match self
@@ -4011,7 +4010,8 @@ mod tests {
         }
 
         remote.kind = "cmiotA15".into();
-        remote.cmiot_a15_recording_mode = crate::devices::cmiot_a15::recording::RecordingMode::Click;
+        remote.cmiot_a15_recording_mode =
+            crate::devices::cmiot_a15::recording::RecordingMode::Click;
         assert_eq!(input_settings(&remote).voice_double_hold_key, None);
         remote.cmiot_a15_recording_mode = crate::devices::cmiot_a15::recording::RecordingMode::Hold;
         assert_eq!(

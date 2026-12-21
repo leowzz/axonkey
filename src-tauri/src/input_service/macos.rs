@@ -1731,7 +1731,11 @@ impl MacInputState {
         }
         if let Some(payload) = voice_activate {
             log::info!(target: "axonkey::input", "Mapped voice double-hold: button={}", payload.button);
-            for behavior in payload.behaviors.iter().filter(|behavior| behavior.enabled()) {
+            for behavior in payload
+                .behaviors
+                .iter()
+                .filter(|behavior| behavior.enabled())
+            {
                 log_behavior(behavior);
             }
             record_remote_trigger(shared, payload.button, &payload.behaviors, &payload.sources);
