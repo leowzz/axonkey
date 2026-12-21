@@ -12,6 +12,8 @@ import { setApplicationProfile } from './applicationProfiles.ts'
 import {
   emptyTriggers,
   getSupportPackages,
+  isValidDynamicInputId,
+  supportsDynamicInputs,
   type DeviceInstance,
   type InstanceProfile,
   type ProfileDisplayConfig,
@@ -88,6 +90,10 @@ export function instanceProfileExportFilename(deviceName: string, profileName?: 
   return `axonkey-profile-${slug}-${timestamp}.json`
 }
 
+function hasAnyBehavior(triggers: TriggerBehaviors): boolean {
+  return triggers.click.length > 0 || triggers.doubleClick.length > 0 || triggers.longPress.length > 0
+}
+
 export function createInstanceProfileExport(
   instance: Pick<DeviceInstance, 'kind' | 'enabled'>,
   profile: Pick<InstanceProfile, 'name' | 'behaviors' | 'display'>,
@@ -96,15 +102,30 @@ export function createInstanceProfileExport(
 ): InstanceMappingTransfer {
   const behaviors: Record<string, TriggerBehaviors> = {}
   const allBehaviors: Behavior[] = []
-  for (const input of pkg.inputs) {
-    const raw = profile.behaviors[input.id]
+  const appendInput = (inputId: string, raw: TriggerBehaviors | undefined) => {
     const triggers: TriggerBehaviors = {
       click: Array.isArray(raw?.click) ? structuredClone(raw.click) : [],
       doubleClick: Array.isArray(raw?.doubleClick) ? structuredClone(raw.doubleClick) : [],
       longPress: Array.isArray(raw?.longPress) ? structuredClone(raw.longPress) : [],
     }
-    behaviors[input.id] = triggers
+    behaviors[inputId] = triggers
     for (const trigger of triggerTypes) allBehaviors.push(...triggers[trigger])
+  }
+  for (const input of pkg.inputs) {
+    appendInput(input.id, profile.behaviors[input.id])
+  }
+  if (supportsDynamicInputs(instance.kind)) {
+    for (const [inputId, raw] of Object.entries(profile.behaviors)) {
+      if (Object.prototype.hasOwnProperty.call(behaviors, inputId) || !isValidDynamicInputId(inputId)) continue
+      const triggers: TriggerBehaviors = {
+        click: Array.isArray(raw?.click) ? structuredClone(raw.click) : [],
+        doubleClick: Array.isArray(raw?.doubleClick) ? structuredClone(raw.doubleClick) : [],
+        longPress: Array.isArray(raw?.longPress) ? structuredClone(raw.longPress) : [],
+      }
+      if (!hasAnyBehavior(triggers)) continue
+      behaviors[inputId] = triggers
+      for (const trigger of triggerTypes) allBehaviors.push(...triggers[trigger])
+    }
   }
 
   const transfer: InstanceMappingTransfer = {
@@ -163,11 +184,13 @@ export function parseInstanceProfileImport(
     throw new Error('配置文件缺少按键映射数据')
   }
   const validInputIds = new Set(pkg.inputs.map(input => input.id))
+  const allowDynamicInputs = supportsDynamicInputs(pkg.kind)
   const behaviors: Record<string, TriggerBehaviors> = Object.fromEntries(
     pkg.inputs.map(input => [input.id, emptyTriggers()]),
   )
   for (const [inputId, rawTriggers] of Object.entries(rawBehaviors as Record<string, unknown>)) {
-    if (!validInputIds.has(inputId)) {
+    const isCurrentPageInput = validInputIds.has(inputId)
+    if (!isCurrentPageInput && !(allowDynamicInputs && isValidDynamicInputId(inputId))) {
       throw new Error(`配置文件包含当前设备不支持的按键（${inputId}）`)
     }
     if (!rawTriggers || typeof rawTriggers !== 'object' || Array.isArray(rawTriggers)) {
@@ -203,7 +226,9 @@ export function parseInstanceProfileImport(
         return normalized
       })
     }
-    behaviors[inputId] = parsedTriggers
+    if (isCurrentPageInput || hasAnyBehavior(parsedTriggers)) {
+      behaviors[inputId] = parsedTriggers
+    }
   }
 
   const display = parseOptionalDisplay(root.display)

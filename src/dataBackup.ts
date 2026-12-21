@@ -12,7 +12,7 @@ import type { Behavior, BehaviorMap, TriggerBehaviors } from './behaviorModel.ts
 import type { ApplicationProfile } from './applications.ts'
 import { devices } from './devices/index.ts'
 import type { DeviceId } from './devices/index.ts'
-import { getSupportPackages } from './devices/integration/model.ts'
+import { getSupportPackages, isValidDynamicInputId, supportsDynamicInputs } from './devices/integration/model.ts'
 import type {
   DeviceDisplaySettings,
   DeviceInstance,
@@ -573,6 +573,7 @@ function parseBackupInstances(value: unknown): BackupDeviceInstance[] {
     if (!Array.isArray(raw.profiles) || raw.profiles.length === 0 || raw.profiles.length > 64)
       return invalid('设备配置文件列表不正确')
     const validInputIds = new Set(support.inputs.map(input => input.id))
+    const allowDynamicInputs = supportsDynamicInputs(kind)
     const profileIds = new Set<string>()
     const profiles: InstanceProfile[] = raw.profiles.map(entry => {
       const rawProfile = record(entry)
@@ -587,7 +588,9 @@ function parseBackupInstances(value: unknown): BackupDeviceInstance[] {
       const rawBehaviors = record(rawProfile.behaviors)
       const behaviors: Record<string, TriggerBehaviors> = {}
       for (const [inputId, rawTriggers] of Object.entries(rawBehaviors)) {
-        if (!validInputIds.has(inputId)) return invalid(`设备“${name}”包含当前版本不支持的按键 ${inputId}`)
+        if (!validInputIds.has(inputId) && !(allowDynamicInputs && isValidDynamicInputId(inputId))) {
+          return invalid(`设备“${name}”包含当前版本不支持的按键 ${inputId}`)
+        }
         const triggers = record(rawTriggers)
         if (Object.keys(triggers).some(trigger => !(triggerTypes as readonly string[]).includes(trigger)))
           return invalid('包含不支持的触发方式')

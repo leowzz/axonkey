@@ -150,6 +150,18 @@ export function isBuiltinDeviceKind(kind: string): kind is BuiltinDeviceKind {
   return builtinKindSet.has(kind)
 }
 
+const dynamicInputIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/
+const forbiddenInputKeys = new Set(['__proto__', 'constructor', 'prototype'])
+
+/** Axonkey Mobile layouts are page-scoped and user-customizable, so profiles can carry inputs outside the active page. */
+export function supportsDynamicInputs(kind: DeviceKind): boolean {
+  return kind === 'axonkeyMobile'
+}
+
+export function isValidDynamicInputId(inputId: string): boolean {
+  return !forbiddenInputKeys.has(inputId) && dynamicInputIdPattern.test(inputId)
+}
+
 const mutableSupportPackages: DeviceSupportPackage[] = [...bundledSupportPackages]
 export const supportPackages: readonly DeviceSupportPackage[] = mutableSupportPackages
 let supportPackagesSnapshot: readonly DeviceSupportPackage[] = Object.freeze([...bundledSupportPackages])

@@ -433,3 +433,35 @@ test('parseBackupImport guides users when a single-device mapping file is opened
     /单个设备的配置文件/,
   )
 })
+
+test('full backup accepts axonkeyMobile dynamic tile inputs across custom pages', () => {
+  const mobileInstance = {
+    id: 'mobile-inst-1',
+    kind: 'axonkeyMobile',
+    name: 'Axonkey Mobile',
+    binding: null,
+    enabled: true,
+    activeProfileId: 'default',
+    profiles: [
+      {
+        id: 'default',
+        name: '通用遥控与语音输入',
+        behaviors: {
+          'tile.mxvwa7p1hxri2': {
+            click: [{ id: 'tile-enter', enabled: true, type: 'key', key: 'Enter' }],
+            doubleClick: [],
+            longPress: [],
+          },
+          'mobile.voice': {
+            click: [{ id: 'voice-alt', enabled: true, type: 'key', key: 'Alt' }],
+            doubleClick: [],
+            longPress: [],
+          },
+        },
+      },
+    ],
+  }
+  const document = createDataBackup({ ...sampleData(), instances: [mobileInstance] }, '1.10.16')
+  const parsed = parseDataBackup(JSON.stringify(document))
+  assert.equal(parsed.instances[0].profiles[0].behaviors['tile.mxvwa7p1hxri2'].click[0].key, 'Enter')
+})
