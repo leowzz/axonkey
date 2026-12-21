@@ -40,8 +40,6 @@ import { useForegroundApplications } from '../../useForegroundApplications'
 import { getPresetsForDevice, pickDefaultPreset } from '../bundledPresets.ts'
 import { KivoScreenEditor } from '../kivo-k18-lite/KivoScreenEditor'
 import { MobileAppDownloadCard } from '../axonkey-mobile/MobileAppDownloadCard'
-import { axonkeyMobileSupportPackage } from '../axonkey-mobile/definition'
-import { loadCachedMobileDeck } from '../axonkey-mobile/presetSync'
 import { DeviceSettingsDrawer } from '../shared/DeviceSettingsDrawer'
 import { DeviceWorkspaceHeader } from '../shared/DeviceWorkspaceHeader'
 import { RemoteControl } from '../shared/RemoteControl'
@@ -58,6 +56,7 @@ import {
   createInstanceProfileExport,
   instanceProfileExportFilename,
   parseInstanceProfileImport,
+  resolveImportPreviewInputs,
   type ImportedInstanceProfile,
 } from './instanceProfileTransfer'
 import { DeviceBindingPicker } from './IntegrationControls'
@@ -398,24 +397,10 @@ export function InstanceWorkspace({
   )
   const configuredInputCount = useMemo(() => countConfiguredInputs(activeBehaviors, false), [activeBehaviors])
   const quickProfiles = useMemo(() => instance.profiles.filter(item => item.quick), [instance.profiles])
-  const importPreviewInputs = useMemo(() => {
-    if (instance.kind !== 'axonkeyMobile') return pkg.inputs
-    const byId = new Map<string, { id: string; label: string }>()
-    for (const input of pkg.inputs) byId.set(input.id, { id: input.id, label: input.label })
-    const cachedDeck = loadCachedMobileDeck()
-    if (cachedDeck) {
-      for (const page of cachedDeck.snapshot.pages) {
-        for (const tile of page.tiles) {
-          const id = tile.id?.trim()
-          if (id && !byId.has(id)) byId.set(id, { id, label: tile.label?.trim() || id })
-        }
-      }
-    }
-    for (const input of axonkeyMobileSupportPackage.inputs) {
-      if (!byId.has(input.id)) byId.set(input.id, { id: input.id, label: input.label })
-    }
-    return Array.from(byId.values())
-  }, [instance.kind, pkg.inputs])
+  const importPreviewInputs = useMemo(
+    () => resolveImportPreviewInputs(instance.kind, pkg.inputs),
+    [instance.kind, pkg.inputs],
+  )
   const handleExportProfile = async () => {
     try {
       const serialized = JSON.stringify(

@@ -10,6 +10,7 @@ import {
 import type { DeviceKind, DeviceSupportPackage } from '../types.ts'
 import { setApplicationProfile } from './applicationProfiles.ts'
 import {
+  bundledSupportPackages,
   emptyTriggers,
   getSupportPackages,
   isValidDynamicInputId,
@@ -239,6 +240,39 @@ export function parseInstanceProfileImport(
     ...(profileName ? { profileName } : {}),
     ...(display ? { display } : {}),
   }
+}
+
+const cachedMobileDeckStorageKey = 'axonkey.mobile.cachedDeck.v1'
+
+export function resolveImportPreviewInputs(
+  kind: DeviceKind,
+  inputs: readonly { id: string; label: string }[],
+): readonly { id: string; label: string }[] {
+  if (!supportsDynamicInputs(kind)) return inputs
+  const byId = new Map<string, { id: string; label: string }>()
+  for (const input of inputs) byId.set(input.id, { id: input.id, label: input.label })
+  if (typeof window !== 'undefined' && 'localStorage' in window) {
+    try {
+      const raw = window.localStorage.getItem(cachedMobileDeckStorageKey)
+      const parsed = raw
+        ? (JSON.parse(raw) as { snapshot?: { pages?: { tiles?: { id?: unknown; label?: unknown }[] }[] } })
+        : null
+      for (const page of parsed?.snapshot?.pages ?? []) {
+        for (const tile of page.tiles ?? []) {
+          const id = typeof tile.id === 'string' ? tile.id.trim() : ''
+          const label = typeof tile.label === 'string' ? tile.label.trim() : ''
+          if (id && !byId.has(id)) byId.set(id, { id, label: label || id })
+        }
+      }
+    } catch {
+      /* Ignore malformed cached deck or restricted storage */
+    }
+  }
+  const bundled = bundledSupportPackages.find(item => item.kind === kind)
+  for (const input of bundled?.inputs ?? []) {
+    if (!byId.has(input.id)) byId.set(input.id, { id: input.id, label: input.label })
+  }
+  return Array.from(byId.values())
 }
 
 export function uniqueInstanceProfileName(

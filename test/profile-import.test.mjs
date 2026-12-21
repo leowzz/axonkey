@@ -94,3 +94,29 @@ test('managed device profile import dialog previews custom inputs and offers ove
     assert.equal(savedName, '办公映射')
   } finally { await act(async () => view.unmount()) }
 })
+
+test('managed device profile import dialog counts and previews configured dynamic inputs outside active page', async () => {
+  let view
+  await act(async () => { view = Renderer.create(React.createElement(module.exports.ProfileImportDialog, {
+    fileName: 'mobile.json',
+    suggestedName: '通用遥控',
+    deviceName: 'Axonkey Mobile',
+    inputs: [{ id: 'remote.back', label: '返回' }],
+    behaviors: {
+      'remote.back': { click: [createBehavior({ type: 'key', key: 'Backspace' })], doubleClick: [], longPress: [] },
+      'tile.mxvwa7p1hxri2': { click: [createBehavior({ type: 'key', key: 'Enter' })], doubleClick: [], longPress: [] },
+      'tile.empty': { click: [], doubleClick: [], longPress: [] },
+    },
+    platform: 'macos',
+    onCancel() {},
+    onSave() {},
+  })) })
+  try {
+    const content = text(view.toJSON())
+    assert.ok(content.includes('2个已配按键'))
+    assert.ok(content.includes('2个行为步骤'))
+    assert.ok(content.includes('返回：Backspace'))
+    assert.ok(content.includes('tile.mxvwa7p1hxri2：Enter'))
+    assert.ok(!content.includes('tile.empty'))
+  } finally { await act(async () => view.unmount()) }
+})

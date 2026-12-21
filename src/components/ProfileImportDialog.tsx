@@ -91,12 +91,14 @@ export function ProfileImportDialog({
       ])
   const behaviorRecord = behaviors as Record<string, TriggerBehaviors | undefined>
   const knownInputIds = new Set(inputEntries.map(([id]) => id))
-  const extraInputEntries = Object.entries(behaviorRecord)
-    .filter(
-      ([id, triggers]) =>
-        !knownInputIds.has(id) && triggers !== undefined && Object.values(triggers).some(list => list.length > 0),
-    )
-    .map(([id]) => [id, id] as const)
+  const extraInputEntries = customInputs
+    ? Object.entries(behaviorRecord)
+        .filter(
+          ([id, triggers]) =>
+            !knownInputIds.has(id) && triggers !== undefined && Object.values(triggers).some(list => list.length > 0),
+        )
+        .map(([id]) => [id, id] as const)
+    : []
   const inputs = [...inputEntries, ...extraInputEntries].map(([id, label]) => [id, label, behaviorRecord[id]] as const)
   const configured = inputs.filter(
     ([, , triggers]) => triggers !== undefined && Object.values(triggers).some(list => list.length > 0),
