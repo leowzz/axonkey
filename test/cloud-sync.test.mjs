@@ -1155,3 +1155,82 @@ test('RelayClient sessionEpoch blocks concurrent refresh from resurrecting a log
   assert.equal(client.session, null)
   assert.equal(saved, null)
 })
+
+test('cloud restore accepts axonkeyMobile dynamic tile inputs across custom pages and rejects invalid keys', () => {
+  stored.clear()
+  const backup = initialBackup(createEmptyBehaviorMap())
+  const mobileInstance = {
+    id: 'mobile-1',
+    kind: 'axonkeyMobile',
+    name: 'Axonkey Mobile',
+    binding: null,
+    enabled: true,
+    activeProfileId: 'p1',
+    profiles: [
+      {
+        id: 'p1',
+        name: '通用遥控与语音输入',
+        behaviors: {
+          'tile.mxvwi1e5txsw7': { click: [], doubleClick: [], longPress: [] },
+          'tile.mxvwa7p1hxri2': {
+            click: [createBehavior({ type: 'key', key: 'Enter', id: 'tile-enter' })],
+            doubleClick: [],
+            longPress: [],
+          },
+          'remote.back': {
+            click: [createBehavior({ type: 'key', key: 'Backspace', id: 'back-click' })],
+            doubleClick: [],
+            longPress: [],
+          },
+          'mobile.voice': {
+            click: [createBehavior({ type: 'shortcut', keys: ['Ctrl', 'Shift', 'D'], id: 'voice-shortcut' })],
+            doubleClick: [],
+            longPress: [],
+          },
+        },
+      },
+    ],
+  }
+  const snap = createCloudSnapshot(backup, [mobileInstance])
+  const cloud = {
+    models: [{ id: 'model-mobile', code: 'axonkeyMobile' }],
+    documents: [
+      {
+        ...remote(),
+        id: 'doc-mobile',
+        model_id: 'model-mobile',
+        config: {
+          ...snap.documents[0].config,
+          profiles: snap.documents[0].config.profiles.map(p => ({ ...p, app_version: '1.10.16' })),
+        },
+      },
+    ],
+    settings: null,
+  }
+
+  const restored = prepareCloudRestore(cloud, backup, [], {
+    devices: [{ documentId: 'doc-mobile', profileIds: ['p1'], targetId: 'new:mobile-restored' }],
+    settings: false,
+    savedBehaviors: false,
+  })
+  assert.equal(restored.instances.length, 1)
+  assert.equal(restored.instances[0].kind, 'axonkeyMobile')
+  assert.equal(restored.instances[0].profiles[0].behaviors['tile.mxvwa7p1hxri2'].click[0].key, 'Enter')
+  assert.deepEqual(restored.instances[0].profiles[0].behaviors['mobile.voice'].click[0].keys, ['Ctrl', 'Shift', 'D'])
+
+  const invalidCloud = structuredClone(cloud)
+  invalidCloud.documents[0].config.profiles[0].behaviors['bad key with spaces'] = {
+    click: [],
+    doubleClick: [],
+    longPress: [],
+  }
+  assert.throws(
+    () =>
+      prepareCloudRestore(invalidCloud, backup, [], {
+        devices: [{ documentId: 'doc-mobile', profileIds: ['p1'], targetId: 'new:mobile-invalid' }],
+        settings: false,
+        savedBehaviors: false,
+      }),
+    /云端设备配置包含不支持或不完整的数据/,
+  )
+})

@@ -8,7 +8,12 @@ import {
 import type { Behavior, HighRiskBehaviorType, TriggerBehaviors } from '../behaviorModel.ts'
 import { parseDataBackupDocument } from '../dataBackup.ts'
 import type { BackupDocument, ParsedBackup } from '../dataBackup.ts'
-import { defaultDeviceDisplaySettings, getSupportPackages } from '../devices/integration/model.ts'
+import {
+  defaultDeviceDisplaySettings,
+  getSupportPackages,
+  isValidDynamicInputId,
+  supportsDynamicInputs,
+} from '../devices/integration/model.ts'
 import type { DeviceDisplaySettings, DeviceInstance, ProfileDisplayConfig } from '../devices/integration/model.ts'
 import { profileContent, profileMetadataKey, readProfileMetadata } from './cloudMetadata.ts'
 import type { ProfileMetadata, RestoreSource } from './cloudMetadata.ts'
@@ -372,7 +377,7 @@ export function prepareCloudRestore(
             .filter(key => key.startsWith('mouse.'))
             .map(key => key.slice(6))
         : support!.inputs.map(input => input.id)
-    const config = parseInstanceConfig(document.config, inputs)
+    const config = parseInstanceConfig(document.config, inputs, supportsDynamicInputs(kind!))
     let target: DeviceInstance | undefined
     if (!legacyKind) {
       if (!support) throw new Error('系统鼠标只能恢复到本机鼠标映射')
@@ -537,7 +542,7 @@ export function prepareCloudRestore(
   return { backup: parsedBackup, instances: restoredInstances, metadata, imported, highRiskBehaviors }
 }
 
-function parseInstanceConfig(value: Record<string, unknown>, inputs: string[]) {
+function parseInstanceConfig(value: Record<string, unknown>, inputs: string[], allowDynamicInputs = false) {
   const fail = (): never => {
     throw new Error('云端设备配置包含不支持或不完整的数据')
   }
@@ -619,7 +624,12 @@ function parseInstanceConfig(value: Record<string, unknown>, inputs: string[]) {
     }
     profileIds.add(profile.id)
     for (const [input, triggers] of Object.entries(profile.behaviors)) {
-      if (!inputs.includes(input) || !triggers || typeof triggers !== 'object' || Object.keys(triggers).length !== 3)
+      if (
+        (!inputs.includes(input) && !(allowDynamicInputs && isValidDynamicInputId(input))) ||
+        !triggers ||
+        typeof triggers !== 'object' ||
+        Object.keys(triggers).length !== 3
+      )
         return fail()
       const ids = new Set<string>()
       for (const trigger of triggerTypes) {
