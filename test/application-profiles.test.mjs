@@ -3,10 +3,8 @@ import assert from 'node:assert/strict'
 import { activeApplicationProfile, selectInstanceProfile, setApplicationProfile } from '../src/devices/integration/applicationProfiles.ts'
 import { addMouseApplicationForEditing, bindMouseApplication, deleteMouseProfile } from '../src/mouseProfiles.ts'
 import { addApplicationForEditing, addInstanceProfile, deleteInstanceProfile } from '../src/devices/integration/instanceProfiles.ts'
-import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import vm from 'node:vm'
-import ts from 'typescript'
+import { compileTsx } from './helpers/compileTsx.mjs'
 import React from 'react'
 import Renderer, { act } from 'react-test-renderer'
 
@@ -125,21 +123,7 @@ test('adding a mouse app defaults to the global profile without creating extra p
 })
 
 function compile(path, imports = {}, globals = {}) {
-  const require = createRequire(import.meta.url)
-  const module = { exports: {} }
-  const source = ts.transpileModule(readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX } }).outputText
-  vm.runInNewContext(source, {
-    module, exports: module.exports, document: { body: {}, activeElement: null, addEventListener() {}, removeEventListener() {} },
-    HTMLElement: class {}, ...globals,
-    require: name => {
-      if (name in imports) return imports[name]
-      if (name === './DeviceInfoPanel') return compile('src/devices/integration/DeviceInfoPanel.tsx', imports, globals)
-      if (name === './useVoiceAmplitude') return compile('src/devices/integration/useVoiceAmplitude.ts', imports, globals)
-      if (name === './useInstanceMappingState') return compile('src/devices/integration/useInstanceMappingState.ts', imports, globals)
-      return name.endsWith('.css') ? {} : require(name)
-    },
-  })
-  return module.exports
+  return compileTsx(path, imports, globals)
 }
 
 test('adding an app defaults to the global profile without creating extra profiles, and manual creation switches it to the new profile', () => {

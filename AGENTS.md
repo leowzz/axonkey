@@ -30,6 +30,7 @@ ADR 流程只适用于大型结构性重构或实质功能变更，例如重划�
 - 注释只写不明显的约束和反直觉的行为，不给显而易见的代码写注释。
 - 自动生成的文件不要手改，改源头后重新生成。
 - 测试测真实实现，不要把业务逻辑抄一份进测试。尽量少用 mock。
+- 改动 `src/`、`test/`、`scripts/` 或前端配置时，提交前必须运行 `npm run typecheck && npm run test:release`（约 20 秒）；改动 `src-tauri/` 时运行对应的 `cargo test`。
 - 按仓库现有的流程走，不要引入仓库没在用的工具或流程。
 - 涉及UI, Avoid unnecessary secondary labels and descriptions. Let the layout do the explaining.
 - 删掉重复解释布局的文案，但保留必要的表单标签和控件名称。比如搜索框旁边已有「搜索」按钮，视觉上可以省掉重复标签，代码里的可访问名称却不能一起删。界面清爽和读屏能用不冲突。

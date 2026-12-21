@@ -13,6 +13,7 @@ import {
 } from './version.mjs'
 
 const repositoryRoot = dirname(dirname(fileURLToPath(import.meta.url)))
+const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm'
 const requestedTag = (process.argv[2] ?? '').trim()
 const requestedRc = process.argv[3] ?? process.env.RC ?? ''
 const envFile = process.env.ENV_FILE || '.env'
@@ -44,6 +45,12 @@ function ensureTagIsAvailable(tag) {
     allowFailure: true,
   })
   if (result.status === 0) throw new Error(`Git tag ${tag} already exists`)
+}
+
+function ensureReleaseChecksPass() {
+  console.log('Running release preflight checks (typecheck + test:release)...')
+  run(npmCmd, ['run', 'typecheck'])
+  run(npmCmd, ['run', 'test:release'])
 }
 
 function createReleaseCommit(version) {
@@ -80,6 +87,7 @@ function main() {
   }
 
   ensureTagIsAvailable(tag)
+  ensureReleaseChecksPass()
   console.log(`Preparing Axonkey ${currentTag} -> ${tag}`)
 
   updateVersions(version, envFile)

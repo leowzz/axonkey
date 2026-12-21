@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import vm from 'node:vm'
-import ts from 'typescript'
 import React from 'react'
 import Renderer, { act } from 'react-test-renderer'
+import { compileTsx } from './helpers/compileTsx.mjs'
 import {
   createBehavior,
   createEmptyBehaviorMap,
@@ -18,45 +16,15 @@ import { buildRailOverviewItems } from '../src/devices/integration/railOverview.
 const require = createRequire(import.meta.url)
 
 function compile(file, stubs = {}, globals = {}) {
-  const code = ts.transpileModule(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'), {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-      jsx: ts.JsxEmit.ReactJSX,
-    },
-    fileName: file,
-  }).outputText
-  const module = { exports: {} }
-  const localRequire = id => {
-    if (id in stubs) return stubs[id]
-    if (id === './DeviceInfoPanel') return compile('src/devices/integration/DeviceInfoPanel.tsx', stubs, globals)
-    if (id === './useVoiceAmplitude') return compile('src/devices/integration/useVoiceAmplitude.ts', stubs, globals)
-    if (id === './useInstanceMappingState') return compile('src/devices/integration/useInstanceMappingState.ts', stubs, globals)
-    if (id === '../../components/AppErrorBoundary') return compile('src/components/AppErrorBoundary.tsx', stubs, globals)
-    if (id === '../runtimeLogging') return { logError() {}, logWarn() {}, logInfo() {} }
-    if (id === 'react') return React
-    if (id === 'react/jsx-runtime') return require('react/jsx-runtime')
-    if (id === 'lucide-react') return require('lucide-react')
-    throw new Error(`Unexpected import ${id} in ${file}`)
-  }
-  vm.runInNewContext(
-    code,
+  return compileTsx(
+    file,
     {
-      module,
-      exports: module.exports,
-      require: localRequire,
-      console,
-      crypto: globalThis.crypto,
-      structuredClone: globalThis.structuredClone,
-      setTimeout,
-      clearTimeout,
-      setInterval,
-      clearInterval,
-      ...globals,
+      '../runtimeLogging': { logError() {}, logWarn() {}, logInfo() {} },
+      react: React,
+      ...stubs,
     },
-    { filename: file },
+    globals,
   )
-  return module.exports
 }
 
 const textOf = node =>

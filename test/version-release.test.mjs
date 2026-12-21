@@ -44,7 +44,10 @@ function seedRepository(t) {
   writeFileSync(join(root, '.env'), 'version=0.1.5\n')
   writeFileSync(join(root, '.env.example'), 'version=0.1.5\n')
   writeFileSync(join(root, '.gitignore'), '.env\n')
-  writeFileSync(join(root, 'package.json'), `${JSON.stringify({ name: 'axonkey-ui', version: '0.1.5' }, null, 2)}\n`)
+  writeFileSync(
+    join(root, 'package.json'),
+    `${JSON.stringify({ name: 'axonkey-ui', version: '0.1.5', scripts: { typecheck: 'node -e ""', 'test:release': 'node -e ""' } }, null, 2)}\n`,
+  )
   writeFileSync(join(root, 'package-lock.json'), `${JSON.stringify({
     name: 'axonkey-ui',
     version: '0.1.5',
@@ -436,3 +439,22 @@ for (const [version, rc] of [['0.2.30', '0'], ['0.2.30', '01'], ['0.2.30', '-1']
     assert.equal(git(root, 'tag', '--list').stdout.trim(), '')
   })
 }
+
+test('release aborts before mutating versions or tagging when preflight test:release fails', (t) => {
+  const root = seedRepository(t)
+  const pkgPath = join(root, 'package.json')
+  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
+  pkg.scripts['test:release'] = 'node -e "process.exit(1)"'
+  writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
+  git(root, 'add', 'package.json')
+  git(root, 'commit', '-qm', 'break release test')
+
+  const before = snapshotVersionFiles(root)
+  const head = git(root, 'rev-parse', 'HEAD').stdout.trim()
+  const result = runRelease(root, '0.1.6')
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /test:release/)
+  assert.deepEqual(snapshotVersionFiles(root), before)
+  assert.equal(git(root, 'rev-parse', 'HEAD').stdout.trim(), head)
+  assert.equal(git(root, 'tag', '--list').stdout.trim(), '')
+})

@@ -1,0 +1,37 @@
+#!/usr/bin/env sh
+
+zero_oid="0000000000000000000000000000000000000000"
+needs_frontend_check=0
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "$local_ref" ] && continue
+  [ "$local_sha" = "$zero_oid" ] && continue
+
+  case "$remote_ref" in
+    refs/tags/v*)
+      needs_frontend_check=1
+      break
+      ;;
+  esac
+
+  if [ "$remote_sha" = "$zero_oid" ]; then
+    if git rev-parse --quiet --verify origin/main >/dev/null 2>&1; then
+      changed_files=$(git diff --name-only "origin/main...$local_sha")
+    else
+      needs_frontend_check=1
+      break
+    fi
+  else
+    changed_files=$(git diff --name-only "$remote_sha..$local_sha")
+  fi
+
+  if printf '%s\n' "$changed_files" | grep -Eq '^(src/|test/|scripts/|package\.json$|package-lock\.json$|tsconfig)'; then
+    needs_frontend_check=1
+    break
+  fi
+done
+
+if [ "$needs_frontend_check" -eq 1 ]; then
+  echo "[pre-push] Running frontend typecheck and release test suite..."
+  npm run typecheck && npm run test:release
+fi
