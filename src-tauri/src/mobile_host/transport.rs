@@ -444,6 +444,7 @@ async fn handle_connection<B: MobileInputBackend + 'static>(
                     protocol_api,
                     min_required_host_api,
                     min_recommended_host_version,
+                    rear_flip_enabled,
                 } => {
                     let hs = ClientVersionHandshake {
                         client_version,
@@ -454,11 +455,12 @@ async fn handle_connection<B: MobileInputBackend + 'static>(
                     let result = coordinator
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .claim_control_with_handshake(
+                        .claim_control_with_capabilities(
                             &peer_id,
                             &peer_token,
                             &device_name,
                             &hs,
+                            rear_flip_enabled,
                             out_tx.clone(),
                             now,
                         );

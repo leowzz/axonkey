@@ -344,6 +344,7 @@ export function buildDeckSnapshotFromLayout(
     voiceBindingSummary: behaviors
       ? summarizeVoiceBinding(behaviors[VOICE_KEY_ID])
       : (fallback?.voiceBindingSummary ?? null),
+    ...(fallback?.rearFlipEnabled ? { rearFlipEnabled: true } : {}),
     pages,
   }
 }

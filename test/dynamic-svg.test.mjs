@@ -661,3 +661,39 @@ test('cached mobile deck hydrates dynamic support package synchronously before a
     else globalThis.window = prevWindow
   }
 })
+
+test('mobile.flip special key only appears when snapshot.rearFlipEnabled is true', () => {
+  const baseSnap = makeBaseSnapshot(
+    [
+      {
+        id: 'main',
+        name: '快捷面板',
+        layout: 'grid',
+        columns: 2,
+        tiles: [makeTile('tile.ok', '确认')],
+      },
+    ],
+    'main',
+  )
+
+  const pkgDisabled = buildDynamicMobileSupportPackage(baseSnap, 'main')
+  assert.deepEqual(
+    pkgDisabled.inputs.map(i => i.id),
+    ['tile.ok', 'mobile.voice'],
+    'mobile.flip must be hidden when rearFlipEnabled is false/absent',
+  )
+
+  const flipSnap = { ...baseSnap, rearFlipEnabled: true }
+  const svgText = synthesizeMobileDescriptorSvg(flipSnap, 'main')
+  assert.ok(svgText.includes('id="key-flip"'), 'SVG must render #key-flip when rearFlipEnabled is true')
+  assert.ok(svgText.includes('data-ak-key="mobile.flip"'), 'SVG must tag mobile.flip key')
+
+  const pkgEnabled = buildDynamicMobileSupportPackage(flipSnap, 'main')
+  assert.deepEqual(
+    pkgEnabled.inputs.map(i => i.id),
+    ['tile.ok', 'mobile.voice', 'mobile.flip'],
+  )
+  const flipInput = pkgEnabled.inputs.find(i => i.id === 'mobile.flip')
+  assert.equal(flipInput?.label, '翻转')
+  assert.equal(flipInput?.icon, 'flip')
+})

@@ -276,6 +276,7 @@ export function InstanceWorkspace({
       icon: 'center',
     }
   const sonyMicSelected = instance.kind === 'rmfTx800c' && selectedInput.id === 'rmf-tx800c.voice'
+  const mobileFlipSelected = instance.kind === 'axonkeyMobile' && selectedInput.id === 'mobile.flip'
   const status = controller.snapshot.runtime[instance.id]
   const recording = native && !!status?.recording
   const boundDevice = instance.binding
@@ -944,6 +945,8 @@ export function InstanceWorkspace({
                           <h2>{selectedInput.label}</h2>
                           {sonyMicSelected ? (
                             <span className="key-picker-voice-guidance">此键只报告点按，语音快捷键请配在「单击」</span>
+                          ) : mobileFlipSelected ? (
+                            <span className="key-picker-voice-guidance">手机倒扣切背屏时自动触发「单击」动作</span>
                           ) : (
                             selectedInput.icon === 'mic' && (
                               <span

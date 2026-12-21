@@ -13,6 +13,7 @@ const MAX_PAGES: usize = 8;
 const MAX_TILES_PER_PAGE: usize = 32;
 const MAX_ZONES_PER_PAGE: usize = 6;
 pub const VOICE_KEY_ID: &str = "mobile.voice";
+pub const FLIP_KEY_ID: &str = "mobile.flip";
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -135,6 +136,25 @@ impl DeckStore {
 
     pub fn snapshot(&self) -> DeckSnapshot {
         self.snapshot.clone()
+    }
+
+    pub fn set_rear_flip_enabled(
+        &mut self,
+        enabled: bool,
+    ) -> Result<Option<(u64, DeckSnapshot)>, String> {
+        if self.snapshot.rear_flip_enabled == enabled {
+            return Ok(None);
+        }
+        let prev = self.snapshot.rear_flip_enabled;
+        let prev_rev = self.revision;
+        self.snapshot.rear_flip_enabled = enabled;
+        self.revision += 1;
+        if let Err(err) = self.save() {
+            self.snapshot.rear_flip_enabled = prev;
+            self.revision = prev_rev;
+            return Err(err);
+        }
+        Ok(Some((self.revision, self.snapshot.clone())))
     }
 
     pub fn current_layout(&self) -> MobileDeckLayout {
@@ -420,7 +440,10 @@ impl DeckStore {
         preset: StarterPresetId,
         voice_preset: Option<VoicePresetKind>,
     ) -> Result<(u64, DeckSnapshot, HashMap<String, TileActionBindings>), String> {
-        let (active_page_id, pages, bindings) = build_starter_preset(preset, voice_preset);
+        let (active_page_id, pages, mut bindings) = build_starter_preset(preset, voice_preset);
+        if let Some(existing_flip) = self.bindings.get(FLIP_KEY_ID).filter(|b| !b.is_empty()) {
+            bindings.insert(FLIP_KEY_ID.into(), existing_flip.clone());
+        }
         let prev_rev = self.revision;
         let prev_snap = self.snapshot.clone();
         let prev_bindings = std::mem::replace(&mut self.bindings, bindings.clone());
@@ -1815,6 +1838,7 @@ fn default_mobile_deck() -> (DeckSnapshot, HashMap<String, TileActionBindings>) 
         double_click_window_ms: 300,
         long_press_window_ms: 600,
         voice_binding_summary: None,
+        rear_flip_enabled: false,
         pages: vec![
             MobileDeckPage {
                 id: "classic-remote".into(),

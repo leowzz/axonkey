@@ -53,6 +53,7 @@ export interface DeckSnapshot {
   doubleClickWindowMs: number
   longPressWindowMs: number
   voiceBindingSummary?: string | null
+  rearFlipEnabled?: boolean
   pages: MobileDeckPage[]
 }
 
@@ -71,6 +72,7 @@ export interface PackedBentoGrid {
 }
 
 const VOICE_KEY_ID = 'mobile.voice'
+const FLIP_KEY_ID = 'mobile.flip'
 
 const CLASSIC_TOP_IDS = ['remote.esc', 'remote.menu', 'remote.home'] as const
 const CLASSIC_RING_SLOTS = [
@@ -202,7 +204,9 @@ export function mapMobileIconToRemoteIcon(mobileIcon: string | undefined, tileId
 }
 
 export function normalizePageZones(page: MobileDeckPage): MobileDeckZone[] {
-  const validTileIds = page.tiles.map(t => t.id.trim()).filter(id => Boolean(id) && id !== VOICE_KEY_ID)
+  const validTileIds = page.tiles
+    .map(t => t.id.trim())
+    .filter(id => Boolean(id) && id !== VOICE_KEY_ID && id !== FLIP_KEY_ID)
   const tileIdSet = new Set(validTileIds)
   const defaultCols = clampColumns(page.columns)
 
@@ -554,13 +558,13 @@ export function synthesizeMobileDescriptorSvg(snapshot: DeckSnapshot, targetPage
   const tileById = new Map<string, MobileTile>()
   for (const tile of selectedPage.tiles) {
     const id = tile.id?.trim()
-    if (id && id !== VOICE_KEY_ID && !tileById.has(id)) {
+    if (id && id !== VOICE_KEY_ID && id !== FLIP_KEY_ID && !tileById.has(id)) {
       tileById.set(id, tile)
     }
   }
 
-  const usedDomIds = new Set<string>(['key-voice', 'axonkey-mobile-title', 'axonkey-mobile-desc'])
-  const renderedInputIds = new Set<string>([VOICE_KEY_ID])
+  const usedDomIds = new Set<string>(['key-voice', 'key-flip', 'axonkey-mobile-title', 'axonkey-mobile-desc'])
+  const renderedInputIds = new Set<string>([VOICE_KEY_ID, FLIP_KEY_ID])
   const inputRecords: SynthesizedInputRecord[] = []
   const bodyFragments: string[] = []
 
@@ -941,6 +945,41 @@ export function synthesizeMobileDescriptorSvg(snapshot: DeckSnapshot, targetPage
     const voiceH = 50
     appendVoiceKey(voiceY, voiceH)
     contentBottomY = voiceY + voiceH
+  }
+
+  // Optional Rear Flip Trigger Key (mobile.flip) when mobile has Root + flip-to-rear enabled
+  if (snapshot.rearFlipEnabled) {
+    const flipY = contentBottomY + 10
+    const flipH = 44
+    const flipRx = 14
+    const flipCx = contentX + contentWidth / 2
+    const flipCy = flipY + flipH / 2
+    const iconY = flipCy - 8
+
+    bodyFragments.push(
+      `  <g id="key-flip" data-ak-key="${FLIP_KEY_ID}" data-ak-role="input">`,
+      `    <rect x="${contentX}" y="${fmt(flipY)}" width="${contentWidth}" height="${flipH}" rx="${flipRx}" fill="${KEYCAP_ELEVATED_FILL}" stroke="${KEYCAP_ELEVATED_STROKE}" stroke-width="1.3" />`,
+      `    <g transform="translate(124 ${fmt(iconY)})" stroke="${INK_PRIMARY}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">`,
+      `      <path d="M13.5 6.5A5.8 5.8 0 0 0 3.2 4.3L1.5 6" />`,
+      `      <path d="M1.5 2.5V6H5" />`,
+      `      <path d="M2.5 9.5A5.8 5.8 0 0 0 12.8 11.7L14.5 10" />`,
+      `      <path d="M14.5 13.5V10H11" />`,
+      `    </g>`,
+      `    <text x="164" y="${fmt(flipCy + 4.5)}" fill="${INK_PRIMARY}" font-size="12.5" font-weight="600" text-anchor="middle">翻转</text>`,
+      `  </g>`,
+    )
+
+    inputRecords.push({
+      id: FLIP_KEY_ID,
+      domId: 'key-flip',
+      label: '翻转',
+      short: '翻转',
+      icon: 'flip',
+      anchorX: flipCx,
+      anchorY: flipCy,
+      regionPath: roundedRectPath(contentX, flipY, contentWidth, flipH, flipRx),
+    })
+    contentBottomY = flipY + flipH
   }
 
   const homePillY = contentBottomY + 12
