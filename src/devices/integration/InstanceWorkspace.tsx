@@ -39,8 +39,6 @@ import { reportTencentEvent } from '../../telemetry'
 import { useForegroundApplications } from '../../useForegroundApplications'
 import { getPresetsForDevice, pickDefaultPreset } from '../bundledPresets.ts'
 import { KivoScreenEditor } from '../kivo-k18-lite/KivoScreenEditor'
-import { extractMobileDeckLayout } from '../axonkey-mobile/deckLayout'
-import { loadCachedMobileDeck } from '../axonkey-mobile/presetSync'
 import { MobileAppDownloadCard } from '../axonkey-mobile/MobileAppDownloadCard'
 import { DeviceSettingsDrawer } from '../shared/DeviceSettingsDrawer'
 import { DeviceWorkspaceHeader } from '../shared/DeviceWorkspaceHeader'
@@ -58,6 +56,7 @@ import {
   createInstanceProfileExport,
   instanceProfileExportFilename,
   parseInstanceProfileImport,
+  resolveCachedMobileDeckLayout,
   resolveImportPreviewInputs,
   type ImportedInstanceProfile,
 } from './instanceProfileTransfer'
@@ -406,12 +405,7 @@ export function InstanceWorkspace({
   const handleExportProfile = async () => {
     try {
       const fallbackMobileDeck =
-        instance.kind === 'axonkeyMobile' && !profile.mobileDeck
-          ? (() => {
-              const cached = loadCachedMobileDeck()?.snapshot
-              return cached ? extractMobileDeckLayout(cached) : undefined
-            })()
-          : undefined
+        instance.kind === 'axonkeyMobile' && !profile.mobileDeck ? resolveCachedMobileDeckLayout() : undefined
       const serialized = JSON.stringify(
         createInstanceProfileExport(
           instance,

@@ -258,6 +258,19 @@ export function parseInstanceProfileImport(
 
 const cachedMobileDeckStorageKey = 'axonkey.mobile.cachedDeck.v1'
 
+export function resolveCachedMobileDeckLayout(): MobileDeckLayout | undefined {
+  if (typeof window === 'undefined' || !('localStorage' in window)) return undefined
+  try {
+    const raw = window.localStorage.getItem(cachedMobileDeckStorageKey)
+    if (!raw) return undefined
+    const parsed = JSON.parse(raw) as { snapshot?: unknown } | null
+    if (!parsed?.snapshot) return undefined
+    return parseMobileDeckLayout(parsed.snapshot)
+  } catch {
+    return undefined
+  }
+}
+
 export function resolveImportPreviewInputs(
   kind: DeviceKind,
   inputs: readonly { id: string; label: string }[],
