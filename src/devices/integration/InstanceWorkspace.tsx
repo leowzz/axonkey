@@ -195,7 +195,12 @@ export function InstanceWorkspace({
   const singleLaneWorkspace = usesSingleLaneWorkspace(instance.kind)
   const voice = pkg.remoteView?.voice
   const voiceModes = voice?.triggerModes ?? []
-  const supportsVoiceDoubleHold = platform === 'windows' && voice?.transport === 'gatt' && !voiceModes.includes('click')
+  const effectiveRecordingMode = instance.cmiotA15RecordingMode ?? defaultRecordingMode(instance.kind)
+  const supportsVoiceDoubleHold =
+    (platform === 'windows' || platform === 'macos') &&
+    Boolean(voice) &&
+    voice?.transport !== 'network' &&
+    (!voiceModes.includes('click') || (voiceModes.includes('hold') && effectiveRecordingMode === 'hold'))
   const analogInputs = useMemo(
     () => pkg.remoteView?.buttons.filter(button => button.kind === 'trigger') ?? [],
     [pkg.remoteView?.buttons],
@@ -1113,28 +1118,6 @@ export function InstanceWorkspace({
                       </div>
                     </div>
                   )}
-                  {supportsVoiceDoubleHold && (
-                    <div className="settings-form-row">
-                      <span className="settings-form-label">语音键：</span>
-                      <div className="settings-form-control">
-                        <label className="settings-checkbox">
-                          <input
-                            type="checkbox"
-                            checked={instance.voiceDoubleHold ?? false}
-                            onChange={event => {
-                              const voiceDoubleHold = event.target.checked
-                              update(item => ({ ...item, voiceDoubleHold }))
-                            }}
-                          />
-                          短按一次，再按住触发快捷键
-                        </label>
-                        <SettingsHelp id="voice-double-hold-help" label="语音键双击长按">
-                          在「单击」中只配一个按键或组合键，「双击」和「长按」留空。单独按住只开麦，快速双击不发键。第二次按住
-                          350 毫秒后按下快捷键，松手时释放。为避免被识别成点按，快捷键至少保持 600 毫秒。
-                        </SettingsHelp>
-                      </div>
-                    </div>
-                  )}
                   {voiceModes.includes('hold') &&
                     voiceModes.includes('click') &&
                     (platform === 'windows' || platform === 'macos') &&
@@ -1187,6 +1170,28 @@ export function InstanceWorkspace({
                         </span>
                       </label>
                     ))}
+                  {supportsVoiceDoubleHold && (
+                    <div className="settings-form-row">
+                      <span className="settings-form-label">语音键：</span>
+                      <div className="settings-form-control">
+                        <label className="settings-checkbox">
+                          <input
+                            type="checkbox"
+                            checked={instance.voiceDoubleHold ?? false}
+                            onChange={event => {
+                              const voiceDoubleHold = event.target.checked
+                              update(item => ({ ...item, voiceDoubleHold }))
+                            }}
+                          />
+                          短按一次，再按住触发快捷键
+                        </label>
+                        <SettingsHelp id="voice-double-hold-help" label="语音键双击长按">
+                          在「单击」中只配一个按键或组合键，「双击」和「长按」留空。单独按住只开麦，快速双击不发键。第二次按住
+                          350 毫秒后按下快捷键，松手时释放。为避免被识别成点按，快捷键至少保持 600 毫秒。
+                        </SettingsHelp>
+                      </div>
+                    </div>
+                  )}
                   <label className="settings-form-row">
                     <span className="settings-form-label">设备名称：</span>
                     <input

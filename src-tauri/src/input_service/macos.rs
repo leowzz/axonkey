@@ -1213,6 +1213,14 @@ struct ScheduledAction {
     behavior: NativeBehavior,
 }
 
+struct MacVoiceHoldPayload {
+    button: &'static str,
+    keys: Vec<MacKey>,
+    behaviors: Vec<NativeBehavior>,
+    sources: Vec<String>,
+    pressed: Option<PressedChord>,
+}
+
 #[derive(Default)]
 struct MacInputState {
     active_usages: HashSet<u16>,
@@ -1220,6 +1228,7 @@ struct MacInputState {
     quick_mode: super::quick_mode::QuickMode,
     epoch: Option<Instant>,
     scheduled_actions: Vec<ScheduledAction>,
+    voice_hold: super::remote_actions::VoiceDoubleHold<MacVoiceHoldPayload>,
 }
 
 impl MacInputState {
@@ -1473,6 +1482,18 @@ impl MacInputState {
             if let Some(source) = source_for_usage(usage) {
                 log::info!(target: "axonkey::input", "RC003 key: button={}, phase=up, usage=0x{usage:04X}, hardware_mapping={}", source.id, hardware_modifier_mappings_active && hardware_modifier_mapping_usages.contains(&usage));
                 emit_remote_key_event(shared, source.id, false);
+                if settings.voice_double_hold_key == Some(source.id) {
+                    match self.voice_hold.release(now) {
+                        super::remote_actions::VoiceRelease::Ignored => {}
+                        super::remote_actions::VoiceRelease::Consumed => continue,
+                        super::remote_actions::VoiceRelease::ReleaseNow(mut payload) => {
+                            if let Some(mut chord) = payload.pressed.take() {
+                                chord.release();
+                            }
+                            continue;
+                        }
+                    }
+                }
                 if settings.enabled {
                     match self.quick_mode.edge(source.id, false, now_ms) {
                         super::quick_mode::Intercept::PassThrough => {}
@@ -1556,6 +1577,18 @@ impl MacInputState {
         if let Some(action) = click_repeat {
             record_remote_trigger(shared, source.id, &triggers.click, &triggers.click_sources);
             execute_repeatable_click(action);
+        }
+        if settings.voice_double_hold_key == Some(source.id) {
+            if let Some(keys) = continuous_click_chord(triggers) {
+                self.voice_hold.press(now, || MacVoiceHoldPayload {
+                    button: source.id,
+                    keys,
+                    behaviors: triggers.click.clone(),
+                    sources: triggers.click_sources.clone(),
+                    pressed: None,
+                });
+                return;
+            }
         }
         let held_outputs = continuous_click_chord(triggers)
             .map(|keys| {
@@ -1690,6 +1723,20 @@ impl MacInputState {
             return;
         }
         let now = Instant::now();
+        let (voice_release, voice_activate) = self.voice_hold.tick(now);
+        if let Some(mut payload) = voice_release {
+            if let Some(mut chord) = payload.pressed.take() {
+                chord.release();
+            }
+        }
+        if let Some(payload) = voice_activate {
+            log::info!(target: "axonkey::input", "Mapped voice double-hold: button={}", payload.button);
+            for behavior in payload.behaviors.iter().filter(|behavior| behavior.enabled()) {
+                log_behavior(behavior);
+            }
+            record_remote_trigger(shared, payload.button, &payload.behaviors, &payload.sources);
+            payload.pressed = Some(PressedChord::press(&payload.keys));
+        }
         self.drain_scheduled_actions(shared, now);
         let now_ms = self.elapsed_ms(now);
         if let Some(execs) = self.quick_mode.tick(now_ms) {
@@ -1810,6 +1857,11 @@ impl MacInputState {
     fn cancel_gestures(&mut self) {
         self.quick_mode.reset();
         self.scheduled_actions.clear();
+        for mut payload in self.voice_hold.cancel() {
+            if let Some(mut chord) = payload.pressed.take() {
+                chord.release();
+            }
+        }
         for (button, state) in self.button_states.iter_mut() {
             if let Some(mut press) = state.pressed.take() {
                 log::info!(target: "axonkey::input", "Mapped forced release: button={button}, held_ms={}, held_outputs={}, passthrough={}", press.started_at.elapsed().as_millis(), press.held_outputs.keys.len(), press.passthrough);
@@ -2226,6 +2278,7 @@ fn hardware_modifier_mappings(settings: &NativeSettings) -> Vec<HardwareModifier
         .iter()
         .filter(|source| {
             supports_hardware_modifier_remap(source)
+                && settings.voice_double_hold_key != Some(source.id)
                 && !key_used_in_reachable_quick_profile(settings, source.id)
         })
         .filter_map(|source| {
@@ -3882,5 +3935,21 @@ mod tests {
         }))
         .unwrap();
         assert!(hardware_modifier_mappings(&with_quick_override).is_empty());
+    }
+
+    #[test]
+    fn hardware_modifier_remapping_excludes_voice_key_when_voice_double_hold_is_enabled() {
+        let mut settings: NativeSettings = serde_json::from_value(serde_json::json!({
+            "enabled": true,
+            "behaviors": {
+                "voice": { "click": [{ "type": "key", "key": "RAlt" }] }
+            }
+        }))
+        .unwrap();
+        assert_eq!(hardware_modifier_mappings(&settings).len(), 1);
+        let before = settings.clone();
+        settings.voice_double_hold_key = Some("voice");
+        assert!(hardware_modifier_mappings(&settings).is_empty());
+        assert!(capture_configuration_changed(&before, &settings));
     }
 }

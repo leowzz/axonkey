@@ -9,25 +9,138 @@ use std::{
 
 const DOUBLE_CLICK: Duration = Duration::from_millis(350);
 const LONG_PRESS: Duration = Duration::from_millis(600);
-const VOICE_TAP: Duration = Duration::from_millis(450);
-const VOICE_GAP: Duration = Duration::from_millis(550);
-const VOICE_HOLD: Duration = Duration::from_millis(350);
-const MIN_VOICE_SHORTCUT: Duration = Duration::from_millis(600);
+pub(super) const VOICE_TAP: Duration = Duration::from_millis(450);
+pub(super) const VOICE_GAP: Duration = Duration::from_millis(550);
+pub(super) const VOICE_HOLD: Duration = Duration::from_millis(350);
+pub(super) const MIN_VOICE_SHORTCUT: Duration = Duration::from_millis(600);
 
 // The physical button still controls audio. Gate only the mapped keyboard chord.
 #[derive(Default)]
-enum VoiceHold<K> {
+enum VoiceHoldPhase<T> {
     #[default]
     Idle,
     First(Instant),
     Waiting(Instant),
     Second {
-        button: &'static str,
         started: Instant,
-        keys: Vec<K>,
-        sources: Vec<String>,
+        payload: Option<T>,
         active_since: Option<Instant>,
     },
+}
+
+pub(super) enum VoiceRelease<T> {
+    Ignored,
+    Consumed,
+    ReleaseNow(T),
+}
+
+pub(super) struct VoiceDoubleHold<T> {
+    phase: VoiceHoldPhase<T>,
+    pending_release: Option<(Instant, T)>,
+}
+
+impl<T> Default for VoiceDoubleHold<T> {
+    fn default() -> Self {
+        Self {
+            phase: VoiceHoldPhase::Idle,
+            pending_release: None,
+        }
+    }
+}
+
+impl<T> VoiceDoubleHold<T> {
+    pub(super) fn press(&mut self, now: Instant, make_payload: impl FnOnce() -> T) {
+        use VoiceHoldPhase::*;
+        self.phase = match std::mem::take(&mut self.phase) {
+            Waiting(end) if now.duration_since(end) <= VOICE_GAP => Second {
+                started: now,
+                payload: Some(make_payload()),
+                active_since: None,
+            },
+            Idle | Waiting(_) => First(now),
+            other => other,
+        };
+    }
+
+    pub(super) fn release(&mut self, now: Instant) -> VoiceRelease<T> {
+        use VoiceHoldPhase::*;
+        match std::mem::take(&mut self.phase) {
+            First(start) if now.duration_since(start) <= VOICE_TAP => {
+                self.phase = Waiting(now);
+                VoiceRelease::Consumed
+            }
+            Second {
+                active_since: Some(start),
+                payload: Some(payload),
+                ..
+            } => {
+                // An early release can otherwise be interpreted as tap-to-toggle.
+                let due = now.max(start + MIN_VOICE_SHORTCUT);
+                if due > now {
+                    match self.pending_release.replace((due, payload)) {
+                        Some((_, previous)) => VoiceRelease::ReleaseNow(previous),
+                        None => VoiceRelease::Consumed,
+                    }
+                } else {
+                    VoiceRelease::ReleaseNow(payload)
+                }
+            }
+            First(_) | Second { .. } => VoiceRelease::Consumed,
+            phase @ (Idle | Waiting(_)) => {
+                self.phase = phase;
+                VoiceRelease::Ignored
+            }
+        }
+    }
+
+    pub(super) fn tick(&mut self, now: Instant) -> (Option<T>, Option<&mut T>) {
+        let mut release = if self
+            .pending_release
+            .as_ref()
+            .is_some_and(|(due, _)| now >= *due)
+        {
+            self.pending_release.take().map(|(_, payload)| payload)
+        } else {
+            None
+        };
+        let activate = match &mut self.phase {
+            VoiceHoldPhase::Second {
+                started,
+                payload,
+                active_since,
+            } if active_since.is_none() && now.duration_since(*started) >= VOICE_HOLD => {
+                if release.is_none() {
+                    release = self.pending_release.take().map(|(_, payload)| payload);
+                }
+                *active_since = Some(now);
+                payload.as_mut()
+            }
+            _ => None,
+        };
+        (release, activate)
+    }
+
+    pub(super) fn cancel(&mut self) -> Vec<T> {
+        let mut released = Vec::new();
+        if let Some((_, payload)) = self.pending_release.take() {
+            released.push(payload);
+        }
+        if let VoiceHoldPhase::Second {
+            active_since: Some(_),
+            payload: Some(payload),
+            ..
+        } = std::mem::take(&mut self.phase)
+        {
+            released.push(payload);
+        }
+        released
+    }
+}
+
+struct VoiceActionPayload<K> {
+    button: &'static str,
+    keys: Vec<K>,
+    sources: Vec<String>,
 }
 
 struct Press<K> {
@@ -93,7 +206,7 @@ pub(super) struct RemoteActions<K = HidKey> {
     held_order: Vec<K>,
     releases: Vec<Output<K>>,
     buttons: HashMap<&'static str, Button<K>>,
-    voice_hold: VoiceHold<K>,
+    voice_hold: VoiceDoubleHold<VoiceActionPayload<K>>,
     scheduled: Vec<(Instant, Output<K>)>,
 }
 
@@ -400,7 +513,7 @@ impl<K: RemoteKey> RemoteActions<K> {
         );
         self.held.clear();
         self.buttons.clear();
-        self.voice_hold = VoiceHold::Idle;
+        let _ = self.voice_hold.cancel();
         self.scheduled.clear();
     }
 
@@ -471,20 +584,12 @@ impl<K: RemoteKey> RemoteActions<K> {
                 return;
             }
             if !held.is_empty() {
-                if settings.voice_double_hold_key == Some(button) && settings.enabled && custom {
-                    self.voice_hold = match self.voice_hold {
-                        VoiceHold::Waiting(end) if now.duration_since(end) <= VOICE_GAP => {
-                            VoiceHold::Second {
-                                button,
-                                started: now,
-                                keys: held,
-                                sources: triggers.click_sources.clone(),
-                                active_since: None,
-                            }
-                        }
-                        VoiceHold::Idle | VoiceHold::Waiting(_) => VoiceHold::First(now),
-                        _ => return,
-                    };
+                if settings.enabled && custom && settings.voice_double_hold_key == Some(button) {
+                    self.voice_hold.press(now, || VoiceActionPayload {
+                        button,
+                        keys: held,
+                        sources: triggers.click_sources.clone(),
+                    });
                     return;
                 }
                 if settings.enabled && custom {
@@ -597,44 +702,40 @@ impl<K: RemoteKey> RemoteActions<K> {
     }
 
     fn release_voice(&mut self, now: Instant) -> bool {
-        use VoiceHold::*;
-        match &self.voice_hold {
-            First(start) if now.duration_since(*start) <= VOICE_TAP => {
-                self.voice_hold = Waiting(now);
+        match self.voice_hold.release(now) {
+            VoiceRelease::Ignored => false,
+            VoiceRelease::Consumed => true,
+            VoiceRelease::ReleaseNow(payload) => {
+                self.scheduled.extend(
+                    payload
+                        .keys
+                        .iter()
+                        .rev()
+                        .map(|k| (now, Output::Key(*k, false))),
+                );
+                true
             }
-            Second {
-                active_since: Some(start),
-                keys,
-                ..
-            } => {
-                // An early release can otherwise be interpreted as tap-to-toggle.
-                let due = now.max(*start + MIN_VOICE_SHORTCUT);
-                self.scheduled
-                    .extend(keys.iter().rev().map(|k| (due, Output::Key(*k, false))));
-                self.voice_hold = Idle;
-            }
-            First(_) | Second { .. } => self.voice_hold = Idle,
-            _ => return false,
         }
-        true
     }
 
     pub fn tick(&mut self, now: Instant, mut emit: impl FnMut(Output<K>)) {
-        if let VoiceHold::Second {
-            button,
-            started,
-            keys,
-            sources,
-            active_since,
-        } = &mut self.voice_hold
-        {
-            if active_since.is_none() && now.duration_since(*started) >= VOICE_HOLD {
-                *active_since = Some(now);
-                self.scheduled
-                    .push((now, Output::LibraryTrigger(button, std::mem::take(sources))));
-                self.scheduled
-                    .extend(keys.iter().map(|k| (now, Output::Key(*k, true))));
-            }
+        let (release, activate) = self.voice_hold.tick(now);
+        if let Some(payload) = release {
+            self.scheduled.extend(
+                payload
+                    .keys
+                    .iter()
+                    .rev()
+                    .map(|k| (now, Output::Key(*k, false))),
+            );
+        }
+        if let Some(payload) = activate {
+            self.scheduled.push((
+                now,
+                Output::LibraryTrigger(payload.button, std::mem::take(&mut payload.sources)),
+            ));
+            self.scheduled
+                .extend(payload.keys.iter().map(|k| (now, Output::Key(*k, true))));
         }
         let now_ms = self.elapsed_ms(now);
         if let Some(executions) = self.quick_mode.tick(now_ms) {

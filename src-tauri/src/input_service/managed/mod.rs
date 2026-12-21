@@ -1669,6 +1669,9 @@ struct Reader {
     maps: HashMap<String, TriggerBehaviors>,
     quick_profiles: HashMap<String, super::QuickProfileConfig>,
     quick_mode: Arc<Mutex<super::quick_mode::QuickMode>>,
+    voice_double_hold_key: Option<&'static str>,
+    voice_hold: super::remote_actions::VoiceDoubleHold<(String, TriggerBehaviors)>,
+    voice_hold_epoch: Instant,
     local_pressed: HashSet<String>,
     actions: SyncSender<(Arc<ReaderConfig>, Vec<gesture::Execution>)>,
     reports: u64,
@@ -1712,26 +1715,32 @@ impl Reader {
             InputReader::Hid(_) => {
                 if self.maps != settings.behaviors
                     || self.quick_profiles != settings.quick_profiles
+                    || self.voice_double_hold_key != settings.voice_double_hold_key
                     || profile_changed
                 {
                     self.gestures = Gestures::default();
+                    self.cancel_voice_hold();
                     self.holds.release_instance(&instance.id);
                     lock_or_recover(&self.quick_mode).reset();
                     self.maps = settings.behaviors;
                     self.quick_profiles = settings.quick_profiles;
+                    self.voice_double_hold_key = settings.voice_double_hold_key;
                 }
             }
             #[cfg(test)]
             InputReader::Test => {
                 if self.maps != settings.behaviors
                     || self.quick_profiles != settings.quick_profiles
+                    || self.voice_double_hold_key != settings.voice_double_hold_key
                     || profile_changed
                 {
                     self.gestures = Gestures::default();
+                    self.cancel_voice_hold();
                     self.holds.release_instance(&instance.id);
                     lock_or_recover(&self.quick_mode).reset();
                     self.maps = settings.behaviors;
                     self.quick_profiles = settings.quick_profiles;
+                    self.voice_double_hold_key = settings.voice_double_hold_key;
                 }
             }
         }
@@ -1751,6 +1760,32 @@ impl Reader {
         true
     }
 
+    fn voice_hold_time(&self, now: u64) -> Instant {
+        self.voice_hold_epoch + Duration::from_millis(now)
+    }
+
+    fn cancel_voice_hold(&mut self) {
+        for (key, mapping) in self.voice_hold.cancel() {
+            let _ = self
+                .holds
+                .try_edge(&self.config.instance.id, &key, false, &mapping);
+        }
+    }
+
+    fn tick_voice_hold(&mut self, now: u64) {
+        let (release, activate) = self.voice_hold.tick(self.voice_hold_time(now));
+        if let Some((key, mapping)) = release {
+            let _ = self
+                .holds
+                .try_edge(&self.config.instance.id, &key, false, &mapping);
+        }
+        if let Some((key, mapping)) = activate {
+            let _ = self
+                .holds
+                .try_edge(&self.config.instance.id, key, true, mapping);
+        }
+    }
+
     fn handle_local_edge(
         &mut self,
         key: &str,
@@ -1762,6 +1797,21 @@ impl Reader {
             self.local_pressed.insert(key.to_owned());
         } else {
             self.local_pressed.remove(key);
+            if self.voice_double_hold_key == Some(key) {
+                match self.voice_hold.release(self.voice_hold_time(now)) {
+                    super::remote_actions::VoiceRelease::Ignored => {}
+                    super::remote_actions::VoiceRelease::Consumed => return,
+                    super::remote_actions::VoiceRelease::ReleaseNow((held_key, mapping)) => {
+                        let _ = self.holds.try_edge(
+                            &self.config.instance.id,
+                            &held_key,
+                            false,
+                            &mapping,
+                        );
+                        return;
+                    }
+                }
+            }
         }
         let intercept = lock_or_recover(&self.quick_mode).edge(key, down, now);
         match intercept {
@@ -1788,6 +1838,14 @@ impl Reader {
         }
         let empty_mapping = TriggerBehaviors::default();
         let mapping = self.maps.get(key).unwrap_or(&empty_mapping);
+        if down
+            && self.voice_double_hold_key == Some(key)
+            && hold::hold_behavior(mapping).is_some()
+        {
+            self.voice_hold
+                .press(self.voice_hold_time(now), || (key.to_owned(), mapping.clone()));
+            return;
+        }
         match self
             .holds
             .try_edge(&self.config.instance.id, key, down, mapping)
@@ -2008,27 +2066,46 @@ fn instance_quick_profiles(instance: &Instance) -> HashMap<String, super::QuickP
     out
 }
 
-fn input_settings(instance: &Instance) -> NativeSettings {
-    let voice_double_hold_key = if cfg!(windows) && instance.voice_double_hold == Some(true) {
-        crate::devices::descriptor_registry::descriptor_for_kind(&instance.kind)
-            .and_then(|descriptor| descriptor.voices.first())
-            .filter(|voice| {
-                voice.attributes.get("transport").map(String::as_str) == Some("gatt")
-                    && !voice
-                        .attributes
-                        .get("trigger-modes")
-                        .is_some_and(|modes| modes.split_whitespace().any(|mode| mode == "click"))
-            })
-            .and_then(|_| crate::devices::descriptor_registry::voice_key(&instance.kind))
+fn supports_voice_double_hold(instance: &Instance) -> bool {
+    if !cfg!(any(windows, target_os = "macos")) {
+        return false;
+    }
+    let Some(voice) = crate::devices::descriptor_registry::descriptor_for_kind(&instance.kind)
+        .and_then(|descriptor| descriptor.voices.first())
+    else {
+        return false;
+    };
+    if voice.attributes.get("transport").map(String::as_str) == Some("network") {
+        return false;
+    }
+    let modes = voice
+        .attributes
+        .get("trigger-modes")
+        .map(String::as_str)
+        .unwrap_or("");
+    let has_click = modes.split_whitespace().any(|mode| mode == "click");
+    let has_hold = modes.split_whitespace().any(|mode| mode == "hold");
+    !has_click
+        || (has_hold
+            && instance.cmiot_a15_recording_mode
+                == crate::devices::cmiot_a15::recording::RecordingMode::Hold)
+}
+
+fn voice_double_hold_key(instance: &Instance) -> Option<&'static str> {
+    if instance.voice_double_hold == Some(true) && supports_voice_double_hold(instance) {
+        crate::devices::descriptor_registry::voice_key(&instance.kind)
     } else {
         None
-    };
+    }
+}
+
+fn input_settings(instance: &Instance) -> NativeSettings {
     NativeSettings {
         enabled: true,
         behaviors: active_mappings(instance),
         quick_profiles: instance_quick_profiles(instance),
         cmiot_a15_recording_mode: instance.cmiot_a15_recording_mode,
-        voice_double_hold_key,
+        voice_double_hold_key: voice_double_hold_key(instance),
         ..Default::default()
     }
 }
@@ -3244,6 +3321,9 @@ fn run(shared: Arc<Shared>) {
                                     maps,
                                     quick_profiles,
                                     quick_mode,
+                                    voice_double_hold_key: voice_double_hold_key(instance),
+                                    voice_hold: Default::default(),
+                                    voice_hold_epoch: start,
                                     local_pressed: HashSet::new(),
                                     actions,
                                     reports: 0,
@@ -3268,6 +3348,7 @@ fn run(shared: Arc<Shared>) {
                 if let Some(quick_execs) = lock_or_recover(&reader.quick_mode).tick(now) {
                     sequence.extend(quick_execs);
                 }
+                reader.tick_voice_hold(now);
                 sequence.extend(reader.gestures.tick(now, &reader.maps));
                 let mut failed = false;
                 let execute_locally = !(cfg!(target_os = "macos")
@@ -3896,9 +3977,9 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
-    fn voice_double_hold_uses_the_device_voice_key_and_excludes_tap_only_remotes() {
+    fn voice_double_hold_supports_hold_remotes_and_excludes_click_or_network_devices() {
         let mut remote = instance("remote", "physical");
         remote.kind = "rc003".into();
         let original = input_settings(&remote);
@@ -3909,8 +3990,97 @@ mod tests {
         let restored = input_settings(&serde_json::from_value(saved).unwrap());
         assert_eq!(restored.voice_double_hold_key, Some("voice"));
         assert!(original.remote_settings_changed(&restored));
-        remote.kind = "rmfTx800c".into();
+
+        for (kind, expected) in [
+            ("tclRc902v", Some("tcl-rc902v.assistant")),
+            ("tclRc902n", Some("tcl-rc902n.assistant")),
+            ("tclRc802a", Some("tcl-rc802a.voice")),
+            ("gsR30d", Some("gsR30d.voice")),
+            ("obeRcuR5", Some("obeRcuR5.voice")),
+            ("rc313", Some("cmiotA15.voice")),
+            ("xmBt29", Some("cmiotA15.voice")),
+            ("rmfTx800c", None),
+            ("axonkeyMobile", None),
+        ] {
+            remote.kind = kind.into();
+            assert_eq!(
+                input_settings(&remote).voice_double_hold_key,
+                expected,
+                "kind={kind}"
+            );
+        }
+
+        remote.kind = "cmiotA15".into();
+        remote.cmiot_a15_recording_mode = crate::devices::cmiot_a15::recording::RecordingMode::Click;
         assert_eq!(input_settings(&remote).voice_double_hold_key, None);
+        remote.cmiot_a15_recording_mode = crate::devices::cmiot_a15::recording::RecordingMode::Hold;
+        assert_eq!(
+            input_settings(&remote).voice_double_hold_key,
+            Some("cmiotA15.voice")
+        );
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn direct_hid_reader_gates_voice_double_hold_and_enforces_min_hold() {
+        let _serial = hold::test_platform_hold_lock();
+        let mut remote = instance("rc902v-test", "physical");
+        remote.kind = "tclRc902v".into();
+        remote.voice_double_hold = Some(true);
+        remote.profiles[0].behaviors = serde_json::json!({
+            "tcl-rc902v.assistant": {
+                "click": [{ "type": "key", "key": "Shift" }]
+            }
+        });
+        let descriptor = crate::devices::descriptor_registry::descriptor_for_kind("tclRc902v")
+            .expect("tclRc902v descriptor");
+        let (actions_tx, _actions_rx) = std::sync::mpsc::sync_channel(8);
+        let mut reader = Reader {
+            config: Arc::new(ReaderConfig::new(&remote)),
+            holds: Arc::new(hold::ManagedHolds::default()),
+            oled: None,
+            path: CString::new("/dev/test").unwrap(),
+            device: InputReader::Test,
+            descriptor,
+            engine: crate::devices::engine::DescriptorEngine::default(),
+            gestures: Gestures::default(),
+            maps: active_mappings(&remote),
+            quick_profiles: HashMap::new(),
+            quick_mode: Arc::new(Mutex::new(
+                crate::input_service::quick_mode::QuickMode::default(),
+            )),
+            voice_double_hold_key: voice_double_hold_key(&remote),
+            voice_hold: Default::default(),
+            voice_hold_epoch: Instant::now(),
+            local_pressed: HashSet::new(),
+            actions: actions_tx,
+            reports: 0,
+        };
+        let voice = "tcl-rc902v.assistant";
+        let mut seq = Vec::new();
+
+        // Single hold opens no keyboard lease.
+        reader.handle_local_edge(voice, true, 0, &mut seq);
+        reader.tick_voice_hold(800);
+        assert!(!reader.holds.has_leases_for_test(&remote.id));
+        reader.handle_local_edge(voice, false, 900, &mut seq);
+
+        // Short tap + second hold triggers lease at +350ms and holds at least 600ms.
+        reader.handle_local_edge(voice, true, 1000, &mut seq);
+        reader.handle_local_edge(voice, false, 1100, &mut seq);
+        reader.handle_local_edge(voice, true, 1200, &mut seq);
+        reader.tick_voice_hold(1549);
+        assert!(!reader.holds.has_leases_for_test(&remote.id));
+        reader.tick_voice_hold(1550);
+        assert!(reader.holds.has_leases_for_test(&remote.id));
+
+        // Early release at 1600ms keeps lease until 1550 + 600 = 2150ms.
+        reader.handle_local_edge(voice, false, 1600, &mut seq);
+        reader.tick_voice_hold(2149);
+        assert!(reader.holds.has_leases_for_test(&remote.id));
+        reader.tick_voice_hold(2150);
+        assert!(!reader.holds.has_leases_for_test(&remote.id));
+        assert!(seq.is_empty());
     }
 
     #[test]
@@ -5953,6 +6123,9 @@ mod tests {
             quick_mode: Arc::new(Mutex::new(
                 crate::input_service::quick_mode::QuickMode::default(),
             )),
+            voice_double_hold_key: None,
+            voice_hold: Default::default(),
+            voice_hold_epoch: Instant::now(),
             local_pressed: HashSet::new(),
             actions,
             reports: 0,
@@ -6087,6 +6260,9 @@ mod tests {
             quick_mode: Arc::new(Mutex::new(
                 crate::input_service::quick_mode::QuickMode::default(),
             )),
+            voice_double_hold_key: None,
+            voice_hold: Default::default(),
+            voice_hold_epoch: Instant::now(),
             local_pressed: HashSet::new(),
             actions,
             reports: 0,
@@ -6364,6 +6540,9 @@ mod tests {
             quick_mode: Arc::new(Mutex::new(
                 crate::input_service::quick_mode::QuickMode::default(),
             )),
+            voice_double_hold_key: None,
+            voice_hold: Default::default(),
+            voice_hold_epoch: Instant::now(),
             local_pressed: HashSet::new(),
             actions: actions_tx,
             reports: 0,
@@ -6503,6 +6682,9 @@ mod tests {
             quick_mode: Arc::new(Mutex::new(
                 crate::input_service::quick_mode::QuickMode::default(),
             )),
+            voice_double_hold_key: None,
+            voice_hold: Default::default(),
+            voice_hold_epoch: Instant::now(),
             local_pressed: HashSet::new(),
             actions: actions_tx,
             reports: 0,
