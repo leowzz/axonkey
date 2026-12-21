@@ -39,6 +39,8 @@ pub struct NativeSettings {
     pub(crate) show_recording_overlay: bool,
     #[serde(rename = "cmiotA15RecordingMode", default)]
     pub(super) cmiot_a15_recording_mode: crate::devices::cmiot_a15::recording::RecordingMode,
+    #[serde(skip)]
+    pub(super) voice_double_hold_key: Option<&'static str>,
     #[serde(rename = "mouseEdgeWidth", default = "default_mouse_edge_width")]
     pub(super) mouse_edge_width: u16,
     #[serde(default)]
@@ -92,6 +94,7 @@ impl NativeSettings {
     pub(super) fn remote_settings_changed(&self, next: &Self) -> bool {
         self.enabled != next.enabled
             || self.cmiot_a15_recording_mode != next.cmiot_a15_recording_mode
+            || self.voice_double_hold_key != next.voice_double_hold_key
             || self.device_behaviors_changed(next, false)
             || self.quick_profiles_changed(next, false)
     }

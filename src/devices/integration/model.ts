@@ -66,6 +66,7 @@ export type DeviceInstance = {
   bindingQuality?: string | null
   bindingPairingId?: string | null
   audioGainDb?: number
+  voiceDoubleHold?: boolean
   cmiotA15RecordingMode?: 'hold' | 'click'
   quarborTarget?: string | null
   hideDriverMissingReminder?: boolean

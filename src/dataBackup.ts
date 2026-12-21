@@ -41,6 +41,7 @@ export type BackupDeviceInstance = {
   appProfileSwitching?: boolean
   applicationProfiles?: ApplicationProfile[]
   audioGainDb?: number
+  voiceDoubleHold?: boolean
   cmiotA15RecordingMode?: 'hold' | 'click'
   display?: DeviceDisplaySettings
 }
@@ -157,6 +158,7 @@ export function toBackupDeviceInstance(instance: DeviceInstance | BackupDeviceIn
       ? {}
       : { applicationProfiles: structuredClone(instance.applicationProfiles) }),
     ...(instance.audioGainDb === undefined ? {} : { audioGainDb: instance.audioGainDb }),
+    ...(instance.voiceDoubleHold === undefined ? {} : { voiceDoubleHold: instance.voiceDoubleHold }),
     ...(instance.cmiotA15RecordingMode === undefined ? {} : { cmiotA15RecordingMode: instance.cmiotA15RecordingMode }),
     ...(instance.display === undefined ? {} : { display: structuredClone(instance.display) }),
   }
@@ -417,6 +419,7 @@ export function planBackupInstanceRestore(
         ? { applicationProfiles: structuredClone(backup.applicationProfiles) }
         : {}),
       ...(backup.audioGainDb !== undefined ? { audioGainDb: backup.audioGainDb } : {}),
+      ...(backup.voiceDoubleHold !== undefined ? { voiceDoubleHold: backup.voiceDoubleHold } : {}),
       ...(backup.cmiotA15RecordingMode !== undefined ? { cmiotA15RecordingMode: backup.cmiotA15RecordingMode } : {}),
       ...(backup.display !== undefined ? { display: structuredClone(backup.display) } : {}),
     }
@@ -568,6 +571,8 @@ function parseBackupInstances(value: unknown): BackupDeviceInstance[] {
     if (name.length > 200 || /[\u0000-\u001f\u007f]/.test(name)) return invalid('设备名称不正确')
     const enabled = boolean(raw.enabled, '设备启用状态')
     const audioGainDb = raw.audioGainDb === undefined ? undefined : integer(raw.audioGainDb, -30, 30, '设备音频增益')
+    const voiceDoubleHold =
+      raw.voiceDoubleHold === undefined ? undefined : boolean(raw.voiceDoubleHold, '语音键双击长按')
     const cmiotA15RecordingMode =
       raw.cmiotA15RecordingMode === undefined
         ? undefined
@@ -667,6 +672,7 @@ function parseBackupInstances(value: unknown): BackupDeviceInstance[] {
       ...(appProfileSwitching !== undefined ? { appProfileSwitching } : {}),
       ...(applicationProfiles !== undefined ? { applicationProfiles } : {}),
       ...(audioGainDb !== undefined ? { audioGainDb } : {}),
+      ...(voiceDoubleHold !== undefined ? { voiceDoubleHold } : {}),
       ...(cmiotA15RecordingMode !== undefined ? { cmiotA15RecordingMode } : {}),
       ...(display !== undefined ? { display } : {}),
     }

@@ -195,6 +195,12 @@ export function InstanceWorkspace({
   const singleLaneWorkspace = usesSingleLaneWorkspace(instance.kind)
   const voice = pkg.remoteView?.voice
   const voiceModes = voice?.triggerModes ?? []
+  const effectiveRecordingMode = instance.cmiotA15RecordingMode ?? defaultRecordingMode(instance.kind)
+  const supportsVoiceDoubleHold =
+    (platform === 'windows' || platform === 'macos') &&
+    Boolean(voice) &&
+    voice?.transport !== 'network' &&
+    (!voiceModes.includes('click') || (voiceModes.includes('hold') && effectiveRecordingMode === 'hold'))
   const analogInputs = useMemo(
     () => pkg.remoteView?.buttons.filter(button => button.kind === 'trigger') ?? [],
     [pkg.remoteView?.buttons],
@@ -385,6 +391,14 @@ export function InstanceWorkspace({
     update,
     onToast,
   })
+
+  const voiceMapping = activeBehaviors[selected]
+  const voiceClicks = voiceMapping?.click.filter(step => step.enabled) ?? []
+  const canHoldVoiceShortcut =
+    voiceClicks.length === 1 &&
+    (voiceClicks[0].type === 'key' || voiceClicks[0].type === 'shortcut') &&
+    !voiceMapping.doubleClick.some(step => step.enabled) &&
+    !voiceMapping.longPress.some(step => step.enabled)
 
   const mapped = useMemo(
     () =>
@@ -947,6 +961,12 @@ export function InstanceWorkspace({
                             <span className="key-picker-voice-guidance">此键只报告点按，语音快捷键请配在「单击」</span>
                           ) : mobileFlipSelected ? (
                             <span className="key-picker-voice-guidance">手机倒扣切背屏时自动触发「单击」动作</span>
+                          ) : supportsVoiceDoubleHold && instance.voiceDoubleHold && selectedInput.icon === 'mic' ? (
+                            <span className="key-picker-voice-guidance">
+                              {canHoldVoiceShortcut
+                                ? '短按一次，再按住触发「单击」快捷键'
+                                : '双击长按未生效。请在「单击」只配一个按键或组合键，清空「双击」和「长按」'}
+                            </span>
                           ) : (
                             selectedInput.icon === 'mic' && (
                               <span
@@ -1150,6 +1170,28 @@ export function InstanceWorkspace({
                         </span>
                       </label>
                     ))}
+                  {supportsVoiceDoubleHold && (
+                    <div className="settings-form-row">
+                      <span className="settings-form-label">语音键：</span>
+                      <div className="settings-form-control">
+                        <label className="settings-checkbox">
+                          <input
+                            type="checkbox"
+                            checked={instance.voiceDoubleHold ?? false}
+                            onChange={event => {
+                              const voiceDoubleHold = event.target.checked
+                              update(item => ({ ...item, voiceDoubleHold }))
+                            }}
+                          />
+                          短按一次，再按住触发快捷键
+                        </label>
+                        <SettingsHelp id="voice-double-hold-help" label="语音键双击长按">
+                          在「单击」中只配一个按键或组合键，「双击」和「长按」留空。单独按住只开麦，快速双击不发键。第二次按住
+                          350 毫秒后按下快捷键，松手时释放。为避免被识别成点按，快捷键至少保持 600 毫秒。
+                        </SettingsHelp>
+                      </div>
+                    </div>
+                  )}
                   <label className="settings-form-row">
                     <span className="settings-form-label">设备名称：</span>
                     <input

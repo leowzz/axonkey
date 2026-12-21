@@ -344,6 +344,7 @@ function portableInstance(
     ...(instance.appProfileSwitching === undefined ? {} : { appProfileSwitching: instance.appProfileSwitching }),
     ...(instance.applicationProfiles === undefined ? {} : { applicationProfiles: instance.applicationProfiles }),
     ...(instance.audioGainDb === undefined ? {} : { audioGainDb: instance.audioGainDb }),
+    ...(instance.voiceDoubleHold === undefined ? {} : { voiceDoubleHold: instance.voiceDoubleHold }),
     ...(instance.cmiotA15RecordingMode === undefined ? {} : { cmiotA15RecordingMode: instance.cmiotA15RecordingMode }),
     ...(instance.display === undefined
       ? {}
@@ -575,6 +576,7 @@ function parseInstanceConfig(value: Record<string, unknown>, inputs: string[], a
     (!Number.isInteger(value.audioGainDb) || (value.audioGainDb as number) < -30 || (value.audioGainDb as number) > 30)
   )
     return fail()
+  if (value.voiceDoubleHold !== undefined && typeof value.voiceDoubleHold !== 'boolean') return fail()
   if (
     value.cmiotA15RecordingMode !== undefined &&
     value.cmiotA15RecordingMode !== 'hold' &&
@@ -708,6 +710,7 @@ function parseInstanceConfig(value: Record<string, unknown>, inputs: string[], a
     | 'appProfileSwitching'
     | 'applicationProfiles'
     | 'audioGainDb'
+    | 'voiceDoubleHold'
     | 'cmiotA15RecordingMode'
     | 'display'
   >

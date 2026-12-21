@@ -350,6 +350,7 @@ function storeUnchanged(prev: DeviceSnapshot['store'], next: DeviceSnapshot['sto
       a.bindingQuality !== b.bindingQuality ||
       a.bindingPairingId !== b.bindingPairingId ||
       a.audioGainDb !== b.audioGainDb ||
+      a.voiceDoubleHold !== b.voiceDoubleHold ||
       a.cmiotA15RecordingMode !== b.cmiotA15RecordingMode ||
       a.quarborTarget !== b.quarborTarget ||
       a.hideDriverMissingReminder !== b.hideDriverMissingReminder ||

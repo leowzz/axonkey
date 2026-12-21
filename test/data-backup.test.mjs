@@ -341,7 +341,9 @@ function sampleManagedInstances() {
 }
 
 test('backup round-trip includes managed device instances, strips machine-local bindings, and tracks high-risk & minAppVersion', () => {
-  const document = createDataBackup({ ...sampleData(), instances: sampleManagedInstances() }, '1.10.10')
+  const instances = sampleManagedInstances()
+  instances[0].voiceDoubleHold = true
+  const document = createDataBackup({ ...sampleData(), instances }, '1.10.10')
   assert.equal(document.version, 3)
   assert.equal(document.minAppVersion, '1.9.19')
   assert.equal(document.instances.length, 1)
@@ -353,6 +355,7 @@ test('backup round-trip includes managed device instances, strips machine-local 
   assert.equal(imported.data.instances.length, 1)
   assert.equal(imported.data.instances[0].name, '小米遥控器')
   assert.equal(imported.data.instances[0].audioGainDb, 6)
+  assert.equal(imported.data.instances[0].voiceDoubleHold, true)
   assert.equal(imported.data.instances[0].profiles[0].behaviors.volumeUp.click[0].type, 'shortcut')
   assert.equal(imported.data.instances[0].applicationProfiles[0].profileId, 'code')
   const findings = inspectBackupHighRiskBehaviors(imported.data)
@@ -369,6 +372,7 @@ test('malformed managed device instances in backup are rejected as a whole', () 
     data => { data.instances[0].profiles[0].behaviors.notARealKey = { click: [], doubleClick: [], longPress: [] } },
     data => { data.instances[0].profiles[0].behaviors.home.click[0].type = 'futureAction' },
     data => { data.instances[0].audioGainDb = 99 },
+    data => { data.instances[0].voiceDoubleHold = 'false' },
     data => { data.instances.push(structuredClone(data.instances[0])) },
   ]) {
     const invalid = structuredClone(valid)

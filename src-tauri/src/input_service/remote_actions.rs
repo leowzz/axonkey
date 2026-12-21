@@ -9,6 +9,139 @@ use std::{
 
 const DOUBLE_CLICK: Duration = Duration::from_millis(350);
 const LONG_PRESS: Duration = Duration::from_millis(600);
+pub(super) const VOICE_TAP: Duration = Duration::from_millis(450);
+pub(super) const VOICE_GAP: Duration = Duration::from_millis(550);
+pub(super) const VOICE_HOLD: Duration = Duration::from_millis(350);
+pub(super) const MIN_VOICE_SHORTCUT: Duration = Duration::from_millis(600);
+
+// The physical button still controls audio. Gate only the mapped keyboard chord.
+#[derive(Default)]
+enum VoiceHoldPhase<T> {
+    #[default]
+    Idle,
+    First(Instant),
+    Waiting(Instant),
+    Second {
+        started: Instant,
+        payload: Option<T>,
+        active_since: Option<Instant>,
+    },
+}
+
+pub(super) enum VoiceRelease<T> {
+    Ignored,
+    Consumed,
+    ReleaseNow(T),
+}
+
+pub(super) struct VoiceDoubleHold<T> {
+    phase: VoiceHoldPhase<T>,
+    pending_release: Option<(Instant, T)>,
+}
+
+impl<T> Default for VoiceDoubleHold<T> {
+    fn default() -> Self {
+        Self {
+            phase: VoiceHoldPhase::Idle,
+            pending_release: None,
+        }
+    }
+}
+
+impl<T> VoiceDoubleHold<T> {
+    pub(super) fn press(&mut self, now: Instant, make_payload: impl FnOnce() -> T) {
+        use VoiceHoldPhase::*;
+        self.phase = match std::mem::take(&mut self.phase) {
+            Waiting(end) if now.duration_since(end) <= VOICE_GAP => Second {
+                started: now,
+                payload: Some(make_payload()),
+                active_since: None,
+            },
+            Idle | Waiting(_) => First(now),
+            other => other,
+        };
+    }
+
+    pub(super) fn release(&mut self, now: Instant) -> VoiceRelease<T> {
+        use VoiceHoldPhase::*;
+        match std::mem::take(&mut self.phase) {
+            First(start) if now.duration_since(start) <= VOICE_TAP => {
+                self.phase = Waiting(now);
+                VoiceRelease::Consumed
+            }
+            Second {
+                active_since: Some(start),
+                payload: Some(payload),
+                ..
+            } => {
+                // An early release can otherwise be interpreted as tap-to-toggle.
+                let due = now.max(start + MIN_VOICE_SHORTCUT);
+                if due > now {
+                    match self.pending_release.replace((due, payload)) {
+                        Some((_, previous)) => VoiceRelease::ReleaseNow(previous),
+                        None => VoiceRelease::Consumed,
+                    }
+                } else {
+                    VoiceRelease::ReleaseNow(payload)
+                }
+            }
+            First(_) | Second { .. } => VoiceRelease::Consumed,
+            phase @ (Idle | Waiting(_)) => {
+                self.phase = phase;
+                VoiceRelease::Ignored
+            }
+        }
+    }
+
+    pub(super) fn tick(&mut self, now: Instant) -> (Option<T>, Option<&mut T>) {
+        let mut release = if self
+            .pending_release
+            .as_ref()
+            .is_some_and(|(due, _)| now >= *due)
+        {
+            self.pending_release.take().map(|(_, payload)| payload)
+        } else {
+            None
+        };
+        let activate = match &mut self.phase {
+            VoiceHoldPhase::Second {
+                started,
+                payload,
+                active_since,
+            } if active_since.is_none() && now.duration_since(*started) >= VOICE_HOLD => {
+                if release.is_none() {
+                    release = self.pending_release.take().map(|(_, payload)| payload);
+                }
+                *active_since = Some(now);
+                payload.as_mut()
+            }
+            _ => None,
+        };
+        (release, activate)
+    }
+
+    pub(super) fn cancel(&mut self) -> Vec<T> {
+        let mut released = Vec::new();
+        if let Some((_, payload)) = self.pending_release.take() {
+            released.push(payload);
+        }
+        if let VoiceHoldPhase::Second {
+            active_since: Some(_),
+            payload: Some(payload),
+            ..
+        } = std::mem::take(&mut self.phase)
+        {
+            released.push(payload);
+        }
+        released
+    }
+}
+
+struct VoiceActionPayload<K> {
+    button: &'static str,
+    keys: Vec<K>,
+    sources: Vec<String>,
+}
 
 struct Press<K> {
     started: Instant,
@@ -73,6 +206,7 @@ pub(super) struct RemoteActions<K = HidKey> {
     held_order: Vec<K>,
     releases: Vec<Output<K>>,
     buttons: HashMap<&'static str, Button<K>>,
+    voice_hold: VoiceDoubleHold<VoiceActionPayload<K>>,
     scheduled: Vec<(Instant, Output<K>)>,
 }
 
@@ -379,6 +513,7 @@ impl<K: RemoteKey> RemoteActions<K> {
         );
         self.held.clear();
         self.buttons.clear();
+        let _ = self.voice_hold.cancel();
         self.scheduled.clear();
     }
 
@@ -398,6 +533,10 @@ impl<K: RemoteKey> RemoteActions<K> {
         now: Instant,
     ) {
         self.button_refs.entry(button.to_owned()).or_insert(button);
+        // An overlay opened after key-down must not swallow the matching release.
+        if !down && settings.voice_double_hold_key == Some(button) && self.release_voice(now) {
+            return;
+        }
         if self.quick_profiles.as_ref() != &settings.quick_profiles {
             self.quick_profiles = std::sync::Arc::new(settings.quick_profiles.clone());
         }
@@ -445,6 +584,14 @@ impl<K: RemoteKey> RemoteActions<K> {
                 return;
             }
             if !held.is_empty() {
+                if settings.enabled && custom && settings.voice_double_hold_key == Some(button) {
+                    self.voice_hold.press(now, || VoiceActionPayload {
+                        button,
+                        keys: held,
+                        sources: triggers.click_sources.clone(),
+                    });
+                    return;
+                }
                 if settings.enabled && custom {
                     self.scheduled.push((
                         now,
@@ -554,7 +701,42 @@ impl<K: RemoteKey> RemoteActions<K> {
         }
     }
 
+    fn release_voice(&mut self, now: Instant) -> bool {
+        match self.voice_hold.release(now) {
+            VoiceRelease::Ignored => false,
+            VoiceRelease::Consumed => true,
+            VoiceRelease::ReleaseNow(payload) => {
+                self.scheduled.extend(
+                    payload
+                        .keys
+                        .iter()
+                        .rev()
+                        .map(|k| (now, Output::Key(*k, false))),
+                );
+                true
+            }
+        }
+    }
+
     pub fn tick(&mut self, now: Instant, mut emit: impl FnMut(Output<K>)) {
+        let (release, activate) = self.voice_hold.tick(now);
+        if let Some(payload) = release {
+            self.scheduled.extend(
+                payload
+                    .keys
+                    .iter()
+                    .rev()
+                    .map(|k| (now, Output::Key(*k, false))),
+            );
+        }
+        if let Some(payload) = activate {
+            self.scheduled.push((
+                now,
+                Output::LibraryTrigger(payload.button, std::mem::take(&mut payload.sources)),
+            ));
+            self.scheduled
+                .extend(payload.keys.iter().map(|k| (now, Output::Key(*k, true))));
+        }
         let now_ms = self.elapsed_ms(now);
         if let Some(executions) = self.quick_mode.tick(now_ms) {
             self.apply_quick_executions(executions, now);
@@ -680,6 +862,89 @@ mod tests {
 
     fn settings(triggers: serde_json::Value) -> NativeSettings {
         serde_json::from_value(json!({"enabled": true, "behaviors": {"up": triggers}})).unwrap()
+    }
+
+    fn voice_mapping() -> NativeSettings {
+        let mut config: NativeSettings = serde_json::from_value(json!({
+            "enabled": true,
+            "behaviors": {"voice": {"click": [{"type":"shortcut","keys":["Ctrl","Win"]}]}}
+        }))
+        .unwrap();
+        config.voice_double_hold_key = Some("voice");
+        config
+    }
+
+    #[test]
+    fn voice_double_hold_ignores_single_hold_quick_double_tap_and_late_second_press() {
+        let config = voice_mapping();
+        let now = Instant::now();
+        for edges in [
+            [0, 900, 1000, 2000],
+            [0, 100, 200, 549],
+            [0, 100, 651, 1400],
+        ] {
+            let mut actions = RemoteActions::default();
+            for ms in 0..=2100 {
+                let t = now + Duration::from_millis(ms);
+                if let Some(i) = edges.iter().position(|&edge| edge == ms) {
+                    actions.edge("voice", i % 2 == 0, &config, t);
+                }
+                assert!(keys(&mut actions, t).is_empty(), "{edges:?} at {ms} ms");
+            }
+        }
+    }
+
+    #[test]
+    fn voice_double_hold_leaves_other_keys_and_unconfigured_devices_alone() {
+        let mut config = voice_mapping();
+        let now = Instant::now();
+        let mut actions = RemoteActions::default();
+        actions.edge("up", true, &config, now);
+        assert_eq!(keys(&mut actions, now), [(7, 0x52, true)]);
+        actions.edge("up", false, &config, now);
+        assert_eq!(keys(&mut actions, now), [(7, 0x52, false)]);
+        config.voice_double_hold_key = None;
+        actions.edge("voice", true, &config, now);
+        assert_eq!(keys(&mut actions, now), [(7, 0xe0, true), (7, 0xe3, true)]);
+        actions.edge("voice", false, &config, now);
+        assert_eq!(
+            keys(&mut actions, now),
+            [(7, 0xe3, false), (7, 0xe0, false)]
+        );
+    }
+
+    #[test]
+    fn voice_double_hold_releases_the_configured_chord_on_release_or_input_loss() {
+        let config = voice_mapping();
+        let now = Instant::now();
+        let at = |ms| now + Duration::from_millis(ms);
+        for (release, expected, cancel) in
+            [(600, 1150, false), (1500, 1500, false), (600, 600, true)]
+        {
+            let mut actions = RemoteActions::default();
+            actions.edge("voice", true, &config, at(0));
+            actions.edge("voice", false, &config, at(100));
+            actions.edge("voice", true, &config, at(200));
+            assert!(keys(&mut actions, at(549)).is_empty());
+            assert_eq!(
+                keys(&mut actions, at(550)),
+                [(7, 0xe0, true), (7, 0xe3, true)]
+            );
+            assert!(keys(&mut actions, at(release)).is_empty());
+            if cancel {
+                actions.cancel();
+            } else {
+                actions.edge("voice", false, &config, at(release));
+            }
+            if expected > release {
+                assert!(keys(&mut actions, at(expected - 1)).is_empty());
+            }
+            assert_eq!(
+                keys(&mut actions, at(expected)),
+                [(7, 0xe3, false), (7, 0xe0, false)]
+            );
+            assert!(keys(&mut actions, at(2500)).is_empty());
+        }
     }
 
     #[test]

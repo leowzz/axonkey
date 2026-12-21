@@ -2075,6 +2075,42 @@ test('rail configured overview shows only configured buttons, excludes sticks/tr
     assert.equal(levelCalls.length, countWhileRecording)
     assert.equal(text(view.root.findByProps({ role: 'status', 'aria-live': 'polite' })), '语音待机')
 
+    const findDoubleHold = () => view.root.findAllByType('label')
+      .find(label => text(label).includes('短按一次，再按住触发快捷键'))?.findByType('input')
+    act(() => view.root.findByProps({ title: '设备设置' }).props.onClick())
+    assert.equal(findDoubleHold().props.checked, false)
+    await act(async () => findDoubleHold().props.onChange({ target: { checked: true } }))
+    act(() => view.update(render('macos')))
+    assert.equal(findDoubleHold().props.checked, true)
+    act(() => view.update(render('windows')))
+    assert.equal(findDoubleHold().props.checked, true)
+
+    // Other hold-to-talk remotes (e.g. HID-report tclRc802a & cmiotA15 in hold mode) also show the option;
+    // click-only / click-mode / network voice devices hide it.
+    const savedRc003 = instance
+    instance = { ...model.newInstance('tclRc802a', null), id: 'rc802a-one' }
+    act(() => view.update(render('macos')))
+    assert.equal(findDoubleHold().props.checked, false)
+
+    instance = { ...model.newInstance('cmiotA15', null), id: 'a15-one', cmiotA15RecordingMode: 'click' }
+    act(() => view.update(render('macos')))
+    assert.equal(findDoubleHold(), undefined)
+    instance = { ...instance, cmiotA15RecordingMode: 'hold' }
+    act(() => view.update(render('macos')))
+    assert.equal(findDoubleHold().props.checked, false)
+
+    instance = { ...model.newInstance('rmfTx800c', null), id: 'sony-one' }
+    act(() => view.update(render('windows')))
+    assert.equal(findDoubleHold(), undefined)
+
+    instance = { ...model.newInstance('axonkeyMobile', null), id: 'mobile-one' }
+    act(() => view.update(render('macos')))
+    assert.equal(findDoubleHold(), undefined)
+
+    instance = savedRc003
+    act(() => view.update(render('macos')))
+    act(() => view.root.findByProps({ 'aria-label': '关闭设备设置' }).props.onClick())
+
     // Local custom descriptor overriding cloud shows warning banner inside matching InstanceWorkspace only
     const { parseRuntimeDescriptorSvg } = require('../src/devices/shared/descriptorSvg.ts')
     const baseRc003Svg = readFileSync('public/device-descriptors/rc003.svg', 'utf8')
