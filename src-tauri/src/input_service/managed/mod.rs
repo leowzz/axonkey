@@ -161,6 +161,8 @@ pub struct Instance {
     pub audio_gain_db: i16,
     #[serde(default)]
     pub cmiot_a15_recording_mode: crate::devices::cmiot_a15::recording::RecordingMode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_double_hold: Option<bool>,
     #[serde(default, skip_serializing)]
     pub voice_target: Option<String>,
     #[serde(default)]
@@ -221,6 +223,7 @@ impl<'de> Deserialize<'de> for Instance {
             audio_gain_db: i16,
             #[serde(default)]
             cmiot_a15_recording_mode: Option<crate::devices::cmiot_a15::recording::RecordingMode>,
+            voice_double_hold: Option<bool>,
             #[serde(default)]
             voice_target: Option<String>,
             #[serde(default)]
@@ -250,6 +253,7 @@ impl<'de> Deserialize<'de> for Instance {
             binding_pairing_id: raw.binding_pairing_id,
             audio_gain_db: raw.audio_gain_db,
             cmiot_a15_recording_mode,
+            voice_double_hold: raw.voice_double_hold,
             voice_target: raw.voice_target,
             quarbor_target: raw.quarbor_target,
             hide_driver_missing_reminder: raw.hide_driver_missing_reminder,
@@ -2005,11 +2009,26 @@ fn instance_quick_profiles(instance: &Instance) -> HashMap<String, super::QuickP
 }
 
 fn input_settings(instance: &Instance) -> NativeSettings {
+    let voice_double_hold_key = if cfg!(windows) && instance.voice_double_hold == Some(true) {
+        crate::devices::descriptor_registry::descriptor_for_kind(&instance.kind)
+            .and_then(|descriptor| descriptor.voices.first())
+            .filter(|voice| {
+                voice.attributes.get("transport").map(String::as_str) == Some("gatt")
+                    && !voice
+                        .attributes
+                        .get("trigger-modes")
+                        .is_some_and(|modes| modes.split_whitespace().any(|mode| mode == "click"))
+            })
+            .and_then(|_| crate::devices::descriptor_registry::voice_key(&instance.kind))
+    } else {
+        None
+    };
     NativeSettings {
         enabled: true,
         behaviors: active_mappings(instance),
         quick_profiles: instance_quick_profiles(instance),
         cmiot_a15_recording_mode: instance.cmiot_a15_recording_mode,
+        voice_double_hold_key,
         ..Default::default()
     }
 }
@@ -3856,6 +3875,7 @@ mod tests {
             binding_pairing_id: None,
             audio_gain_db: 0,
             cmiot_a15_recording_mode: Default::default(),
+            voice_double_hold: None,
             voice_target: None,
             quarbor_target: None,
             hide_driver_missing_reminder: None,
@@ -3874,6 +3894,23 @@ mod tests {
             application_profiles: vec![],
             display: None,
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn voice_double_hold_uses_the_device_voice_key_and_excludes_tap_only_remotes() {
+        let mut remote = instance("remote", "physical");
+        remote.kind = "rc003".into();
+        let original = input_settings(&remote);
+        assert_eq!(original.voice_double_hold_key, None);
+        remote.voice_double_hold = Some(true);
+        let saved = serde_json::to_value(&remote).unwrap();
+        assert_eq!(saved["voiceDoubleHold"], true);
+        let restored = input_settings(&serde_json::from_value(saved).unwrap());
+        assert_eq!(restored.voice_double_hold_key, Some("voice"));
+        assert!(original.remote_settings_changed(&restored));
+        remote.kind = "rmfTx800c".into();
+        assert_eq!(input_settings(&remote).voice_double_hold_key, None);
     }
 
     #[test]

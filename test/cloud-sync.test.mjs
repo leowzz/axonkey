@@ -451,12 +451,14 @@ test('selective restore preserves bindings and active profiles, skips repeats an
     enabled: true,
     binding: 'physical-id',
     audioGainDb: 6,
+    voiceDoubleHold: true,
     activeProfileId: 'default',
     appProfileSwitching: true,
     applicationProfiles: [{ application: { id: 'editor', name: 'Editor', path: 'C:\\Editor.exe' }, profileId: 'default' }],
     profiles: [{ id: 'default', name: 'Default', behaviors }],
   }
   const data = createCloudSnapshot(backup, [instance])
+  assert.equal(data.documents[0].config.voiceDoubleHold, true)
   for (const key of ['binding', 'bindingQuality', 'quarborTarget'])
     assert.equal(data.documents[0].config[key], undefined)
   const document = {

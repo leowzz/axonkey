@@ -2075,6 +2075,16 @@ test('rail configured overview shows only configured buttons, excludes sticks/tr
     assert.equal(levelCalls.length, countWhileRecording)
     assert.equal(text(view.root.findByProps({ role: 'status', 'aria-live': 'polite' })), '语音待机')
 
+    act(() => view.update(render('windows')))
+    act(() => view.root.findByProps({ title: '设备设置' }).props.onClick())
+    const doubleHold = () => view.root.findAllByType('label')
+      .find(label => text(label).includes('短按一次，再按住触发快捷键')).findByType('input')
+    assert.equal(doubleHold().props.checked, false)
+    await act(async () => doubleHold().props.onChange({ target: { checked: true } }))
+    act(() => view.update(render('windows')))
+    assert.equal(doubleHold().props.checked, true)
+    act(() => view.root.findByProps({ 'aria-label': '关闭设备设置' }).props.onClick())
+
     // Local custom descriptor overriding cloud shows warning banner inside matching InstanceWorkspace only
     const { parseRuntimeDescriptorSvg } = require('../src/devices/shared/descriptorSvg.ts')
     const baseRc003Svg = readFileSync('public/device-descriptors/rc003.svg', 'utf8')
