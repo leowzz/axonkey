@@ -5,7 +5,7 @@ import type { ReactNode } from 'react'
 
 export function SettingsHelp({ id, label, children }: { id: string; label: string; children: ReactNode }) {
   const [open, setOpen] = useState(false)
-  const [position, setPosition] = useState({ left: 0, top: 0 })
+  const [position, setPosition] = useState<{ left: number; top: number } | null>(null)
   const button = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const insidePanel = useRef(false)
@@ -15,13 +15,11 @@ export function SettingsHelp({ id, label, children }: { id: string; label: strin
     insidePanel.current = false
     cancel()
     setOpen(false)
+    setPosition(null)
   }
   const leave = () => {
     cancel()
-    timer.current = setTimeout(() => {
-      insidePanel.current = false
-      setOpen(false)
-    }, 140)
+    timer.current = setTimeout(close, 140)
   }
   useEffect(() => cancel, [])
   useEffect(() => {
@@ -62,9 +60,32 @@ export function SettingsHelp({ id, label, children }: { id: string; label: strin
     if (!open || !button.current || !panel.current) return
     const a = button.current.getBoundingClientRect(),
       p = panel.current.getBoundingClientRect()
+    // A dialog with backdrop-filter (e.g. macOS vibrancy) creates a containing block for
+    // position: fixed, so panel's initial (0, 0) rect already gives that containing block's
+    // viewport origin. Keep the popover within the dialog too when the dialog clips overflow.
+    const host = button.current.closest('dialog')
+    const hostRect = host && typeof host.getBoundingClientRect === 'function' ? host.getBoundingClientRect() : null
+    const hostStyle = host && typeof window.getComputedStyle === 'function' ? window.getComputedStyle(host) : null
+    const clipToHost = Boolean(
+      hostRect &&
+      hostRect.width > 0 &&
+      hostRect.height > 0 &&
+      (!hostStyle ||
+        hostStyle.overflow !== 'visible' ||
+        hostStyle.overflowX !== 'visible' ||
+        hostStyle.overflowY !== 'visible'),
+    )
+    const minLeft = clipToHost && hostRect ? Math.max(8, hostRect.left + 8) : 8
+    const maxRight =
+      clipToHost && hostRect ? Math.min(window.innerWidth - 8, hostRect.right - 8) : window.innerWidth - 8
+    const minTop = clipToHost && hostRect ? Math.max(8, hostRect.top + 8) : 8
+    const maxBottom =
+      clipToHost && hostRect ? Math.min(window.innerHeight - 8, hostRect.bottom - 8) : window.innerHeight - 8
+    const viewportLeft = Math.max(minLeft, Math.min(a.left, maxRight - p.width))
+    const viewportTop = a.bottom + p.height + 6 <= maxBottom ? a.bottom + 6 : Math.max(minTop, a.top - p.height - 6)
     setPosition({
-      left: Math.max(8, Math.min(a.left, window.innerWidth - p.width - 8)),
-      top: a.bottom + p.height + 8 < window.innerHeight ? a.bottom + 6 : Math.max(8, a.top - p.height - 6),
+      left: viewportLeft - p.left,
+      top: viewportTop - p.top,
     })
   }, [open])
   const accessibleLabel = label.endsWith('说明') ? label : `${label}说明`
@@ -101,7 +122,7 @@ export function SettingsHelp({ id, label, children }: { id: string; label: strin
             id={id}
             role="tooltip"
             className="settings-help-popover"
-            style={position}
+            style={position ?? { left: 0, top: 0 }}
             onPointerDown={() => {
               insidePanel.current = true
               cancel()

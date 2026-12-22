@@ -142,3 +142,60 @@ test('settings help stays open while selecting or scrolling inside its popover a
     act(() => view.unmount())
   }
 })
+
+test('settings help compensates for backdrop-filter dialog containing blocks and drawer clipping', () => {
+  const { SettingsHelp, windowMock } = createHarness()
+  windowMock.innerWidth = 1180
+  windowMock.innerHeight = 800
+  windowMock.getComputedStyle = () => ({ overflow: 'hidden', overflowX: 'hidden', overflowY: 'hidden' })
+
+  // Right-aligned 480px DeviceSettingsDrawer under macOS vibrancy (backdrop-filter establishes
+  // a containing block for position: fixed at viewport (701, 28) and clips overflow).
+  const dialogMock = {
+    getBoundingClientRect: () => ({ left: 700, right: 1180, top: 28, bottom: 800, width: 480, height: 772 }),
+  }
+  const buttonMock = {
+    closest: selector => (selector === 'dialog' ? dialogMock : null),
+    contains: target => target === buttonMock,
+    getBoundingClientRect: () => ({ left: 1054, right: 1076, top: 192, bottom: 214, width: 22, height: 22 }),
+  }
+  const panelMock = {
+    contains: target => target === panelMock,
+    // Initial (0, 0) fixed coordinates land at the dialog's padding-box origin (701, 28).
+    getBoundingClientRect: () => ({ left: 701, right: 1021, top: 28, bottom: 138, width: 320, height: 110 }),
+  }
+
+  let view
+  act(() => {
+    view = Renderer.create(
+      React.createElement(SettingsHelp, { id: 'voice-double-hold-help', label: '语音键双击长按' }, '说明内容'),
+      {
+        createNodeMock: element => {
+          if (element.type === 'button') return buttonMock
+          if (element.type === 'div') return panelMock
+          return null
+        },
+      },
+    )
+  })
+
+  try {
+    const trigger = view.root.findByType('button')
+    act(() => trigger.props.onClick())
+    const popover = view.root.findByProps({ className: 'settings-help-popover' })
+
+    // Viewport target is (1180 - 8 - 320 = 852, 214 + 6 = 220), relative to containing block (701, 28).
+    assert.equal(popover.props.style.left, 852 - 701)
+    assert.equal(popover.props.style.top, 220 - 28)
+
+    // Reopening after close resets initial coordinates before re-measuring.
+    act(() => windowMock.dispatch('keydown', { key: 'Escape' }))
+    assert.equal(view.root.findAllByProps({ className: 'settings-help-popover' }).length, 0)
+    act(() => trigger.props.onClick())
+    const reopened = view.root.findByProps({ className: 'settings-help-popover' })
+    assert.equal(reopened.props.style.left, 852 - 701)
+    assert.equal(reopened.props.style.top, 220 - 28)
+  } finally {
+    act(() => view.unmount())
+  }
+})
