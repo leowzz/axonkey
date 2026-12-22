@@ -13,13 +13,15 @@ import {
 } from './version.mjs'
 
 const repositoryRoot = dirname(dirname(fileURLToPath(import.meta.url)))
-const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm'
 const requestedTag = (process.argv[2] ?? '').trim()
 const requestedRc = process.argv[3] ?? process.env.RC ?? ''
 const envFile = process.env.ENV_FILE || '.env'
 
 function run(name, args, { capture = false, allowFailure = false } = {}) {
-  const result = spawnSync(name, args, {
+  const windowsNpm = process.platform === 'win32' && name === 'npm'
+  const command = windowsNpm ? (process.env.ComSpec || 'cmd.exe') : name
+  const commandArgs = windowsNpm ? ['/d', '/s', '/c', 'npm.cmd', ...args] : args
+  const result = spawnSync(command, commandArgs, {
     cwd: repositoryRoot,
     encoding: 'utf8',
     stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
@@ -49,8 +51,8 @@ function ensureTagIsAvailable(tag) {
 
 function ensureReleaseChecksPass() {
   console.log('Running release preflight checks (typecheck + test:release)...')
-  run(npmCmd, ['run', 'typecheck'])
-  run(npmCmd, ['run', 'test:release'])
+  run('npm', ['run', 'typecheck'])
+  run('npm', ['run', 'test:release'])
 }
 
 function createReleaseCommit(version) {
