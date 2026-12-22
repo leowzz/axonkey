@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { collectReleaseChanges, generateReleaseNotes, summarizeRelease, responsesUrl } from '../scripts/generate-release-notes.mjs'
+import { buildBifrostHeaders, collectReleaseChanges, generateReleaseNotes, summarizeRelease, responsesUrl } from '../scripts/generate-release-notes.mjs'
 
 const config = { endpoint: 'https://example.com', apiKey: 'test-only', model: 'test-model', input: 'commits' }
 const completed = { status: 'completed', output: [{ type: 'reasoning' }, { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '### 修复\n- 修复问题。' }] }] }
@@ -14,11 +14,66 @@ test('normalizes Responses endpoint paths', () => {
   assert.throws(() => responsesUrl('http://example.com'))
 })
 
+test('builds Bifrost scope and correlation headers and strips unsafe values', () => {
+  const headers = buildBifrostHeaders({
+    callId: 'call-123',
+    logicalRequestId: 'gha-987-1',
+    env: 'prod',
+    scope: 'axonkey.release_notes',
+    requestKind: 'release_notes.generate',
+    clientSurface: 'github-actions',
+    entityType: 'release',
+    entityId: 'v1.10.25',
+    repo: 'leowzz/axonkey',
+    runId: '987',
+    commit: 'abc1234',
+    actor: 'leowzz',
+  })
+  assert.deepEqual(headers, {
+    'X-Request-Id': 'call-123',
+    'x-bf-lh-call-id': 'call-123',
+    'x-bf-lh-request-id': 'gha-987-1',
+    'x-bf-lh-logical-request-id': 'gha-987-1',
+    'x-bf-dim-env': 'prod',
+    'x-bf-dim-scope': 'axonkey.release_notes',
+    'x-bf-dim-request-kind': 'release_notes.generate',
+    'x-bf-dim-client-surface': 'github-actions',
+    'x-bf-lh-repo': 'leowzz/axonkey',
+    'x-bf-lh-run-id': '987',
+    'x-bf-lh-commit': 'abc1234',
+    'x-bf-lh-actor': 'leowzz',
+    'x-bf-lh-entity-type': 'release',
+    'x-bf-lh-entity-id': 'v1.10.25',
+  })
+
+  const sanitized = buildBifrostHeaders({
+    callId: 'bad\r\nid',
+    logicalRequestId: 'has spaces',
+    entityType: 'release',
+    entityId: '',
+    actor: 'x'.repeat(201),
+  })
+  assert.match(sanitized['X-Request-Id'], /^[0-9a-f-]{36}$/)
+  assert.equal(sanitized['x-bf-lh-call-id'], sanitized['X-Request-Id'])
+  assert.equal(sanitized['x-bf-lh-request-id'], sanitized['X-Request-Id'])
+  assert.equal(sanitized['x-bf-lh-logical-request-id'], sanitized['X-Request-Id'])
+  assert.equal('x-bf-lh-entity-type' in sanitized, false)
+  assert.equal('x-bf-lh-entity-id' in sanitized, false)
+  assert.equal('x-bf-lh-actor' in sanitized, false)
+})
+
 test('extracts only completed assistant text and sends Responses configuration', async () => {
-  const notes = await summarizeRelease({ ...config, fetchImpl: async (url, options) => {
+  const notes = await summarizeRelease({ ...config, context: { callId: 'call-1', clientSurface: 'github-actions', entityId: 'v1.10.25' }, fetchImpl: async (url, options) => {
     assert.equal(url, 'https://example.com/v1/responses')
     assert.equal(options.redirect, 'error')
     assert.equal(options.headers.Authorization, 'Bearer test-only')
+    assert.equal(options.headers['X-Request-Id'], 'call-1')
+    assert.equal(options.headers['x-bf-dim-env'], 'prod')
+    assert.equal(options.headers['x-bf-dim-scope'], 'axonkey.release_notes')
+    assert.equal(options.headers['x-bf-dim-request-kind'], 'release_notes.generate')
+    assert.equal(options.headers['x-bf-dim-client-surface'], 'github-actions')
+    assert.equal(options.headers['x-bf-lh-entity-type'], 'release')
+    assert.equal(options.headers['x-bf-lh-entity-id'], 'v1.10.25')
     const body = JSON.parse(options.body)
     assert.equal(body.model, config.model)
     assert.equal(body.store, false)
@@ -132,7 +187,15 @@ test('first published release includes the root commit despite existing failed t
 
 test('LLM receives the commit range and code diff; missing configuration and provider failure retain that range', async (t) => {
   const fixture = releaseRepository(t)
-  const generated = await generateReleaseNotes({ ...fixture.options, ...config, fetchImpl: async (_, options) => {
+  const generated = await generateReleaseNotes({ ...fixture.options, ...config, context: { clientSurface: 'github-actions', runId: '42', logicalRequestId: 'gha-42-1' }, fetchImpl: async (_, options) => {
+    assert.equal(options.headers['x-bf-dim-scope'], 'axonkey.release_notes')
+    assert.equal(options.headers['x-bf-dim-client-surface'], 'github-actions')
+    assert.equal(options.headers['x-bf-lh-entity-type'], 'release')
+    assert.equal(options.headers['x-bf-lh-entity-id'], 'v1.1.0')
+    assert.equal(options.headers['x-bf-lh-repo'], 'test/axonkey')
+    assert.equal(options.headers['x-bf-lh-commit'], fixture.current)
+    assert.equal(options.headers['x-bf-lh-run-id'], '42')
+    assert.equal(options.headers['x-bf-lh-logical-request-id'], 'gha-42-1')
     const changes = JSON.parse(JSON.parse(options.body).input)
     assert.equal(changes.previousCommit, fixture.first)
     assert.ok(changes.diff.includes('+failed-release-feature.txt'))
