@@ -305,13 +305,13 @@ impl AudioServiceManager {
     }
 
     #[cfg(all(windows, not(test)))]
-    pub(crate) fn take_voice_taps(
+    pub(crate) fn take_voice_edges(
         &self,
         instance_id: &str,
         since: std::time::Instant,
-    ) -> std::collections::VecDeque<std::time::Instant> {
+    ) -> std::collections::VecDeque<(std::time::Instant, bool)> {
         self.service(Some(instance_id))
-            .map(|service| service.take_voice_taps(since))
+            .map(|service| service.take_voice_edges(since))
             .unwrap_or_default()
     }
 }
@@ -451,10 +451,7 @@ fn reconcile_targets(
 }
 
 fn service_identity(target: &AudioTarget) -> (String, Option<String>) {
-    let address = if matches!(
-        crate::devices::descriptor_registry::voice_engine(&target.kind),
-        Some("rc003-atvv" | "tcl-rc902v-atvv")
-    ) {
+    let address = if crate::devices::descriptor_registry::uses_gatt_voice(&target.kind) {
         target.voice_target.clone()
     } else {
         None

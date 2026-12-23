@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:ak="urn:axonkey:device:1" width="292" height="740" viewBox="0 0 292 740" fill="none" data-ak-schema="axonkey.device/1" data-ak-device="google-chromecast" data-ak-revision="1" data-ak-status="active" role="img" aria-labelledby="title description">
+  <title id="title">Google Chromecast 语音遥控器（G9N9N）</title>
+  <desc id="description">正面有方向环、确认键、六个圆形功能键、电源和信号源键。右侧单独显示音量加减键。</desc>
+  <metadata>
+    <ak:device schema="axonkey.device/1" id="google-chromecast" vendor="Google Inc." model="G9N9N" revision="1" display-name="Google Chromecast Voice Remote (G9N9N)" status="active">
+      <ak:identity>
+        <ak:match transport="bluetooth-hid" vid="0x0118D1" pid="0x9450" service="00001812-0000-1000-8000-00805F9B34FB" windows-prefix="BTHLEDEVICE" information-required="true" model-contains="A0" manufacturer-contains="Google Inc." />
+      </ak:identity>
+      <ak:reports>
+        <ak:report id="captured-buttons" direction="input" report-id="0x01" length="3" encoding="bit-field" prefix="0x01" state-group="captured-buttons" />
+        <ak:report id="voice-control" direction="input" encoding="gatt-stream" transport="bluetooth-gatt" engine="google-chromecast-atvv" />
+      </ak:reports>
+      <ak:inputs>
+        <ak:input id="google-chromecast.up" label="方向上键" short="上" icon="up" kind="button" target="#key-up" order="0" original="false" binding="captured"><ak:source report="captured-buttons" offset="1" bit="0" width="8" equals="0x03"/><ak:hid-capture version="1" press="01 03 00" press-length="3" release="01 00 00" release-length="3"/></ak:input>
+        <ak:input id="google-chromecast.right" label="方向右键" short="右" icon="right" kind="button" target="#key-right" order="1" original="false" binding="captured"><ak:source report="captured-buttons" offset="1" bit="0" width="8" equals="0x06"/><ak:hid-capture version="1" press="01 06 00" press-length="3" release="01 00 00" release-length="3"/></ak:input>
+        <ak:input id="google-chromecast.down" label="方向下键" short="下" icon="down" kind="button" target="#key-down" order="2" original="false" binding="captured"><ak:source report="captured-buttons" offset="1" bit="0" width="8" equals="0x04"/><ak:hid-capture version="1" press="01 04 00" press-length="3" release="01 00 00" release-length="3"/></ak:input>
+        <ak:input id="google-chromecast.left" label="方向左键" short="左" icon="left" kind="button" target="#key-left" order="3" original="false" binding="captured"><ak:source report="captured-buttons" offset="1" bit="0" width="8" equals="0x05"/><ak:hid-capture version="1" press="01 05 00" press-length="3" release="01 00 00" release-length="3"/></ak:input>
+        <ak:input id="google-chromecast.center" label="确认键" short="确认" icon="center" kind="button" target="#key-center" order="4" original="false" binding="captured"><ak:source report="captured-buttons" offset="1" bit="0" width="8" equals="0x07"/><ak:hid-capture version="1" press="01 07 00" press-length="3" release="01 00 00" release-length="3"/></ak:input>
+        <ak:input id="google-chromecast.back" label="返回键" short="返回" icon="back" kind="button" target="#key-back" order="5" original="false" binding="captured"><ak:source report="captured-buttons" offset="1" bit="0" width="8" equals="0x0B"/><ak:hid-capture version="1" press="01 0B 00" press-length="3" release="01 00 00" release-length="3"/></ak:input>
+        <ak:input id="google-chromecast.voice" label="语音助手键" short="语音" icon="mic" kind="button" target="#key-voice" order="6" original="false"><ak:source report="voice-control" field="audio-active"/></ak:input>
+        <ak:input id="google-chromecast.home" label="主页键" short="主页" icon="home" kind="button" target="#key-home" order="7" original="false" binding="captured"><ak:source report="captured-buttons" offset="1" bit="0" width="8" equals="0x0A"/><ak:hid-capture version="1" press="01 0A 00" press-length="3" release="01 00 00" release-length="3"/></ak:input>
+        <ak:input id="google-chromecast.mute" label="静音键" short="静音" icon="mute" kind="button" target="#key-mute" order="8" original="false" binding="captured"><ak:source report="captured-buttons" offset="1" bit="0" width="8" equals="0x08"/><ak:hid-capture version="1" press="01 08 00" press-length="3" release="01 00 00" release-length="3"/></ak:input>
+        <ak:input id="google-chromecast.youtube" label="YouTube 键" short="YouTube" icon="tv" kind="button" target="#key-youtube" order="9" original="false" binding="captured"><ak:source report="captured-buttons" offset="1" bit="0" width="8" equals="0x0E"/><ak:hid-capture version="1" press="01 0E 00" press-length="3" release="01 00 00" release-length="3"/></ak:input>
+        <ak:input id="google-chromecast.netflix" label="Netflix 键" short="Netflix" icon="tv" kind="button" target="#key-netflix" order="10" original="false" binding="captured"><ak:source report="captured-buttons" offset="1" bit="0" width="8" equals="0x0F"/><ak:hid-capture version="1" press="01 0F 00" press-length="3" release="01 00 00" release-length="3"/></ak:input>
+        <ak:input id="google-chromecast.power" label="电源键" short="电源" icon="power" kind="button" target="#key-power" order="11" original="false" binding="captured"><ak:source report="captured-buttons" offset="1" bit="0" width="8" equals="0x01"/><ak:hid-capture version="1" press="01 01 00" press-length="3" release="01 00 00" release-length="3"/></ak:input>
+        <ak:input id="google-chromecast.input" label="信号源键" short="信号源" icon="tv" kind="button" target="#key-input" order="12" original="false" binding="captured"><ak:source report="captured-buttons" offset="1" bit="0" width="8" equals="0x11"/><ak:hid-capture version="1" press="01 11 00" press-length="3" release="01 00 00" release-length="3"/></ak:input>
+        <ak:input id="google-chromecast.volumeUp" label="侧键音量加" short="音量加" icon="volumeUp" kind="button" target="#key-volumeUp" order="13" original="false" binding="captured"><ak:source report="captured-buttons" offset="1" bit="0" width="8" equals="0x0C"/><ak:hid-capture version="1" press="01 0C 00" press-length="3" release="01 00 00" release-length="3"/></ak:input>
+        <ak:input id="google-chromecast.volumeDown" label="侧键音量减" short="音量减" icon="volumeDown" kind="button" target="#key-volumeDown" order="14" original="false" binding="captured"><ak:source report="captured-buttons" offset="1" bit="0" width="8" equals="0x0D"/><ak:hid-capture version="1" press="01 0D 00" press-length="3" release="01 00 00" release-length="3"/></ak:input>
+      </ak:inputs>
+      <ak:capabilities>
+        <ak:voice id="voice" trigger-key="google-chromecast.voice"
+                  transport="gatt" engine="google-chromecast-atvv" trigger-modes="hold"
+                  service="AB5E0001-5A21-4F05-BC7D-AF01F617B664"
+                  transmit="AB5E0002-5A21-4F05-BC7D-AF01F617B664"
+                  audio="AB5E0003-5A21-4F05-BC7D-AF01F617B664"
+                  control="AB5E0004-5A21-4F05-BC7D-AF01F617B664"
+                  sample-rate="16000" required="false" />
+      </ak:capabilities>
+    </ak:device>
+  </metadata>
+  <g data-ak-view="front" aria-label="正面">
+    <rect x="12" y="10" width="220" height="720" rx="110" fill="#F7F8FA" stroke="#AAB3BD" stroke-width="2"/>
+    <circle cx="122" cy="123" r="98" fill="#EDF1F5" stroke="#8693A0" stroke-width="3.6"/>
+    <g id="key-up" data-ak-key="google-chromecast.up" data-ak-role="input" role="button" tabindex="0" aria-label="方向上键">
+      <path d="M 52.704 53.704 A 98 98 0 0 1 191.296 53.704 L 148.87 96.13 A 38 38 0 0 0 95.13 96.13 Z" fill="#EDF1F5"/>
+      <path d="M 112 58 L 122 48 L 132 58" fill="none" stroke="#657383" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g id="key-right" data-ak-key="google-chromecast.right" data-ak-role="input" role="button" tabindex="0" aria-label="方向右键">
+      <path d="M 191.296 53.704 A 98 98 0 0 1 191.296 192.296 L 148.87 149.87 A 38 38 0 0 0 148.87 96.13 Z" fill="#EDF1F5"/>
+      <path d="M 187 113 L 197 123 L 187 133" fill="none" stroke="#657383" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g id="key-down" data-ak-key="google-chromecast.down" data-ak-role="input" role="button" tabindex="0" aria-label="方向下键">
+      <path d="M 191.296 192.296 A 98 98 0 0 1 52.704 192.296 L 95.13 149.87 A 38 38 0 0 0 148.87 149.87 Z" fill="#EDF1F5"/>
+      <path d="M 112 188 L 122 198 L 132 188" fill="none" stroke="#657383" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g id="key-left" data-ak-key="google-chromecast.left" data-ak-role="input" role="button" tabindex="0" aria-label="方向左键">
+      <path d="M 52.704 192.296 A 98 98 0 0 1 52.704 53.704 L 95.13 96.13 A 38 38 0 0 0 95.13 149.87 Z" fill="#EDF1F5"/>
+      <path d="M 57 113 L 47 123 L 57 133" fill="none" stroke="#657383" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g id="key-center" data-ak-key="google-chromecast.center" data-ak-role="input" role="button" tabindex="0" aria-label="确认键">
+      <circle cx="122" cy="123" r="38" fill="#FFFFFF" stroke="#8C98A4" stroke-width="1.8"/>
+    </g>
+    <g id="key-back" data-ak-key="google-chromecast.back" data-ak-role="input" role="button" tabindex="0" aria-label="返回键">
+      <circle cx="68" cy="269" r="35" fill="#FFFFFF" stroke="#8C98A4" stroke-width="1.8"/>
+      <path d="M 80 269 H 56 M 66 259 L 56 269 L 66 279" fill="none" stroke="#222A32" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g id="key-voice" data-ak-key="google-chromecast.voice" data-ak-role="input" role="button" tabindex="0" aria-label="语音助手键">
+      <circle cx="176" cy="269" r="35" fill="#20242B" stroke="#191D23" stroke-width="1.8"/>
+      <rect x="170" y="253" width="12" height="21" rx="6" fill="white"/>
+      <path d="M 164 267 A 12 12 0 0 0 188 267 M 176 279 V 285" fill="none" stroke="white" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g id="key-home" data-ak-key="google-chromecast.home" data-ak-role="input" role="button" tabindex="0" aria-label="主页键">
+      <circle cx="68" cy="361" r="35" fill="#FFFFFF" stroke="#8C98A4" stroke-width="1.8"/>
+      <path d="M 55 359 L 68 347 L 81 359 V 374 H 72 V 364 H 64 V 374 H 55 Z" fill="#222A32"/>
+    </g>
+    <g id="key-mute" data-ak-key="google-chromecast.mute" data-ak-role="input" role="button" tabindex="0" aria-label="静音键">
+      <circle cx="176" cy="361" r="35" fill="#FFFFFF" stroke="#8C98A4" stroke-width="1.8"/>
+      <path d="M 160 357 H 166 L 175 348 V 374 L 166 365 H 160 Z" fill="#222A32"/>
+      <path d="M 182 356 L 192 366 M 192 356 L 182 366" fill="none" stroke="#222A32" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g id="key-youtube" data-ak-key="google-chromecast.youtube" data-ak-role="input" role="button" tabindex="0" aria-label="YouTube 键">
+      <circle cx="68" cy="453" r="35" fill="#FFFFFF" stroke="#8C98A4" stroke-width="1.8"/>
+      <path d="M 59 442 L 68 454 L 77 442 M 68 454 V 464" fill="none" stroke="#D73237" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g id="key-netflix" data-ak-key="google-chromecast.netflix" data-ak-role="input" role="button" tabindex="0" aria-label="Netflix 键">
+      <circle cx="176" cy="453" r="35" fill="#FFFFFF" stroke="#8C98A4" stroke-width="1.8"/>
+      <path d="M 168 464 V 442 L 184 464 V 442" fill="none" stroke="#BD1D32" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <rect x="41" y="513" width="162" height="54" rx="27" fill="#E5E9EE"/>
+    <rect x="117" y="538" width="10" height="4" rx="2" fill="#343A43"/>
+    <g id="key-power" data-ak-key="google-chromecast.power" data-ak-role="input" role="button" tabindex="0" aria-label="电源键">
+      <circle cx="68" cy="540" r="20" fill="#FFFFFF" stroke="#8C98A4" stroke-width="1.8"/>
+      <path d="M 68 530 V 539 M 62 533 A 9 9 0 1 0 74 533" fill="none" stroke="#222A32" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g id="key-input" data-ak-key="google-chromecast.input" data-ak-role="input" role="button" tabindex="0" aria-label="信号源键">
+      <circle cx="176" cy="540" r="20" fill="#FFFFFF" stroke="#8C98A4" stroke-width="1.8"/>
+      <path d="M 169 534 V 531 H 185 V 549 H 169 V 546 M 165 540 H 179 M 175 536 L 179 540 L 175 544" fill="none" stroke="#222A32" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+  <g data-ak-view="side" aria-label="右侧音量键">
+    <rect x="240" y="149" width="44" height="124" rx="10" fill="#E5E9EE" stroke="#AAB3BD" stroke-width="1.6"/>
+    <g id="key-volumeUp" data-ak-key="google-chromecast.volumeUp" data-ak-role="input" role="button" tabindex="0" aria-label="侧键音量加">
+      <path d="M 246 210 V 172 A 16 16 0 0 1 278 172 V 210 Z" fill="#FFFFFF" stroke="#8C98A4" stroke-width="1.8"/>
+      <path d="M 254 183 H 270 M 262 175 V 191" fill="none" stroke="#222A32" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g id="key-volumeDown" data-ak-key="google-chromecast.volumeDown" data-ak-role="input" role="button" tabindex="0" aria-label="侧键音量减">
+      <path d="M 246 212 H 278 V 250 A 16 16 0 0 1 246 250 Z" fill="#FFFFFF" stroke="#8C98A4" stroke-width="1.8"/>
+      <path d="M 254 239 H 270" fill="none" stroke="#222A32" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+  <g data-ak-regions="true" fill="transparent" pointer-events="none">
+    <path data-ak-region="google-chromecast.up" data-ak-anchor="122 54"
+          d="M 52.704 53.704 A 98 98 0 0 1 191.296 53.704 L 148.87 96.13 A 38 38 0 0 0 95.13 96.13 Z"/>
+    <path data-ak-region="google-chromecast.right" data-ak-anchor="191 123"
+          d="M 191.296 53.704 A 98 98 0 0 1 191.296 192.296 L 148.87 149.87 A 38 38 0 0 0 148.87 96.13 Z"/>
+    <path data-ak-region="google-chromecast.down" data-ak-anchor="122 192"
+          d="M 191.296 192.296 A 98 98 0 0 1 52.704 192.296 L 95.13 149.87 A 38 38 0 0 0 148.87 149.87 Z"/>
+    <path data-ak-region="google-chromecast.left" data-ak-anchor="53 123"
+          d="M 52.704 192.296 A 98 98 0 0 1 52.704 53.704 L 95.13 96.13 A 38 38 0 0 0 95.13 149.87 Z"/>
+    <path data-ak-region="google-chromecast.center" data-ak-anchor="122 123"
+          d="M 84 123 A 38 38 0 1 0 160 123 A 38 38 0 1 0 84 123 Z"/>
+    <path data-ak-region="google-chromecast.back" data-ak-anchor="68 269"
+          d="M 33 269 A 35 35 0 1 0 103 269 A 35 35 0 1 0 33 269 Z"/>
+    <path data-ak-region="google-chromecast.voice" data-ak-anchor="176 269"
+          d="M 141 269 A 35 35 0 1 0 211 269 A 35 35 0 1 0 141 269 Z"/>
+    <path data-ak-region="google-chromecast.home" data-ak-anchor="68 361"
+          d="M 33 361 A 35 35 0 1 0 103 361 A 35 35 0 1 0 33 361 Z"/>
+    <path data-ak-region="google-chromecast.mute" data-ak-anchor="176 361"
+          d="M 141 361 A 35 35 0 1 0 211 361 A 35 35 0 1 0 141 361 Z"/>
+    <path data-ak-region="google-chromecast.youtube" data-ak-anchor="68 453"
+          d="M 33 453 A 35 35 0 1 0 103 453 A 35 35 0 1 0 33 453 Z"/>
+    <path data-ak-region="google-chromecast.netflix" data-ak-anchor="176 453"
+          d="M 141 453 A 35 35 0 1 0 211 453 A 35 35 0 1 0 141 453 Z"/>
+    <path data-ak-region="google-chromecast.power" data-ak-anchor="68 540"
+          d="M 48 540 A 20 20 0 1 0 88 540 A 20 20 0 1 0 48 540 Z"/>
+    <path data-ak-region="google-chromecast.input" data-ak-anchor="176 540"
+          d="M 156 540 A 20 20 0 1 0 196 540 A 20 20 0 1 0 156 540 Z"/>
+    <path data-ak-region="google-chromecast.volumeUp" data-ak-anchor="262 183"
+          d="M 246 210 V 172 A 16 16 0 0 1 278 172 V 210 Z"/>
+    <path data-ak-region="google-chromecast.volumeDown" data-ak-anchor="262 239"
+          d="M 246 212 H 278 V 250 A 16 16 0 0 1 246 250 Z"/>
+  </g>
+</svg>

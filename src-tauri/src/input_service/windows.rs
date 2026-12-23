@@ -37,7 +37,7 @@ struct QuarborContext {
     mobile_held_keys: std::collections::HashSet<super::remote_actions::HidKey>,
     events: std::collections::VecDeque<super::windows_quarbor::Event>,
     keys: std::collections::VecDeque<RemoteKeyEvent>,
-    voice_taps: std::collections::VecDeque<Instant>,
+    voice_edges: std::collections::VecDeque<(Instant, bool)>,
     pointer_moves: std::collections::VecDeque<crate::devices::hisense_rcf3b65::PointerPosition>,
     device_id: Option<String>,
     device_kind: Option<String>,
@@ -70,7 +70,7 @@ impl Default for QuarborContext {
             mobile_held_keys: std::collections::HashSet::new(),
             events: std::collections::VecDeque::new(),
             keys: std::collections::VecDeque::new(),
-            voice_taps: std::collections::VecDeque::new(),
+            voice_edges: std::collections::VecDeque::new(),
             pointer_moves: std::collections::VecDeque::new(),
             device_id: None,
             device_kind: None,
@@ -1039,14 +1039,14 @@ fn run_context(context: &mut QuarborContext, shared: &Shared, target: String) {
             break;
         }
         #[cfg(not(test))]
-        if sony_voice_input(context).is_some() {
+        if gatt_voice_input(context).is_some() {
             if let (Some(id), Some(app)) = (
                 shared.instance_id.as_deref(),
                 shared.event_app.read().ok().and_then(|app| app.clone()),
             ) {
                 use tauri::Manager;
                 if let Some(audio) = app.try_state::<crate::audio_service::AudioServiceManager>() {
-                    context.voice_taps = audio.take_voice_taps(id, started);
+                    context.voice_edges = audio.take_voice_edges(id, started);
                 }
             }
         }
@@ -1334,14 +1334,18 @@ fn rc902_voice(
 }
 
 #[cfg(windows)]
-fn sony_voice_input(
+fn gatt_voice_input(
     context: &QuarborContext,
 ) -> Option<&'static crate::devices::device_descriptor::InputDescriptor> {
+    let descriptor = context.descriptor?;
+    if let Some(input) = crate::devices::google_chromecast::voice::input(descriptor) {
+        return Some(input);
+    }
     if context.device_kind.as_deref() != Some("rmfTx800c") {
         return None;
     }
     let voice = rc902_voice(context)?;
-    context.descriptor?.inputs.iter().find(|input| {
+    descriptor.inputs.iter().find(|input| {
         input.id == voice.trigger_key
             && input.target.is_some()
             && input.sources.iter().any(|source| {
@@ -1609,11 +1613,11 @@ fn process_remote_actions_inner(
         }
         processed_keys.push(key);
     }
-    let sony_input = sony_voice_input(context);
-    let voice_taps = if sony_input.is_some() && enabled {
-        std::mem::take(&mut context.voice_taps)
+    let gatt_input = gatt_voice_input(context);
+    let voice_edges = if gatt_input.is_some() && enabled {
+        std::mem::take(&mut context.voice_edges)
     } else {
-        context.voice_taps.clear();
+        context.voice_edges.clear();
         std::collections::VecDeque::new()
     };
 
@@ -1629,16 +1633,14 @@ fn process_remote_actions_inner(
         for key in processed_keys {
             actions.edge(key.button, key.pressed, &settings, now);
         }
-        if let Some(input) = sony_input.filter(|_| settings.enabled) {
+        if let Some(input) = gatt_input.filter(|_| settings.enabled) {
             let button = crate::devices::descriptor_registry::input_key(input);
-            for at in voice_taps {
-                for down in [true, false] {
-                    if let Some(engine) = context.descriptor_engine.as_mut() {
-                        engine.set_button_state(&input.id, down);
-                        publish_descriptor_input(context, shared);
-                    }
-                    actions.edge(button, down, &settings, at);
+            for (at, down) in voice_edges {
+                if let Some(engine) = context.descriptor_engine.as_mut() {
+                    engine.set_button_state(&input.id, down);
+                    publish_descriptor_input(context, shared);
                 }
+                actions.edge(button, down, &settings, at);
             }
         }
         actions.tick(now, |output| outputs.push(output));
@@ -3151,6 +3153,59 @@ mod tests {
         }
 
         #[test]
+        fn chromecast_gatt_press_survives_hid_release_until_audio_stops() {
+            let settings: NativeSettings = serde_json::from_value(json!({
+                "enabled": true,
+                "behaviors": {
+                    "google-chromecast.voice": {"click": [{"type": "shortcut", "keys": ["Ctrl", "Win"]}]}
+                }
+            })).unwrap();
+            let mut harness = Harness::new(settings.clone());
+            harness.context.device_kind = Some("googleChromecast".into());
+            harness.context.descriptor =
+                crate::devices::descriptor_registry::bundled_descriptor_for_kind(
+                    "googleChromecast",
+                );
+            harness.context.descriptor_engine = Some(Default::default());
+            let updates = Arc::new(Mutex::new(Vec::new()));
+            let captured = Arc::clone(&updates);
+            Arc::get_mut(&mut harness.channel.shared)
+                .unwrap()
+                .managed_input = Some(Arc::new(move |_, pressed| {
+                captured.lock().unwrap().push(pressed);
+            }));
+            harness.context.voice_edges.push_back((harness.start, true));
+            harness.tick(&settings, 0, &[]);
+            a15_report(&mut harness.context, 1, vec![1, 3, 0]);
+            harness.tick(&settings, 50, &[]);
+            a15_report(&mut harness.context, 2, vec![1, 0, 0]);
+            harness.tick(&settings, 100, &[]);
+            assert_eq!(
+                take_test_keyboard_batches(),
+                [vec![(0xa2, 0)], vec![(0x5b, 1)]]
+            );
+            harness
+                .context
+                .voice_edges
+                .push_back((harness.start + Duration::from_millis(300), false));
+            harness.tick(&settings, 300, &[]);
+            assert_eq!(
+                take_test_keyboard_batches(),
+                [vec![(0x5b, 3)], vec![(0xa2, 2)]]
+            );
+            assert!(harness.context.keyboard.held.is_empty());
+            assert_eq!(
+                *updates.lock().unwrap(),
+                [
+                    vec!["google-chromecast.voice"],
+                    vec!["google-chromecast.up", "google-chromecast.voice"],
+                    vec!["google-chromecast.voice"],
+                    vec![],
+                ]
+            );
+        }
+
+        #[test]
         fn sony_atvv_tap_runs_the_instance_shortcut_and_releases_its_keys() {
             let settings: NativeSettings = serde_json::from_value(json!({
                 "enabled": true,
@@ -3175,7 +3230,10 @@ mod tests {
 
             a15_report(&mut harness.context, 1, vec![4, 0x89, 0, 0, 0]);
             harness.tick(&settings, 0, &[]);
-            harness.context.voice_taps.push_back(harness.start);
+            harness
+                .context
+                .voice_edges
+                .extend([(harness.start, true), (harness.start, false)]);
             harness.tick(&settings, 10, &[]);
             harness.tick(&settings, 700, &[]);
 

@@ -8,10 +8,10 @@ import {
 } from '../scripts/generate-device-descriptors.mjs'
 import { deviceDescriptors } from '../src/devices/generatedDescriptors.ts'
 
-test('the committed device index is generated from all eighteen protocol SVGs', () => {
+test('the committed device index is generated from all nineteen protocol SVGs', () => {
   generateDeviceDescriptors({ check: true })
   assert.deepEqual(deviceDescriptors, readBundledDescriptors())
-  assert.equal(Object.keys(deviceDescriptors).length, 18)
+  assert.equal(Object.keys(deviceDescriptors).length, 19)
   for (const descriptor of Object.values(deviceDescriptors)) {
     assert.equal(new Set(descriptor.inputs.map(input => input.id)).size, descriptor.inputs.length)
     for (const input of descriptor.inputs) {
@@ -20,6 +20,13 @@ test('the committed device index is generated from all eighteen protocol SVGs', 
       assert.ok(input.anchor.y >= 0 && input.anchor.y <= descriptor.viewBox.height)
     }
   }
+})
+
+test('Google Chromecast G9N9N retains its 14 HID inputs and hold-to-talk GATT voice key', () => {
+  const remote = deviceDescriptors['google-chromecast']
+  assert.equal(remote.inputs.length, 15)
+  assert.ok(remote.inputs.some(input => input.id === 'google-chromecast.voice' && input.icon === 'mic'))
+  assert.deepEqual(remote.voice, { engine: 'google-chromecast-atvv', transport: 'gatt', triggerModes: ['hold'] })
 })
 
 test('Sony RMF-TX800C retains its stable inputs and uses click-only GATT voice', () => {
