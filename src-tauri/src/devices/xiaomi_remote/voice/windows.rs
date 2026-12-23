@@ -1,6 +1,7 @@
 use super::atvv::AtvvDecoder;
 use crate::audio_service::{clamp_gain_db, diagnostics::AudioDiagnostics, AudioServiceStatus};
 use crate::devices::cmiot_a15::recording::RecordingMode;
+use crate::devices::google_chromecast;
 use crate::devices::tcl_rc902v::atvv::{
     approved_rc902_service_id, hex_bytes, upsample_8k_to_16k, AtvvSession as Rc902vAtvvSession,
     SessionAction as Rc902vSessionAction, SessionEvent as Rc902vSessionEvent,
@@ -41,7 +42,7 @@ const CONTROL_UUID: GUID = GUID::from_u128(0xab5e0004_5a21_4f05_bc7d_af01f617b66
 const RETRY_DELAY: Duration = Duration::from_secs(2);
 const CONNECTION_POLL: Duration = Duration::from_millis(100);
 const BLUETOOTH_TIMEOUT: Duration = Duration::from_secs(15);
-const MAX_PENDING_VOICE_TAPS: usize = 8;
+const MAX_PENDING_VOICE_EDGES: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GattRemoteKind {
@@ -49,6 +50,7 @@ enum GattRemoteKind {
     TclRc902n,
     TclRc902v,
     SonyRmfTx800c,
+    Chromecast,
 }
 
 impl GattRemoteKind {
@@ -57,6 +59,7 @@ impl GattRemoteKind {
             "tclRc902n" => Self::TclRc902n,
             "tclRc902v" => Self::TclRc902v,
             "rmfTx800c" => Self::SonyRmfTx800c,
+            google_chromecast::KIND => Self::Chromecast,
             _ => Self::Rc003,
         }
     }
@@ -73,7 +76,7 @@ impl GattRemoteKind {
     fn uses_atvv_session(self) -> bool {
         matches!(
             self,
-            Self::TclRc902n | Self::TclRc902v | Self::SonyRmfTx800c
+            Self::TclRc902n | Self::TclRc902v | Self::SonyRmfTx800c | Self::Chromecast
         )
     }
 
@@ -83,6 +86,7 @@ impl GattRemoteKind {
             Self::TclRc902n => "tclRc902n",
             Self::TclRc902v => "tclRc902v",
             Self::SonyRmfTx800c => "rmfTx800c",
+            Self::Chromecast => google_chromecast::KIND,
         }
     }
 
@@ -92,6 +96,7 @@ impl GattRemoteKind {
             Self::TclRc902n => "TCL RC902N",
             Self::TclRc902v => "TCL RC902V",
             Self::SonyRmfTx800c => "Sony RMF-TX800C",
+            Self::Chromecast => "Google G9N9N",
         }
     }
 }
@@ -129,7 +134,7 @@ struct Shared {
     rc902v_session: Mutex<Rc902vAtvvSession>,
     rc902v_command_tx: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
     rc902v_resample_prev: Mutex<Option<i16>>,
-    voice_taps: Mutex<VecDeque<Instant>>,
+    voice_edges: Mutex<VecDeque<(Instant, bool)>>,
     source: AudioSource,
     input: Mutex<()>,
     a15_active: AtomicBool,
@@ -152,14 +157,14 @@ impl Shared {
             status: Mutex::new(AudioServiceStatus::default()),
             protocol: Mutex::new(protocol),
             decoder: Mutex::new(AtvvDecoder::default()),
-            rc902v_session: Mutex::new(if remote_kind == GattRemoteKind::SonyRmfTx800c {
-                Rc902vAtvvSession::on_request_click()
-            } else {
-                Rc902vAtvvSession::default()
+            rc902v_session: Mutex::new(match remote_kind {
+                GattRemoteKind::SonyRmfTx800c => Rc902vAtvvSession::on_request_click(),
+                GattRemoteKind::Chromecast => google_chromecast::voice::session(),
+                _ => Rc902vAtvvSession::default(),
             }),
             rc902v_command_tx: Mutex::new(None),
             rc902v_resample_prev: Mutex::new(None),
-            voice_taps: Mutex::new(VecDeque::new()),
+            voice_edges: Mutex::new(VecDeque::new()),
             source: windows_vmic::source(),
             input: Mutex::new(()),
             a15_active: AtomicBool::new(false),
@@ -173,10 +178,31 @@ impl Shared {
     }
 
     fn update_status(&self, update: impl FnOnce(&mut AudioServiceStatus)) {
-        if let Ok(mut status) = self.status.lock() {
+        let voice_edge = if let Ok(mut status) = self.status.lock() {
+            let was_forwarding = status.forwarding;
             update(&mut status);
             self.recording_indicator
                 .set(status.forwarding || self.a15_active.load(Ordering::Acquire));
+            (self.remote_kind == GattRemoteKind::Chromecast && was_forwarding != status.forwarding)
+                .then_some(status.forwarding)
+        } else {
+            None
+        };
+        if let Some(down) = voice_edge {
+            self.queue_voice_edges(Instant::now(), &[down]);
+        }
+    }
+
+    fn queue_voice_edges(&self, at: Instant, states: &[bool]) {
+        let mut edges = self.voice_edges.lock().unwrap();
+        if !self.enabled.load(Ordering::Acquire) {
+            return;
+        }
+        for &down in states {
+            if edges.len() == MAX_PENDING_VOICE_EDGES {
+                edges.pop_front();
+            }
+            edges.push_back((at, down));
         }
     }
 
@@ -218,8 +244,11 @@ impl Shared {
     }
 
     fn wants_ble_connection(&self) -> bool {
-        if self.remote_kind == GattRemoteKind::SonyRmfTx800c {
-            // Sony control notifications also drive button mappings.
+        if matches!(
+            self.remote_kind,
+            GattRemoteKind::SonyRmfTx800c | GattRemoteKind::Chromecast
+        ) {
+            // GATT voice control notifications also drive button mappings.
             self.enabled.load(Ordering::Acquire)
         } else {
             self.driver_connected()
@@ -400,7 +429,7 @@ impl AudioService {
         }
         self.shared.ble_refresh.store(true, Ordering::Release);
         if !enabled {
-            self.shared.voice_taps.lock().unwrap().clear();
+            self.shared.voice_edges.lock().unwrap().clear();
             self.shared.set_a15_recording(false);
             self.shared.source.clear();
             self.shared.update_status(|status| {
@@ -444,14 +473,14 @@ impl AudioService {
         self.shared.dispatch_rc902v_action(action);
     }
 
-    pub(crate) fn take_voice_taps(&self, since: Instant) -> VecDeque<Instant> {
-        let mut taps = self.shared.voice_taps.lock().unwrap();
+    pub(crate) fn take_voice_edges(&self, since: Instant) -> VecDeque<(Instant, bool)> {
+        let mut edges = self.shared.voice_edges.lock().unwrap();
         if !self.shared.enabled.load(Ordering::Acquire) {
-            taps.clear();
+            edges.clear();
         } else {
-            taps.retain(|time| *time >= since);
+            edges.retain(|(time, _)| *time >= since);
         }
-        std::mem::take(&mut *taps)
+        std::mem::take(&mut *edges)
     }
 
     pub fn status(&self) -> AudioServiceStatus {
@@ -1304,13 +1333,7 @@ fn apply_rc902v_events(shared: &Shared, events: Vec<Rc902vSessionEvent>) {
     for event in events {
         match event {
             Rc902vSessionEvent::VoiceTap(at) => {
-                let mut taps = shared.voice_taps.lock().unwrap();
-                if shared.enabled.load(Ordering::Acquire) {
-                    if taps.len() == MAX_PENDING_VOICE_TAPS {
-                        taps.pop_front();
-                    }
-                    taps.push_back(at);
-                }
+                shared.queue_voice_edges(at, &[true, false]);
             }
             Rc902vSessionEvent::Capabilities(caps) => {
                 log::info!(
@@ -1397,7 +1420,9 @@ fn apply_rc902v_events(shared: &Shared, events: Vec<Rc902vSessionEvent>) {
                 });
             }
             Rc902vSessionEvent::Disconnected => {
-                shared.voice_taps.lock().unwrap().clear();
+                if shared.remote_kind == GattRemoteKind::SonyRmfTx800c {
+                    shared.voice_edges.lock().unwrap().clear();
+                }
                 shared.reset_voice_session();
             }
         }
@@ -1609,7 +1634,7 @@ mod tests {
         search[0] = 0x08;
 
         handle_rc902v_control_packet(&audio.shared, &search, &tx, false);
-        assert!(audio.take_voice_taps(since).is_empty());
+        assert!(audio.take_voice_edges(since).is_empty());
         handle_rc902v_control_packet(
             &audio.shared,
             &[0x0b, 1, 0, 2, 0, 0, 0xa0, 0, 0],
@@ -1617,16 +1642,67 @@ mod tests {
             false,
         );
         handle_rc902v_control_packet(&audio.shared, &search, &tx, false);
-        assert_eq!(audio.take_voice_taps(since).len(), 1);
-        assert!(audio.take_voice_taps(since).is_empty());
+        assert_eq!(
+            audio
+                .take_voice_edges(since)
+                .into_iter()
+                .map(|(_, down)| down)
+                .collect::<Vec<_>>(),
+            [true, false]
+        );
+        assert!(audio.take_voice_edges(since).is_empty());
         assert!(rx.try_recv().is_err());
 
         handle_rc902v_control_packet(&audio.shared, &search, &tx, false);
         audio.set_enabled(false);
-        assert!(audio.take_voice_taps(since).is_empty());
+        assert!(audio.take_voice_edges(since).is_empty());
         handle_rc902v_control_packet(&audio.shared, &search, &tx, false);
         audio.set_enabled(true);
-        assert!(audio.take_voice_taps(since).is_empty());
+        assert!(audio.take_voice_edges(since).is_empty());
+    }
+
+    #[test]
+    fn chromecast_a0_uses_gatt_for_hold_audio_and_release() {
+        let audio = AudioService::start_paused_for("googleChromecast", None);
+        audio.set_enabled(true);
+        let shared = &audio.shared;
+        let since = Instant::now();
+        let (tx, rx) = mpsc::channel();
+        let init = shared
+            .rc902v_session
+            .lock()
+            .unwrap()
+            .begin_negotiation(since);
+        assert_eq!(init.tx_commands, [vec![0x0a, 1, 0, 0, 2, 3]]);
+        let edges = || {
+            audio
+                .take_voice_edges(since)
+                .into_iter()
+                .map(|(_, down)| down)
+                .collect::<Vec<_>>()
+        };
+        let control = |bytes: &[u8]| handle_rc902v_control_packet(shared, bytes, &tx, true);
+        control(&[0x0b, 1, 0, 2, 3, 0, 128, 0, 0]);
+        control(&[0x08]);
+        assert!(edges().is_empty());
+        control(&[4, 3, 2, 26]);
+        handle_rc902v_audio_packet(shared, &[0x77; 64], &tx);
+        control(&[4, 3, 2, 26]);
+        handle_rc902v_audio_packet(shared, &[0x77; 64], &tx);
+        assert_eq!(edges(), [true]);
+        assert!(audio.status_with_driver(ready_driver()).forwarding);
+        assert_eq!(shared.source.queued_samples(), 256);
+        control(&[0, 2]);
+        control(&[0, 2]);
+        assert_eq!(edges(), [false]);
+        assert!(!audio.status_with_driver(ready_driver()).forwarding);
+        assert!(rx.try_recv().is_err());
+        control(&[4, 3, 2, 129]);
+        assert_eq!(edges(), [true]);
+        let events = shared.rc902v_session.lock().unwrap().disconnect().events;
+        super::apply_rc902v_events(shared, events);
+        assert_eq!(edges(), [false]);
+        assert!(!audio.status_with_driver(ready_driver()).forwarding);
     }
 
     #[test]

@@ -18,6 +18,7 @@ pub(crate) const KINDS: &[&str] = &[
     "tclRc902n",
     "tclRc902v",
     "rmfTx800c",
+    super::google_chromecast::KIND,
     "hisenseRcf3b65",
     "phicommDb1R",
     "oneplusRc001a",
@@ -801,6 +802,7 @@ pub(crate) fn bundled_descriptor_for_kind(kind: &str) -> Option<&'static DeviceD
         "tclRc902n" => crate::devices::tcl_rc902n::descriptor(),
         "tclRc902v" => crate::devices::tcl_rc902v::descriptor(),
         "rmfTx800c" => rmf_tx800c(),
+        super::google_chromecast::KIND => super::google_chromecast::descriptor(),
         "hisenseRcf3b65" => crate::devices::hisense_rcf3b65::descriptor(),
         "phicommDb1R" => crate::devices::phicomm_db1_r::descriptor(),
         "oneplusRc001a" => crate::devices::oneplus_rc_001a::descriptor(),
@@ -984,6 +986,13 @@ pub(crate) fn original_usage(kind: &str, key: &str) -> Option<(u16, u16)> {
 
 pub(crate) fn voice_engine(kind: &str) -> Option<&'static str> {
     Some(&descriptor_for_kind(kind)?.voices.first()?.engine)
+}
+
+pub(crate) fn uses_gatt_voice(kind: &str) -> bool {
+    matches!(
+        voice_engine(kind),
+        Some("rc003-atvv" | "tcl-rc902v-atvv" | super::google_chromecast::VOICE_ENGINE)
+    )
 }
 
 pub(crate) fn voice_key(kind: &str) -> Option<&'static str> {

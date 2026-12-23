@@ -438,9 +438,27 @@ pub(crate) struct SessionStats {
     pub dropped_non_streaming_packets: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SessionProfile {
+    pub model: InteractionModel,
+    pub caps_request: [u8; 6],
+    pub ignore_duplicate_start: bool,
+    pub accept_unsolicited_stop: bool,
+}
+
+impl SessionProfile {
+    fn recording_mode(self) -> RecordingMode {
+        if self.model == InteractionModel::OnRequest {
+            RecordingMode::Click
+        } else {
+            RecordingMode::Hold
+        }
+    }
+}
+
 pub(crate) struct AtvvSession {
     state: SessionState,
-    interaction_model: InteractionModel,
+    profile: SessionProfile,
     recording_mode: RecordingMode,
     capabilities: Option<Capabilities>,
     active_codec: AdpcmCodec,
@@ -464,10 +482,21 @@ pub(crate) struct AtvvSession {
 
 impl Default for AtvvSession {
     fn default() -> Self {
+        Self::with_profile(SessionProfile {
+            model: InteractionModel::Htt,
+            caps_request: AtvvV10::get_caps(),
+            ignore_duplicate_start: false,
+            accept_unsolicited_stop: false,
+        })
+    }
+}
+
+impl AtvvSession {
+    pub(crate) fn with_profile(profile: SessionProfile) -> Self {
         Self {
             state: SessionState::Disconnected,
-            interaction_model: InteractionModel::Htt,
-            recording_mode: RecordingMode::Hold,
+            recording_mode: profile.recording_mode(),
+            profile,
             capabilities: None,
             active_codec: AdpcmCodec::Adpcm16k,
             active_stream_id: None,
@@ -488,15 +517,14 @@ impl Default for AtvvSession {
             stats: SessionStats::default(),
         }
     }
-}
 
-impl AtvvSession {
     pub(crate) fn on_request_click() -> Self {
-        Self {
-            interaction_model: InteractionModel::OnRequest,
-            recording_mode: RecordingMode::Click,
-            ..Self::default()
-        }
+        Self::with_profile(SessionProfile {
+            model: InteractionModel::OnRequest,
+            caps_request: AtvvV10::get_caps_with_models(0x00),
+            ignore_duplicate_start: false,
+            accept_unsolicited_stop: false,
+        })
     }
 
     #[cfg(test)]
@@ -518,11 +546,7 @@ impl AtvvSession {
         _mode: RecordingMode,
         _now: Instant,
     ) -> SessionAction {
-        self.recording_mode = if self.interaction_model == InteractionModel::OnRequest {
-            RecordingMode::Click
-        } else {
-            RecordingMode::Hold
-        };
+        self.recording_mode = self.profile.recording_mode();
         SessionAction::default()
     }
 
@@ -546,11 +570,7 @@ impl AtvvSession {
         self.state = SessionState::Negotiating;
         self.negotiating_since = Some(now);
         SessionAction {
-            tx_commands: vec![if self.interaction_model == InteractionModel::OnRequest {
-                AtvvV10::get_caps_with_models(0x00).to_vec()
-            } else {
-                AtvvV10::get_caps().to_vec()
-            }],
+            tx_commands: vec![self.profile.caps_request.to_vec()],
             events: Vec::new(),
         }
     }
@@ -820,7 +840,7 @@ impl AtvvSession {
         };
         self.active_codec = preferred_codec;
         self.capabilities = Some(caps.clone());
-        if caps.version != ProtocolVersion::V10 || caps.model != self.interaction_model {
+        if caps.version != ProtocolVersion::V10 || caps.model != self.profile.model {
             let error = AtvvError::UnsupportedModel {
                 version: caps.version,
                 raw_model: caps.raw_model,
@@ -885,13 +905,16 @@ impl AtvvSession {
             return;
         };
         let version = caps.version;
+        if self.profile.ignore_duplicate_start && self.active_stream_id == Some(stream_id) {
+            return;
+        }
         let was_mic_open_pending = std::mem::replace(&mut self.mic_open_pending, false);
 
-        if reason != self.interaction_model as u8 {
+        if reason != self.profile.model as u8 {
             out.tx_commands.push(encode_mic_close(version, stream_id));
             out.events.push(SessionEvent::Error(format!(
                 "ATVV rejected AUDIO_START reason=0x{reason:02x} stream_id={stream_id} for model=0x{:02x}",
-                self.interaction_model as u8
+                self.profile.model as u8
             )));
             return;
         }
@@ -1020,7 +1043,11 @@ impl AtvvSession {
 
     fn on_audio_stop(&mut self, reason: u8, now: Instant, out: &mut SessionAction) {
         // A delayed AUDIO_STOP(reason=0x00) acknowledging an earlier MIC_CLOSE must not kill a newly opened stream.
-        if reason == 0x00 && self.active_stream_id.is_some() && self.closing_stream_id.is_none() {
+        if !self.profile.accept_unsolicited_stop
+            && reason == 0x00
+            && self.active_stream_id.is_some()
+            && self.closing_stream_id.is_none()
+        {
             return;
         }
         self.closing_stream_id = None;

@@ -1035,6 +1035,280 @@ export const deviceDescriptors = {
       }
     ]
   },
+  "google-chromecast": {
+    "id": "google-chromecast",
+    "ariaLabel": "Google Chromecast Voice Remote (G9N9N)",
+    "artworkUrl": "/device-descriptors/google-chromecast.svg",
+    "identities": [
+      {
+        "vendorIds": [
+          6353
+        ],
+        "productIds": [
+          37968
+        ],
+        "softwareContains": "",
+        "softwareFallback": false,
+        "windowsPrefix": "BTHLEDEVICE",
+        "informationRequired": true,
+        "modelContains": "A0",
+        "manufacturerContains": "Google Inc."
+      }
+    ],
+    "voice": {
+      "engine": "google-chromecast-atvv",
+      "transport": "gatt",
+      "triggerModes": [
+        "hold"
+      ]
+    },
+    "viewBox": {
+      "width": 292,
+      "height": 740
+    },
+    "inputs": [
+      {
+        "id": "google-chromecast.up",
+        "stableId": "google-chromecast.up",
+        "label": "方向上键",
+        "short": "上",
+        "icon": "up",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 0,
+        "path": "M 52.704 53.704 A 98 98 0 0 1 191.296 53.704 L 148.87 96.13 A 38 38 0 0 0 95.13 96.13 Z",
+        "anchor": {
+          "x": 122,
+          "y": 54
+        }
+      },
+      {
+        "id": "google-chromecast.right",
+        "stableId": "google-chromecast.right",
+        "label": "方向右键",
+        "short": "右",
+        "icon": "right",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 1,
+        "path": "M 191.296 53.704 A 98 98 0 0 1 191.296 192.296 L 148.87 149.87 A 38 38 0 0 0 148.87 96.13 Z",
+        "anchor": {
+          "x": 191,
+          "y": 123
+        }
+      },
+      {
+        "id": "google-chromecast.down",
+        "stableId": "google-chromecast.down",
+        "label": "方向下键",
+        "short": "下",
+        "icon": "down",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 2,
+        "path": "M 191.296 192.296 A 98 98 0 0 1 52.704 192.296 L 95.13 149.87 A 38 38 0 0 0 148.87 149.87 Z",
+        "anchor": {
+          "x": 122,
+          "y": 192
+        }
+      },
+      {
+        "id": "google-chromecast.left",
+        "stableId": "google-chromecast.left",
+        "label": "方向左键",
+        "short": "左",
+        "icon": "left",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 3,
+        "path": "M 52.704 192.296 A 98 98 0 0 1 52.704 53.704 L 95.13 96.13 A 38 38 0 0 0 95.13 149.87 Z",
+        "anchor": {
+          "x": 53,
+          "y": 123
+        }
+      },
+      {
+        "id": "google-chromecast.center",
+        "stableId": "google-chromecast.center",
+        "label": "确认键",
+        "short": "确认",
+        "icon": "center",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 4,
+        "path": "M 84 123 A 38 38 0 1 0 160 123 A 38 38 0 1 0 84 123 Z",
+        "anchor": {
+          "x": 122,
+          "y": 123
+        }
+      },
+      {
+        "id": "google-chromecast.back",
+        "stableId": "google-chromecast.back",
+        "label": "返回键",
+        "short": "返回",
+        "icon": "back",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 5,
+        "path": "M 33 269 A 35 35 0 1 0 103 269 A 35 35 0 1 0 33 269 Z",
+        "anchor": {
+          "x": 68,
+          "y": 269
+        }
+      },
+      {
+        "id": "google-chromecast.voice",
+        "stableId": "google-chromecast.voice",
+        "label": "语音助手键",
+        "short": "语音",
+        "icon": "mic",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 6,
+        "path": "M 141 269 A 35 35 0 1 0 211 269 A 35 35 0 1 0 141 269 Z",
+        "anchor": {
+          "x": 176,
+          "y": 269
+        }
+      },
+      {
+        "id": "google-chromecast.home",
+        "stableId": "google-chromecast.home",
+        "label": "主页键",
+        "short": "主页",
+        "icon": "home",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 7,
+        "path": "M 33 361 A 35 35 0 1 0 103 361 A 35 35 0 1 0 33 361 Z",
+        "anchor": {
+          "x": 68,
+          "y": 361
+        }
+      },
+      {
+        "id": "google-chromecast.mute",
+        "stableId": "google-chromecast.mute",
+        "label": "静音键",
+        "short": "静音",
+        "icon": "mute",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 8,
+        "path": "M 141 361 A 35 35 0 1 0 211 361 A 35 35 0 1 0 141 361 Z",
+        "anchor": {
+          "x": 176,
+          "y": 361
+        }
+      },
+      {
+        "id": "google-chromecast.youtube",
+        "stableId": "google-chromecast.youtube",
+        "label": "YouTube 键",
+        "short": "YouTube",
+        "icon": "tv",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 9,
+        "path": "M 33 453 A 35 35 0 1 0 103 453 A 35 35 0 1 0 33 453 Z",
+        "anchor": {
+          "x": 68,
+          "y": 453
+        }
+      },
+      {
+        "id": "google-chromecast.netflix",
+        "stableId": "google-chromecast.netflix",
+        "label": "Netflix 键",
+        "short": "Netflix",
+        "icon": "tv",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 10,
+        "path": "M 141 453 A 35 35 0 1 0 211 453 A 35 35 0 1 0 141 453 Z",
+        "anchor": {
+          "x": 176,
+          "y": 453
+        }
+      },
+      {
+        "id": "google-chromecast.power",
+        "stableId": "google-chromecast.power",
+        "label": "电源键",
+        "short": "电源",
+        "icon": "power",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 11,
+        "path": "M 48 540 A 20 20 0 1 0 88 540 A 20 20 0 1 0 48 540 Z",
+        "anchor": {
+          "x": 68,
+          "y": 540
+        }
+      },
+      {
+        "id": "google-chromecast.input",
+        "stableId": "google-chromecast.input",
+        "label": "信号源键",
+        "short": "信号源",
+        "icon": "tv",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 12,
+        "path": "M 156 540 A 20 20 0 1 0 196 540 A 20 20 0 1 0 156 540 Z",
+        "anchor": {
+          "x": 176,
+          "y": 540
+        }
+      },
+      {
+        "id": "google-chromecast.volumeUp",
+        "stableId": "google-chromecast.volumeUp",
+        "label": "侧键音量加",
+        "short": "音量加",
+        "icon": "volumeUp",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 13,
+        "path": "M 246 210 V 172 A 16 16 0 0 1 278 172 V 210 Z",
+        "anchor": {
+          "x": 262,
+          "y": 183
+        }
+      },
+      {
+        "id": "google-chromecast.volumeDown",
+        "stableId": "google-chromecast.volumeDown",
+        "label": "侧键音量减",
+        "short": "音量减",
+        "icon": "volumeDown",
+        "kind": "button",
+        "threshold": 0.55,
+        "releaseThreshold": 0.35,
+        "order": 14,
+        "path": "M 246 212 H 278 V 250 A 16 16 0 0 1 246 250 Z",
+        "anchor": {
+          "x": 262,
+          "y": 239
+        }
+      }
+    ]
+  },
   "gs-r30d": {
     "id": "china-mobile.gs-r30d",
     "ariaLabel": "中国移动 GS-R30D",
