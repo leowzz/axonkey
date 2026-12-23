@@ -1,0 +1,95 @@
+name: Build unsigned macOS
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to build
+        required: true
+        default: v1.10.26
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos-unsigned:
+    name: Build unsigned macOS DMG
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      TAG_NAME: ${{ inputs.tag || github.ref_name }}
+
+    steps:
+      - name: Check out selected tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Verify version
+        shell: bash
+        run: |
+          cp .env.example .env
+          node scripts/repo-version.mjs check "$TAG_NAME"
+          echo "APP_VERSION=$(node scripts/repo-version.mjs get --env-file .env.example)" >> "$GITHUB_ENV"
+
+      - name: Build unsigned macOS audio resources
+        run: MACOS_ARCH=universal APPLE_SIGNING_IDENTITY=- REQUIRE_SIGNED_INSTALLER=0 make build-macos-audio
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build unsigned DMG
+        run: npm run tauri build -- --bundles dmg --config src-tauri/tauri.unsigned.conf.json
+
+      - name: Prepare release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle_dir="src-tauri/target/universal-apple-darwin/release/bundle/dmg"
+          dmg_files=("$bundle_dir"/*.dmg)
+          if (( ${#dmg_files[@]} != 1 )); then
+            echo "Expected exactly one DMG, found ${#dmg_files[@]}." >&2
+            exit 1
+          fi
+          release_dir="$RUNNER_TEMP/axonkey-unsigned-macos-release"
+          mkdir -p "$release_dir"
+          output="$release_dir/Axonkey_${APP_VERSION}_unsigned.dmg"
+          cp "${dmg_files[0]}" "$output"
+          shasum -a 256 "$output" | sed "s#  $release_dir/#  #" > "$output.sha256"
+          echo "RELEASE_DIR=$release_dir" >> "$GITHUB_ENV"
+
+      - name: Upload unsigned DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Axonkey-${{ env.APP_VERSION }}-macos-universal-unsigned
+          path: ${{ env.RELEASE_DIR }}/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish unsigned DMG to Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --title "Axonkey $TAG_NAME" --notes "macOS 未签名安装包。" --verify-tag
+          fi
+          gh release upload "$TAG_NAME" "$RELEASE_DIR"/* --repo "$GITHUB_REPOSITORY" --clobber
