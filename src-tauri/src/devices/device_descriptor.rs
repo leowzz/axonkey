@@ -406,6 +406,7 @@ fn parse_voice(attrs: &BTreeMap<String, String>) -> Result<VoiceDescriptor, Desc
             engine.as_str(),
             "rc003-atvv"
                 | "tcl-rc902v-atvv"
+                | super::google_chromecast::VOICE_ENGINE
                 | "cmiot-a15.g7221"
                 | "obe-rcu-r5.sbc"
                 | "tcl-rc802a.ico"

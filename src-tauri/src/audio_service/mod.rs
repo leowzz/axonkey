@@ -41,14 +41,19 @@ pub(crate) fn clamp_gain_db(gain: i16) -> i16 {
     gain.clamp(AUDIO_GAIN_MIN_DB, AUDIO_GAIN_MAX_DB)
 }
 
+pub(crate) mod atvv;
 #[cfg(any(target_os = "windows", target_os = "macos", test))]
 pub(crate) mod diagnostics;
 #[cfg(target_os = "macos")]
 pub(crate) mod signal_monitor;
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 use self::AudioService as PlatformAudioService;
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 use crate::devices::xiaomi_remote::voice::AudioService as PlatformAudioService;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use self::windows::AudioService as PlatformAudioService;
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub struct AudioService;
@@ -305,13 +310,13 @@ impl AudioServiceManager {
     }
 
     #[cfg(all(windows, not(test)))]
-    pub(crate) fn take_voice_taps(
+    pub(crate) fn take_voice_edges(
         &self,
         instance_id: &str,
         since: std::time::Instant,
-    ) -> std::collections::VecDeque<std::time::Instant> {
+    ) -> std::collections::VecDeque<(std::time::Instant, bool)> {
         self.service(Some(instance_id))
-            .map(|service| service.take_voice_taps(since))
+            .map(|service| service.take_voice_edges(since))
             .unwrap_or_default()
     }
 }
@@ -451,10 +456,7 @@ fn reconcile_targets(
 }
 
 fn service_identity(target: &AudioTarget) -> (String, Option<String>) {
-    let address = if matches!(
-        crate::devices::descriptor_registry::voice_engine(&target.kind),
-        Some("rc003-atvv" | "tcl-rc902v-atvv")
-    ) {
+    let address = if crate::devices::descriptor_registry::uses_gatt_voice(&target.kind) {
         target.voice_target.clone()
     } else {
         None

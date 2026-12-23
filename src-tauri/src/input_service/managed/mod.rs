@@ -3486,10 +3486,8 @@ fn run(shared: Arc<Shared>) {
                     .get(&instance.id)
                     .is_some_and(|status| status.recording);
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
-                if matches!(
-                    crate::devices::descriptor_registry::voice_engine(&instance.kind),
-                    Some("rc003-atvv" | "tcl-rc902v-atvv")
-                ) && enabled
+                if crate::devices::descriptor_registry::uses_gatt_voice(&instance.kind)
+                    && enabled
                     && instance.enabled
                 {
                     let app = lock_or_recover(&shared.app);

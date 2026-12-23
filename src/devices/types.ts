@@ -58,6 +58,7 @@ export type BuiltinDeviceKind =
   | 'tclRc902n'
   | 'tclRc902v'
   | 'rmfTx800c'
+  | 'googleChromecast'
   | 'hisenseRcf3b65'
   | 'phicommDb1R'
   | 'oneplusRc001a'

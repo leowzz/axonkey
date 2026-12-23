@@ -1,5 +1,5 @@
 #[derive(Default)]
-pub(super) struct AtvvDecoder {
+pub(crate) struct AtvvDecoder {
     pending: Vec<u8>,
     predictor: i32,
     step_index: i32,
@@ -8,23 +8,23 @@ pub(super) struct AtvvDecoder {
 
 impl AtvvDecoder {
     #[cfg(target_os = "macos")]
-    pub(super) fn pending_bytes(&self) -> usize {
+    pub(crate) fn pending_bytes(&self) -> usize {
         self.pending.len()
     }
 
-    pub(super) fn reset_session(&mut self) {
+    pub(crate) fn reset_session(&mut self) {
         self.pending.clear();
         self.predictor = 0;
         self.step_index = 0;
         self.pending_sync = None;
     }
 
-    pub(super) fn synchronize(&mut self, predictor: i32, step_index: i32) {
+    pub(crate) fn synchronize(&mut self, predictor: i32, step_index: i32) {
         self.pending.clear();
         self.pending_sync = Some((predictor, step_index));
     }
 
-    pub(super) fn append(&mut self, packet: &[u8], frame_size: usize) -> Vec<Vec<i16>> {
+    pub(crate) fn append(&mut self, packet: &[u8], frame_size: usize) -> Vec<Vec<i16>> {
         let frame_size = frame_size.clamp(1, 2048);
         self.pending.extend_from_slice(packet);
         let frame_count = self.pending.len() / frame_size;

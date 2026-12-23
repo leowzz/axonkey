@@ -20,10 +20,7 @@ const AUDIO_SETTINGS_KEY: &str = "axonkey.audio-settings.v2";
 
 fn apply_gatt_recording_status(snapshot: &mut DeviceSnapshot, audio_service: &AudioServiceManager) {
     for instance in &snapshot.store.instances {
-        if matches!(
-            devices::descriptor_registry::voice_engine(&instance.kind),
-            Some("rc003-atvv" | "tcl-rc902v-atvv")
-        ) {
+        if devices::descriptor_registry::uses_gatt_voice(&instance.kind) {
             if let Some(status) = snapshot.runtime.get_mut(&instance.id) {
                 status.recording = audio_service.status(Some(&instance.id)).forwarding;
             }

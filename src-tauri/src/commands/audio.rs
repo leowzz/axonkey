@@ -17,6 +17,7 @@ pub(crate) fn audio_targets(snapshot: &DeviceSnapshot) -> Vec<AudioTarget> {
         .filter(
             |instance| match devices::descriptor_registry::voice_engine(&instance.kind) {
                 Some("rc003-atvv" | "tcl-rc902v-atvv") => true,
+                Some(devices::google_chromecast::VOICE_ENGINE) => cfg!(windows),
                 Some("cmiot-a15.g7221" | "obe-rcu-r5.sbc" | "tcl-rc802a.ico") => {
                     cfg!(any(windows, target_os = "macos"))
                 }
@@ -43,10 +44,7 @@ pub(crate) fn audio_targets(snapshot: &DeviceSnapshot) -> Vec<AudioTarget> {
                         )
                     });
             let voice_target =
-                if matches!(
-                    devices::descriptor_registry::voice_engine(&instance.kind),
-                    Some("rc003-atvv" | "tcl-rc902v-atvv")
-                ) {
+                if devices::descriptor_registry::uses_gatt_voice(&instance.kind) {
                     Some(instance.voice_target.clone().or_else(|| {
                         bound_device.and_then(|device| device.bluetooth_address.clone())
                     })?)
