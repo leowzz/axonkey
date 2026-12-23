@@ -56,7 +56,7 @@
 
 - Windows System 日志中的 BTHUSB Event 5 在 21:29:10、21:34:17、21:38:34、21:39:26 报告“蓝牙驱动程序需要某一大小的 HCI 事件，但是没有收到”。它们出现在部分重连窗口内，但不足以证明是每次断连的原因。
 - Realtek 适配器和 RC003 HID 设备的 `MSPower_DeviceEnable.Enable` 均为 `True`。这只是电源管理设置，未证明此次发生了省电断开。
-- [Windows 语音实现](../src-tauri/src/audio_service/windows.rs) 的 `VoiceConnection::run` 检查 `BluetoothLEDevice.ConnectionStatus()`，在读到 `Disconnected` 后返回错误；外层清理连接并等待 2 秒后重试。未发现约 46 秒的应用主动断开计时器。日志中的断开文字来自 Windows 设备状态，并非单纯“没有音频数据”。
+- [Windows 语音实现](../src-tauri/src/devices/xiaomi_remote/voice/windows.rs) 的 `VoiceConnection::run` 检查 `BluetoothLEDevice.ConnectionStatus()`，在读到 `Disconnected` 后返回错误；外层清理连接并等待 2 秒后重试。未发现约 46 秒的应用主动断开计时器。日志中的断开文字来自 Windows 设备状态，并非单纯“没有音频数据”。
 
 ## 当前判断与软件修复边界
 
