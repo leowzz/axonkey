@@ -59,6 +59,10 @@
 
 驱动和权限均可按应用内引导设置。支持的设备型号及各平台可用功能以应用内列表和设备状态为准。只使用鼠标映射时无需遥控器，Windows 也无需输入驱动。目前不支持普通键盘映射或 Linux。
 
+### Google G9N9N 遥控器
+
+Windows 版已实测 Google Chromecast Voice Remote A0，支持 14 个按键和按住语音键说话。拼多多上标注为 G9N9N 的遥控器可能来自不同批次，外观相同的设备也可能使用不同主板或蓝牙协议。购买前请向卖家确认电池仓或设备标签上的具体型号，并确认话筒键支持持续按住说话，不是只能短按或开关式录音。可参考[无线麦项目的设备购买提示](https://github.com/ZSTDJan/windows-remote-mic-app#支持的设备)。
+
 ## 开始使用
 
 1. 下载并安装：macOS 将应用拖入“应用程序”；Windows 运行安装包。
@@ -116,3 +120,4 @@ Windows 按键映射和虚拟麦克风使用 `QuarborUniversalKeyboardDriver`和
 <p align="center">
 <img src="./docs/images/sponsor-wechat.webp" width="320" alt="微信赞赏码：投喂一点Token">
 </p>
+
