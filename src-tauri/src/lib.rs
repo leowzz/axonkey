@@ -468,6 +468,7 @@ mod tests {
                 "tclRc902n",
                 "tclRc902v",
                 "rmfTx800c",
+                "googleChromecast",
             ]
         } else if cfg!(target_os = "macos") {
             vec![
@@ -492,11 +493,8 @@ mod tests {
             expected
         );
         for target in targets {
-            let address = matches!(
-                super::devices::descriptor_registry::voice_engine(&target.kind),
-                Some("rc003-atvv" | "tcl-rc902v-atvv")
-            )
-            .then_some("AA:BB:CC:DD:EE:FF");
+            let address = super::devices::descriptor_registry::uses_gatt_voice(&target.kind)
+                .then_some("AA:BB:CC:DD:EE:FF");
             assert_eq!(target.voice_target.as_deref(), address);
             assert_eq!(target.gain_db, 6);
             assert_eq!(target.enabled, target.kind != "xmBt29");

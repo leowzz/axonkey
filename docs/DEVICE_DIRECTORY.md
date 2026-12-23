@@ -2,7 +2,7 @@
 
 设备实现按型号聚合，所有物理设备与手机端均通过独立实例层（`DeviceHub` / `InstanceWorkspace`）管理扫描、绑定、多配置文件、应用专属配置和后台监听，允许同型号多实例；系统鼠标保留独立的系统级配置入口。概念、平台差异和接入步骤见 [设备集成约定](DEVICE_INTEGRATION.md)。
 
-## 内置设备清单（16 款 SVG 描述符 + 系统鼠标）
+## 内置设备清单（19 款 SVG 描述符 + 系统鼠标）
 
 运行时内置描述符位于 `public/device-descriptors/`，同时支持云端同步描述符（`cloud-device-descriptors.json`）与本机自定义热加载（`app_data_dir()/custom-devices/`），加载优先级为 **本机自定义 > 云端同步 > 内置兜底**。
 
@@ -16,6 +16,7 @@
 | `tclRc802a` | `tcl-rc802a.svg` | `src/devices/tcl-rc802a-remote/` | `src-tauri/src/devices/tcl_rc802a/` | 蓝牙 HID（22 键，联合 GATT 条件）+ EB/EC ICO 按住语音 |
 | `tclRc902n` | `tcl-rc902n.svg` | `src/devices/tcl-rc902n-remote/` | `src-tauri/src/devices/tcl_rc902n/` | 蓝牙 HID（22 键，联合 GATT 条件）+ ATVV BLE HTT 语音 |
 | `tclRc902v` | `tcl-rc902v.svg` | `src/devices/tcl-rc902v-remote/` | `src-tauri/src/devices/tcl_rc902v/` | 蓝牙 HID（27 键，联合 GATT 条件）+ ATVV BLE HTT 语音 |
+| `googleChromecast` | `google-chromecast.svg` | `src/devices/google-chromecast-remote/` | `src-tauri/src/devices/google_chromecast/` | 蓝牙 HID（G9N9N，14 键，联合 GATT `A0` 条件）+ Windows ATVV 按住语音 |
 | `rmfTx800c` | `rmf-tx800c.svg` | `src/devices/rmf-tx800c-remote/` | 由 `descriptor_registry.rs` 加载 | 蓝牙 HID（Sony TV VRC 001）+ ATVV 控制事件麦克风 |
 | `hisenseRcf3b65` | `hisense-rcf3b65.svg` | `src/devices/hisense-rcf3b65-remote/` | `src-tauri/src/devices/hisense_rcf3b65/` | 蓝牙 HID（18 键，音频待接入） |
 | `phicommDb1R` | `phicomm-db1-r.svg` | `src/devices/phicomm-db1-r-remote/` | `src-tauri/src/devices/phicomm_db1_r/` | 蓝牙 HID（12 键，音频待接入） |
@@ -43,7 +44,7 @@ src/devices/
     DeviceWorkspaceHeader.tsx   设备工作区顶栏
     DeviceSettingsDrawer.tsx    设备设置与设备信息侧抽屉
   integration/
-    model.ts                    聚合 16 款内置支持包与实例契约（含 quarborTarget 绑定字段）
+    model.ts                    聚合 19 款内置支持包与实例契约（含 quarborTarget 绑定字段）
     useDeviceInstances.ts       原生快照查询、串行保存（put_device_instance）与浏览器预览存储
     useInstanceMappingState.ts  实例工作区映射编辑状态与触发切换
     useVoiceAmplitude.ts        实例语音波形振幅订阅
@@ -88,7 +89,7 @@ src-tauri/src/devices/
   mod.rs                        声明型号与共享模块
   shared.rs                     蓝牙 HID 服务标识解析
   device_descriptor.rs          SVG 元数据入口解析和校验
-  descriptor_registry.rs        16 款内置描述符 + 云端同步 + 本机 custom-devices/ 注册表
+  descriptor_registry.rs        19 款内置描述符 + 云端同步 + 本机 custom-devices/ 注册表
   engine.rs                     通用报告解码、状态分组与轴/扳机滞回阈值
   xiaomi_remote/                RC003 入口与 voice/{mod,atvv,windows,macos}.rs
   cmiot_a15/                    CMIOT-A15 音频会话、录音控制、FC 分片重组、G.722.1（siren.rs）与 README.md
@@ -96,6 +97,7 @@ src-tauri/src/devices/
   tcl_rc802a/                   TCL RC802A 描述符、ICO 语音与回归测试（README.md / tests.rs）
   tcl_rc902n/                   TCL RC902N 描述符与说明（README.md）
   tcl_rc902v/                   TCL RC902V 描述符、ATVV HTT 语音（atvv.rs）与说明（README.md）
+  google_chromecast/            Google Chromecast G9N9N 描述符、ATVV 按住语音配置与回归测试
   hisense_rcf3b65/              Hisense RCF3B65 描述符与回归测试
   phicomm_db1_r/                斐讯 DB1-R 描述符与回归测试
   oneplus_rc_001a/              OnePlus RC-001A 描述符与回归测试
