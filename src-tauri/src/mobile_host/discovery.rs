@@ -9,10 +9,135 @@ use tokio::sync::watch;
 
 const MAX_DISCOVERY_PACKET_BYTES: usize = 2048;
 const ADDR_CACHE_TTL: Duration = Duration::from_secs(10);
+const ACTIVITY_CACHE_TTL: Duration = Duration::from_secs(1);
 const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(1);
 const MAX_REPLIES_PER_IP_PER_SEC: u32 = 2;
 const MAX_PACKETS_PER_IP_PER_SEC: u32 = 6;
 const MAX_TRACKED_IPS: usize = 1024;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DesktopActivity {
+    pub screen_locked: Option<bool>,
+    pub idle_secs: Option<u64>,
+}
+
+struct CachedActivity {
+    refreshed_at: Instant,
+    activity: DesktopActivity,
+}
+
+#[cfg(target_os = "macos")]
+pub fn query_desktop_activity() -> DesktopActivity {
+    extern "C" {
+        fn axonkey_desktop_activity(out_screen_locked: *mut i32, out_idle_secs: *mut f64) -> i32;
+    }
+    let mut locked: i32 = -1;
+    let mut idle_secs: f64 = -1.0;
+    let rc = unsafe { axonkey_desktop_activity(&mut locked, &mut idle_secs) };
+    if rc != 0 {
+        return DesktopActivity::default();
+    }
+    DesktopActivity {
+        screen_locked: match locked {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        },
+        idle_secs: if idle_secs.is_finite() && idle_secs >= 0.0 {
+            Some(idle_secs.floor() as u64)
+        } else {
+            None
+        },
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub fn query_desktop_activity() -> DesktopActivity {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct LastInputInfo {
+        cb_size: u32,
+        dw_time: u32,
+    }
+
+    const DESKTOP_READOBJECTS: u32 = 0x0001;
+    const UOI_NAME: i32 = 2;
+    const ERROR_ACCESS_DENIED: u32 = 5;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetLastInputInfo(plii: *mut LastInputInfo) -> i32;
+        fn OpenInputDesktop(dw_flags: u32, f_inherit: i32, dw_desired_access: u32) -> *mut c_void;
+        fn CloseDesktop(h_desktop: *mut c_void) -> i32;
+        fn GetUserObjectInformationW(
+            h_obj: *mut c_void,
+            n_index: i32,
+            pv_info: *mut c_void,
+            n_length: u32,
+            lpn_length_needed: *mut u32,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetTickCount() -> u32;
+        fn GetLastError() -> u32;
+    }
+
+    let idle_secs = unsafe {
+        let mut info = LastInputInfo {
+            cb_size: std::mem::size_of::<LastInputInfo>() as u32,
+            dw_time: 0,
+        };
+        if GetLastInputInfo(&mut info) != 0 {
+            let now_tick = GetTickCount();
+            let elapsed_ms = now_tick.wrapping_sub(info.dw_time);
+            Some((elapsed_ms / 1000) as u64)
+        } else {
+            None
+        }
+    };
+
+    let screen_locked = unsafe {
+        let hdesk = OpenInputDesktop(0, 0, DESKTOP_READOBJECTS);
+        if hdesk.is_null() {
+            if GetLastError() == ERROR_ACCESS_DENIED {
+                Some(true)
+            } else {
+                None
+            }
+        } else {
+            let mut buf = [0u16; 64];
+            let mut needed = 0u32;
+            let ok = GetUserObjectInformationW(
+                hdesk,
+                UOI_NAME,
+                buf.as_mut_ptr().cast::<c_void>(),
+                (buf.len() * std::mem::size_of::<u16>()) as u32,
+                &mut needed,
+            );
+            let _ = CloseDesktop(hdesk);
+            if ok != 0 {
+                let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+                let name = String::from_utf16_lossy(&buf[..len]);
+                Some(!name.eq_ignore_ascii_case("Default"))
+            } else {
+                None
+            }
+        }
+    };
+
+    DesktopActivity {
+        screen_locked,
+        idle_secs,
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub fn query_desktop_activity() -> DesktopActivity {
+    DesktopActivity::default()
+}
 
 #[derive(Clone, Copy, Debug)]
 struct DiscoveryGate {
@@ -153,6 +278,10 @@ pub struct AnnounceResponse {
     pub host_name: String,
     pub port: u16,
     pub addrs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_locked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_secs: Option<u64>,
 }
 
 pub fn compute_announce_addrs(wss_port: u16) -> Vec<String> {
@@ -166,12 +295,31 @@ pub fn compute_announce_addrs(wss_port: u16) -> Vec<String> {
     addrs
 }
 
+#[cfg(test)]
 pub fn build_announce_reply(
     raw_request: &[u8],
     host_id: &str,
     host_name: &str,
     wss_port: u16,
     addrs: Vec<String>,
+) -> Option<Vec<u8>> {
+    build_announce_reply_with_activity(
+        raw_request,
+        host_id,
+        host_name,
+        wss_port,
+        addrs,
+        DesktopActivity::default(),
+    )
+}
+
+pub fn build_announce_reply_with_activity(
+    raw_request: &[u8],
+    host_id: &str,
+    host_name: &str,
+    wss_port: u16,
+    addrs: Vec<String>,
+    activity: DesktopActivity,
 ) -> Option<Vec<u8>> {
     if raw_request.is_empty() || raw_request.len() > MAX_DISCOVERY_PACKET_BYTES {
         return None;
@@ -195,6 +343,8 @@ pub fn build_announce_reply(
         host_name: host_name.to_owned(),
         port: wss_port,
         addrs,
+        screen_locked: activity.screen_locked,
+        idle_secs: activity.idle_secs,
     };
     serde_json::to_vec(&reply).ok()
 }
@@ -208,6 +358,7 @@ pub async fn run_udp_discovery_responder(
 ) {
     let mut buf = [0u8; MAX_DISCOVERY_PACKET_BYTES];
     let mut addr_cache: Option<CachedAddrs> = None;
+    let mut activity_cache: Option<CachedActivity> = None;
     let mut rate_limiter = IpRateLimiter::default();
     loop {
         if *shutdown_rx.borrow() {
@@ -243,7 +394,27 @@ pub async fn run_udp_discovery_responder(
                         fresh
                     }
                 };
-                if let Some(payload) = build_announce_reply(&buf[..len], &host_id, &host_name, wss_port, addrs) {
+                let activity = match activity_cache.as_ref() {
+                    Some(cached) if now.duration_since(cached.refreshed_at) < ACTIVITY_CACHE_TTL => {
+                        cached.activity
+                    }
+                    _ => {
+                        let fresh = query_desktop_activity();
+                        activity_cache = Some(CachedActivity {
+                            refreshed_at: now,
+                            activity: fresh,
+                        });
+                        fresh
+                    }
+                };
+                if let Some(payload) = build_announce_reply_with_activity(
+                    &buf[..len],
+                    &host_id,
+                    &host_name,
+                    wss_port,
+                    addrs,
+                    activity,
+                ) {
                     if rate_limiter.allow_reply(peer.ip(), now) {
                         let _ = socket.send_to(&payload, peer).await;
                     }
@@ -386,5 +557,31 @@ mod tests {
             let _ = shutdown_tx.send(true);
             let _ = task.await;
         });
+    }
+
+    #[test]
+    fn announce_reply_serializes_activity_fields_only_when_present() {
+        let probe = br#"{"type":"axonkey.discover","v":1,"hostId":null}"#;
+        let plain = build_announce_reply(probe, "h1", "PC", 49672, vec!["10.0.0.2:49672".into()])
+            .expect("plain announce");
+        let plain_val: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+        assert!(plain_val.get("screenLocked").is_none());
+        assert!(plain_val.get("idleSecs").is_none());
+
+        let with_activity = build_announce_reply_with_activity(
+            probe,
+            "h1",
+            "PC",
+            49672,
+            vec!["10.0.0.2:49672".into()],
+            DesktopActivity {
+                screen_locked: Some(true),
+                idle_secs: Some(420),
+            },
+        )
+        .expect("activity announce");
+        let act_val: serde_json::Value = serde_json::from_slice(&with_activity).unwrap();
+        assert_eq!(act_val["screenLocked"], serde_json::json!(true));
+        assert_eq!(act_val["idleSecs"], serde_json::json!(420));
     }
 }

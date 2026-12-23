@@ -1,4 +1,6 @@
 #import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
+#import <math.h>
 
 static NSString *AKNonEmptyString(id value) {
     if ([value isKindOfClass:NSString.class]) {
@@ -118,6 +120,38 @@ int axonkey_application_icon(const char *app_id, const char *path, char *output,
             memcpy(output, utf8.bytes, utf8.length);
             output[utf8.length] = 0;
             return 1;
+        } @catch (NSException *exception) {
+            (void)exception;
+            return -1;
+        }
+    }
+}
+
+int axonkey_desktop_activity(int *out_screen_locked, double *out_idle_secs) {
+    if (!out_screen_locked || !out_idle_secs) return -1;
+    *out_screen_locked = -1;
+    *out_idle_secs = -1.0;
+    @autoreleasepool {
+        @try {
+            CFDictionaryRef session = CGSessionCopyCurrentDictionary();
+            if (session != NULL) {
+                NSDictionary *dict = (__bridge NSDictionary *)session;
+                id lockedVal = dict[@"CGSSessionScreenIsLocked"];
+                if ([lockedVal respondsToSelector:@selector(boolValue)]) {
+                    *out_screen_locked = [lockedVal boolValue] ? 1 : 0;
+                } else {
+                    *out_screen_locked = 0;
+                }
+                CFRelease(session);
+            }
+            CFTimeInterval idle = CGEventSourceSecondsSinceLastEventType(
+                kCGEventSourceStateCombinedSessionState,
+                kCGAnyInputEventType
+            );
+            if (isfinite(idle) && idle >= 0.0) {
+                *out_idle_secs = (double)idle;
+            }
+            return 0;
         } @catch (NSException *exception) {
             (void)exception;
             return -1;
