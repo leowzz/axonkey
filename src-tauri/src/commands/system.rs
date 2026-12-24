@@ -433,7 +433,7 @@ pub(crate) async fn restart_app(app: tauri::AppHandle) -> Result<(), String> {
     let restart_app = app.clone();
     app_restart::restart_after_shutdown(
         move || shutdown_device_services(&app),
-        move || restart_app.request_restart(),
+        move || app_restart::trigger_restart(&restart_app),
     )
     .await
 }
