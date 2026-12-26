@@ -19,6 +19,7 @@ test('resolves newer device aliases and dynamic support package models', async (
     ['rc902n', 'TCL-RC902N', 'tclRc902n', 'tcl-rc902n.menu'],
     ['rc902v', 'TCL-RC902V', 'tclRc902v', 'tcl-rc902v.mute'],
     ['tx800c', 'Sony-RMF-TX800C', 'rmfTx800c', 'rmf-tx800c.confirm'],
+    ['g9n9n', 'Google-Chromecast', 'googleChromecast', 'google-chromecast.voice'],
     ['rcf3b65', 'Hisense-RCF3B65', 'hisenseRcf3b65', 'hisense-rcf3b65.power'],
     ['db1-r', 'PHICOMM-DB1-R', 'phicommDb1R', 'phicomm-db1-r.ottPower'],
     ['rc-001a', 'OnePlus-RC-001A', 'oneplusRc001a', 'oneplus.oneplus'],
