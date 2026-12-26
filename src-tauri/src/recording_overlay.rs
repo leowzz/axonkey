@@ -118,7 +118,13 @@ fn refresh_window() {
 fn supports_overlay_stop_recording(kind: &str) -> bool {
     matches!(
         crate::devices::descriptor_registry::voice_engine(kind),
-        Some("cmiot-a15.g7221" | "obe-rcu-r5.sbc" | "tcl-rc802a.ico" | "tcl-rc902v-atvv")
+        Some(
+            "cmiot-a15.g7221"
+                | "obe-rcu-r5.sbc"
+                | "tcl-rc802a.ico"
+                | "tcl-rc902v-atvv"
+                | crate::devices::google_chromecast::VOICE_ENGINE
+        )
     )
 }
 
@@ -168,7 +174,10 @@ fn stop_active_recording() {
         };
         let audio = app.try_state::<crate::audio_service::AudioServiceManager>();
         for (id, kind) in targets {
-            if crate::devices::descriptor_registry::voice_engine(&kind) == Some("tcl-rc902v-atvv") {
+            if matches!(
+                crate::devices::descriptor_registry::voice_engine(&kind),
+                Some("tcl-rc902v-atvv" | crate::devices::google_chromecast::VOICE_ENGINE)
+            ) {
                 if let Some(audio) = audio.as_ref() {
                     audio.handle_voice_key_edge(Some(&id), false);
                 }
@@ -201,6 +210,7 @@ mod tests {
             ("a15-two", "cmiotA15", true),
             ("tcl-v", "tclRc902v", true),
             ("sony-rmf", "rmfTx800c", true),
+            ("chromecast", "googleChromecast", true),
         ] {
             snapshot.store.instances.push(
                 serde_json::from_value(serde_json::json!({
@@ -219,7 +229,7 @@ mod tests {
         }
         assert_eq!(
             recording_a15_instances(&snapshot),
-            ["a15-one", "a15-two", "tcl-v", "sony-rmf"]
+            ["a15-one", "a15-two", "tcl-v", "sony-rmf", "chromecast"]
         );
     }
 
