@@ -210,7 +210,9 @@ static void CheckWriteRejectionAndHeldKey(void) {
 
 static void CheckDisconnectAndBackoff(void) {
     AxonkeyInputState state = NewState();
+    assert(!axonkey_should_enable_event_tap(&state));
     Connect(&state);
+    assert(axonkey_should_enable_event_tap(&state));
     for (int i = 0; i < 10; i++) {
         CFAbsoluteTime due = state.modifier_mapping_retry_at;
         axonkey_retry_modifier_mappings(&state, due);
@@ -220,6 +222,7 @@ static void CheckDisconnectAndBackoff(void) {
     assert(state.modifier_mapping_retry_delay == 10);
     unsigned int attempts = state.modifier_mapping_attempt;
     axonkey_device_removed(&state, kIOReturnSuccess, NULL, (IOHIDDeviceRef)service_properties);
+    assert(!axonkey_should_enable_event_tap(&state));
     assert(state.modifier_mapping_retry_at == 0 && !state.modifier_mappings_active);
     axonkey_retry_modifier_mappings(&state, CFAbsoluteTimeGetCurrent() + 100);
     assert(state.modifier_mapping_attempt == attempts);

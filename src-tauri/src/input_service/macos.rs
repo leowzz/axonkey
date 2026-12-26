@@ -8,7 +8,7 @@ use std::{
     ffi::{c_void, CString},
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         Arc, Mutex, OnceLock, RwLock,
     },
     thread::{self, JoinHandle},
@@ -37,6 +37,9 @@ const REPEAT_INTERVAL_MS: u64 = 50;
 const MEDIA_REPEAT_INITIAL_MS: u64 = 350;
 const MEDIA_REPEAT_INTERVAL_MS: u64 = 100;
 const DENIED_RETRY_MS: u64 = 2_000;
+const GRANTED_PERMISSION_RECHECK_MS: u64 = 3_000;
+const PENDING_PERMISSION_RECHECK_MS: u64 = 500;
+const GRANTED_TCC_CACHE_TTL_MS: u64 = 1_000;
 const IO_RETURN_NOT_PERMITTED: i32 = 0xe00002e2_u32 as i32;
 const STALE_INPUT_MONITORING_ERROR: &str =
     "macOS Input Monitoring authorization is stale for this build; remove the old Axonkey entry and add the current Axonkey.app again";
@@ -295,6 +298,10 @@ impl InputService {
         true
     }
 
+    pub(super) fn cached_status(&self) -> InputServiceStatus {
+        lock_or_recover(&self.shared.status).clone()
+    }
+
     pub fn status(&self) -> InputServiceStatus {
         let input_monitoring = Self::input_monitoring_granted();
         let accessibility = Self::accessibility_granted();
@@ -313,11 +320,17 @@ impl InputService {
     }
 
     pub fn input_monitoring_granted() -> bool {
-        unsafe { axonkey_macos_input_monitoring_granted() }
+        static GRANTED_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+        cached_tcc_grant(&GRANTED_UNTIL_MS, || unsafe {
+            axonkey_macos_input_monitoring_granted()
+        })
     }
 
     pub fn accessibility_granted() -> bool {
-        unsafe { axonkey_macos_accessibility_granted() }
+        static GRANTED_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+        cached_tcc_grant(&GRANTED_UNTIL_MS, || unsafe {
+            axonkey_macos_accessibility_granted()
+        })
     }
 
     pub fn request_permission(kind: &str) -> Result<bool, String> {
@@ -337,6 +350,30 @@ impl Drop for InputService {
             let _ = worker.join();
         }
     }
+}
+
+fn monotonic_ms() -> u64 {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    // Offset by 1 so 0 always means "never cached".
+    (EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64).saturating_add(1)
+}
+
+fn cached_tcc_grant(granted_until_ms: &AtomicU64, check: impl FnOnce() -> bool) -> bool {
+    let now = monotonic_ms();
+    let until = granted_until_ms.load(Ordering::Acquire);
+    if until != 0 && now < until {
+        return true;
+    }
+    let granted = check();
+    granted_until_ms.store(
+        if granted {
+            now.saturating_add(GRANTED_TCC_CACHE_TTL_MS)
+        } else {
+            0
+        },
+        Ordering::Release,
+    );
+    granted
 }
 
 fn settings_enabled(shared: &Shared) -> bool {
@@ -483,7 +520,12 @@ fn worker_loop(shared: Arc<Shared>) {
             hardware_modifier_mappings_active: false,
             device_seen: false,
             input: MacInputState::default(),
-            next_permission_check: Instant::now() + Duration::from_millis(250),
+            next_permission_check: Instant::now()
+                + Duration::from_millis(if capture {
+                    GRANTED_PERMISSION_RECHECK_MS
+                } else {
+                    PENDING_PERMISSION_RECHECK_MS
+                }),
             decoded_usages: None,
         };
         let callbacks = NativeCallbacks {
@@ -561,7 +603,12 @@ unsafe extern "C" fn should_stop_callback(context: *mut c_void) -> bool {
         if now < context.next_permission_check {
             return false;
         }
-        context.next_permission_check = now + Duration::from_millis(250);
+        let recheck_ms = if context.capture {
+            GRANTED_PERMISSION_RECHECK_MS
+        } else {
+            PENDING_PERMISSION_RECHECK_MS
+        };
+        context.next_permission_check = now + Duration::from_millis(recheck_ms);
         desired_capture(&context.shared) != context.capture
     }))
     .unwrap_or(true)
@@ -682,6 +729,9 @@ unsafe extern "C" fn event_callback(
         }
         EVENT_TICK if context.capture => {
             context.apply_remote_settings();
+            if !context.input.has_pending_timers() {
+                return;
+            }
             if context
                 .shared
                 .instance
@@ -1232,6 +1282,16 @@ struct MacInputState {
 }
 
 impl MacInputState {
+    fn has_pending_timers(&mut self) -> bool {
+        !self.scheduled_actions.is_empty()
+            || !self.voice_hold.is_idle()
+            || self.quick_mode.is_active()
+            || self
+                .button_states
+                .values()
+                .any(|state| state.pressed.is_some() || state.pending_click.is_some())
+    }
+
     fn elapsed_ms(&mut self, now: Instant) -> u64 {
         let base = *self.epoch.get_or_insert(now);
         now.saturating_duration_since(base).as_millis() as u64
@@ -3955,5 +4015,24 @@ mod tests {
         settings.voice_double_hold_key = Some("voice");
         assert!(hardware_modifier_mappings(&settings).is_empty());
         assert!(capture_configuration_changed(&before, &settings));
+    }
+
+    #[test]
+    fn cached_tcc_grant_rechecks_immediately_until_granted_then_reuses_ttl() {
+        let slot = AtomicU64::new(0);
+        let mut calls = 0usize;
+        assert!(!cached_tcc_grant(&slot, || {
+            calls += 1;
+            false
+        }));
+        assert!(cached_tcc_grant(&slot, || {
+            calls += 1;
+            true
+        }));
+        assert!(cached_tcc_grant(&slot, || {
+            calls += 1;
+            false
+        }));
+        assert_eq!(calls, 2);
     }
 }

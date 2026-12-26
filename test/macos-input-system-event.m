@@ -615,6 +615,11 @@ static bool CaptureMouseScroll(void *context, double x, double y, double left, d
     return false;
 }
 
+static bool MouseInactive(void *context) {
+    (void)context;
+    return false;
+}
+
 // The session tap does not receive pointer moves, so a wheel event on its own
 // must still hand the edge logic that event's location and delta.
 static int CheckMouseScrollWithoutMove(void) {
@@ -633,12 +638,19 @@ static int CheckMouseScrollWithoutMove(void) {
     CGEventRef event = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitLine, 1, 2);
     CGEventSetLocation(event, CGPointMake(42.0, 7.0));
     axonkey_mouse_callback(NULL, kCGEventScrollWheel, event, &capture);
-    CFRelease(event);
     if (fixture.calls != 1 || fixture.vertical != 2.0 || fixture.x != 42.0 || fixture.y != 7.0) {
+        CFRelease(event);
         fprintf(stderr, "scroll without move: calls=%d vertical=%.1f at=(%.1f,%.1f)\n",
             fixture.calls, fixture.vertical, fixture.x, fixture.y);
         return 1;
     }
+    capture.is_active = MouseInactive;
+    if (axonkey_mouse_callback(NULL, kCGEventScrollWheel, event, &capture) != event || fixture.calls != 1) {
+        CFRelease(event);
+        fputs("inactive mouse capture still dispatched scroll callback\n", stderr);
+        return 1;
+    }
+    CFRelease(event);
     return 0;
 }
 

@@ -63,7 +63,7 @@ impl RemoteReader {
 
     pub fn read(&mut self, buffer: &mut [u8]) -> Result<usize, String> {
         if !self.ready {
-            let status = self.service.status();
+            let status = self.service.cached_status();
             if let Some(error) = status.error {
                 return Err(error);
             }
@@ -82,7 +82,7 @@ impl RemoteReader {
                 Ok(len)
             }
             Err(TryRecvError::Empty) => {
-                let status = self.service.status();
+                let status = self.service.cached_status();
                 if let Some(error) = status.error {
                     return Err(error);
                 }

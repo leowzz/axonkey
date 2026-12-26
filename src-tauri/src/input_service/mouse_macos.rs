@@ -40,11 +40,22 @@ extern "C" {
     fn axonkey_macos_mouse_run(
         context: *mut c_void,
         stop: unsafe extern "C" fn(*mut c_void) -> bool,
+        active: unsafe extern "C" fn(*mut c_void) -> bool,
         ready: unsafe extern "C" fn(*mut c_void, bool),
         reset: unsafe extern "C" fn(*mut c_void),
         scroll: unsafe extern "C" fn(*mut c_void, f64, f64, f64, f64, f64, f64, f64, f64) -> bool,
         button: unsafe extern "C" fn(*mut c_void, i32, bool, f64, f64, f64, f64, f64, f64) -> bool,
     ) -> bool;
+}
+unsafe extern "C" fn is_active(context: *mut c_void) -> bool {
+    if context.is_null() {
+        return false;
+    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let capture = &*(context as *const Capture);
+        capture.shared.active.load(Ordering::Acquire)
+    }))
+    .unwrap_or(false)
 }
 unsafe extern "C" fn stop(context: *mut c_void) -> bool {
     if context.is_null() {
@@ -181,6 +192,7 @@ pub(super) fn run(shared: Arc<Shared>) {
             axonkey_macos_mouse_run(
                 &mut capture as *mut _ as *mut c_void,
                 stop,
+                is_active,
                 ready,
                 reset,
                 scroll,

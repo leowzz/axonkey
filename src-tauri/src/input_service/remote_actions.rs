@@ -49,6 +49,10 @@ impl<T> Default for VoiceDoubleHold<T> {
 }
 
 impl<T> VoiceDoubleHold<T> {
+    pub(super) fn is_idle(&self) -> bool {
+        matches!(self.phase, VoiceHoldPhase::Idle) && self.pending_release.is_none()
+    }
+
     pub(super) fn press(&mut self, now: Instant, make_payload: impl FnOnce() -> T) {
         use VoiceHoldPhase::*;
         self.phase = match std::mem::take(&mut self.phase) {
