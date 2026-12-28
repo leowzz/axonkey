@@ -63,6 +63,8 @@ extern "C" {
     fn axonkey_macos_audio_stop(bridge: *mut c_void);
     fn axonkey_macos_audio_destroy(bridge: *mut c_void);
     fn axonkey_macos_audio_driver_installed() -> bool;
+    #[cfg_attr(test, allow(dead_code))]
+    fn axonkey_macos_audio_capture_running_state() -> i32;
     fn axonkey_macos_audio_state(bridge: *mut c_void) -> i32;
     fn axonkey_macos_audio_bluetooth_connected(bridge: *mut c_void) -> bool;
     fn axonkey_macos_audio_monitor(
@@ -79,6 +81,15 @@ extern "C" {
     fn axonkey_macos_audio_enqueue(bridge: *mut c_void, samples: *const i16, count: usize) -> bool;
     fn axonkey_macos_audio_set_stretch_compensation(bridge: *mut c_void, enabled: bool) -> bool;
     fn axonkey_macos_audio_set_gain_db(bridge: *mut c_void, gain_db: f32);
+}
+
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn capture_running_state() -> Option<bool> {
+    match unsafe { axonkey_macos_audio_capture_running_state() } {
+        1 => Some(true),
+        0 => Some(false),
+        _ => None,
+    }
 }
 
 struct Shared {

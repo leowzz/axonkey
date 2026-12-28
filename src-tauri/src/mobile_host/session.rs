@@ -25,6 +25,7 @@ use uuid::Uuid;
 pub const VOICE_DRAIN_POLL_MS: u64 = 5;
 pub const VOICE_DOWNSTREAM_MARGIN_MS: u64 = 45;
 pub const VOICE_DRAIN_HARD_CAP_MS: u64 = 200;
+pub const VOICE_CAPTURE_STOP_DEBOUNCE_MS: u64 = 400;
 pub const TILE_ACTIVATE_FLASH_MS: u64 = 120;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +108,8 @@ struct ActiveVoiceStream {
     toggle_keys: Vec<String>,
     next_sample_index: u64,
     final_sample_exclusive: Option<u64>,
+    capture_ever_observed: bool,
+    capture_stopped_since: Option<Instant>,
 }
 
 fn voice_toggle_behaviors(keys: &[String]) -> Vec<NativeBehavior> {
@@ -173,6 +176,8 @@ pub struct MobileCoordinator<B: MobileInputBackend> {
     deck_event_tx: Option<mpsc::UnboundedSender<super::MobileDeckResponse>>,
     preset_event_tx: Option<mpsc::UnboundedSender<super::MobilePresetAppliedPayload>>,
     deck_persist_tx: Option<mpsc::UnboundedSender<super::MobileDeckPersistRequest>>,
+    #[cfg(test)]
+    capture_probe: Option<Arc<dyn Fn() -> Option<bool> + Send + Sync>>,
 }
 
 impl<B: MobileInputBackend> MobileCoordinator<B> {
@@ -229,7 +234,14 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
             deck_event_tx: None,
             preset_event_tx: None,
             deck_persist_tx: None,
+            #[cfg(test)]
+            capture_probe: None,
         }
+    }
+
+    #[cfg(test)]
+    pub fn set_capture_probe(&mut self, probe: Arc<dyn Fn() -> Option<bool> + Send + Sync>) {
+        self.capture_probe = Some(probe);
     }
 
     #[cfg(all(windows, test))]
@@ -396,6 +408,25 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
         })
     }
 
+    fn virtual_mic_capture_running(&self) -> Option<bool> {
+        #[cfg(test)]
+        if let Some(probe) = &self.capture_probe {
+            return probe();
+        }
+        #[cfg(all(windows, not(test)))]
+        {
+            return crate::windows_vmic::capture_running_state();
+        }
+        #[cfg(all(target_os = "macos", not(test)))]
+        {
+            return crate::devices::xiaomi_remote::voice::capture_running_state();
+        }
+        #[cfg(not(all(any(windows, target_os = "macos"), not(test))))]
+        {
+            None
+        }
+    }
+
     fn finish_voice_trigger(&self, voice: &ActiveVoiceStream, press_id: &str) {
         match voice.trigger_mode {
             RecordingMode::Hold => {
@@ -405,9 +436,93 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
             }
             RecordingMode::Click => {
                 if !voice.toggle_keys.is_empty() {
+                    if voice.capture_ever_observed && self.virtual_mic_capture_running() == Some(false)
+                    {
+                        log::info!(
+                            target: "axonkey::mobile",
+                            "Skipping closing voice toggle on stream {} because virtual mic capture already stopped",
+                            voice.stream_id
+                        );
+                        return;
+                    }
                     let behaviors = voice_toggle_behaviors(&voice.toggle_keys);
                     let _ = self.input.execute_behaviors(&behaviors);
                 }
+            }
+        }
+    }
+
+    fn sync_active_voice_with_capture_state(&mut self, now: Instant) {
+        let is_streaming = self
+            .active_voice
+            .as_ref()
+            .is_some_and(|v| v.phase == VoicePhase::Streaming);
+        if !is_streaming {
+            return;
+        }
+        let capture_state = self.virtual_mic_capture_running();
+        let should_stop = {
+            let Some(voice) = self.active_voice.as_mut() else {
+                return;
+            };
+            match capture_state {
+                Some(true) => {
+                    voice.capture_ever_observed = true;
+                    voice.capture_stopped_since = None;
+                    false
+                }
+                Some(false) if voice.capture_ever_observed => {
+                    let stopped_since = *voice.capture_stopped_since.get_or_insert(now);
+                    now.saturating_duration_since(stopped_since)
+                        >= Duration::from_millis(VOICE_CAPTURE_STOP_DEBOUNCE_MS)
+                }
+                _ => {
+                    voice.capture_stopped_since = None;
+                    false
+                }
+            }
+        };
+        if should_stop {
+            self.stop_voice_from_desktop_capture();
+        }
+    }
+
+    fn stop_voice_from_desktop_capture(&mut self) {
+        let Some(voice) = self.active_voice.take() else {
+            return;
+        };
+        let press_id = format!("voice:{}", voice.stream_id);
+        log::info!(
+            target: "axonkey::mobile",
+            "Stopping voice stream {} after virtual mic capture ended (mode={:?}, samples={})",
+            voice.stream_id,
+            voice.trigger_mode,
+            voice.next_sample_index
+        );
+        if voice.trigger_mode == RecordingMode::Hold {
+            let _ = self
+                .input
+                .hold_keys(&voice.session_id, &press_id, Vec::new(), false);
+        }
+        let has_active = self.active.is_some();
+        #[cfg(windows)]
+        self.audio_source.clear();
+        #[cfg(target_os = "macos")]
+        if let Some(audio) = &self.mac_audio {
+            audio.set_a15_input_state(has_active, false);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = has_active;
+        self.received_audio_packets = false;
+        if self.ui_presses.remove(&press_id).is_some() {
+            self.emit_ui_presses();
+        }
+        if let Some(session) = &self.active {
+            if session.session_id == voice.session_id {
+                let _ = session.tx.try_send(ServerMessage::VoiceStopped {
+                    stream_id: voice.stream_id,
+                    reason: "desktop_capture_stopped".into(),
+                });
             }
         }
     }
@@ -1000,6 +1115,7 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                 let _ = self.input.revoke_session(&session.session_id);
             }
         }
+        self.sync_active_voice_with_capture_state(now);
         let Some(session) = self.active.as_mut() else {
             return;
         };
@@ -1378,6 +1494,8 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
 
                 let keys = self.deck.resolve_voice_hold_keys();
                 let trigger_mode = self.voice_trigger_mode;
+                let already_capturing = trigger_mode == RecordingMode::Click
+                    && self.virtual_mic_capture_running() == Some(true);
                 let press_id = format!("voice:{stream_id}");
                 let mut toggle_keys = Vec::new();
                 if !keys.is_empty() {
@@ -1386,9 +1504,17 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                             self.input.hold_keys(&session_id, &press_id, keys, true)
                         }
                         RecordingMode::Click => {
-                            let behaviors = voice_toggle_behaviors(&keys);
                             toggle_keys = keys;
-                            self.input.execute_behaviors(&behaviors)
+                            if already_capturing {
+                                log::info!(
+                                    target: "axonkey::mobile",
+                                    "Voice stream {stream_id} attached to active virtual mic capture without sending opening toggle"
+                                );
+                                Ok(())
+                            } else {
+                                let behaviors = voice_toggle_behaviors(&toggle_keys);
+                                self.input.execute_behaviors(&behaviors)
+                            }
                         }
                     };
                     if let Err(e) = trigger_result {
@@ -1406,7 +1532,7 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                 }
                 log::info!(
                     target: "axonkey::mobile",
-                    "Voice stream {stream_id} started (mode={trigger_mode:?}, keys={:?})",
+                    "Voice stream {stream_id} started (mode={trigger_mode:?}, keys={:?}, already_capturing={already_capturing})",
                     self.deck.resolve_voice_hold_keys()
                 );
                 self.active_voice = Some(ActiveVoiceStream {
@@ -1417,6 +1543,8 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
                     toggle_keys,
                     next_sample_index: 0,
                     final_sample_exclusive: None,
+                    capture_ever_observed: already_capturing,
+                    capture_stopped_since: None,
                 });
                 self.ui_presses.insert(press_id, VOICE_KEY_ID.to_owned());
                 self.emit_ui_presses();
@@ -3884,6 +4012,328 @@ mod tests {
         assert!(!coord.deck_state().1.rear_flip_enabled);
         let toggled_evt = deck_rx.try_recv().unwrap();
         assert!(!toggled_evt.snapshot.rear_flip_enabled);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn voice_capture_state_prevents_click_toggle_inversion_and_notifies_mobile() {
+        use std::sync::atomic::{AtomicI8, Ordering};
+
+        let dir = std::env::temp_dir().join(format!("axonkey-voice-sync-{}", Uuid::new_v4()));
+        let pairing = PairingStore::load(dir.join("peers.json")).unwrap();
+        let mut deck = DeckStore::load(dir.join("mobile-deck.json")).unwrap();
+        deck.set_tile_binding(
+            VOICE_KEY_ID.into(),
+            TileActionBindings {
+                tap: vec![NativeBehavior::Shortcut {
+                    enabled: true,
+                    keys: vec!["Ctrl".into(), "Shift".into(), "D".into()],
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        struct RecordingBackend {
+            events: Arc<Mutex<Vec<String>>>,
+        }
+        impl MobileInputBackend for RecordingBackend {
+            fn execute_behaviors(&self, behaviors: &[NativeBehavior]) -> Result<(), String> {
+                let mut log = self.events.lock().unwrap();
+                for behavior in behaviors {
+                    match behavior {
+                        NativeBehavior::Key { key, .. } => log.push(format!("tap:{key}")),
+                        NativeBehavior::Shortcut { keys, .. } => {
+                            log.push(format!("tap:{}", keys.join("+")))
+                        }
+                        _ => log.push("other".into()),
+                    }
+                }
+                Ok(())
+            }
+            fn inject_relative_motion(&self, _dx: i32, _dy: i32) -> Result<(), String> {
+                Ok(())
+            }
+            fn inject_absolute_pointer(&self, _u: f64, _v: f64) -> Result<(), String> {
+                Ok(())
+            }
+            fn inject_wheel(&self, _delta: i32, _horizontal: bool) -> Result<(), String> {
+                Ok(())
+            }
+            fn inject_mouse_button(&self, _button: MouseButton, _down: bool) -> Result<(), String> {
+                Ok(())
+            }
+            fn inject_key_edge(&self, key: &str, down: bool) -> Result<(), String> {
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push(format!("key:{key}:{down}"));
+                Ok(())
+            }
+        }
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let input = Arc::new(MobileInputController::new(RecordingBackend {
+            events: Arc::clone(&events),
+        }));
+        let mut coord = MobileCoordinator::new(
+            "host-voice-sync".into(),
+            "SyncPC".into(),
+            "CA".into(),
+            pairing,
+            deck,
+            input,
+        );
+        coord.set_voice_trigger_mode(RecordingMode::Click);
+
+        // -1 = None, 0 = Some(false), 1 = Some(true)
+        let probe_state = Arc::new(AtomicI8::new(0));
+        let probe_reader = Arc::clone(&probe_state);
+        coord.set_capture_probe(Arc::new(move || match probe_reader.load(Ordering::Acquire) {
+            1 => Some(true),
+            0 => Some(false),
+            _ => None,
+        }));
+
+        let offer = coord.create_pairing_offer(vec!["127.0.0.1:49672".into()]);
+        let ServerMessage::PairResult {
+            peer_id: Some(pid),
+            peer_token: Some(ptok),
+            ..
+        } = coord.handle_pair_request(&offer.pair_token, "Phone")
+        else {
+            panic!("pair failed");
+        };
+        let (tx, mut rx) = mpsc::channel(32);
+        let t0 = Instant::now();
+        let (sid, ready) = coord
+            .claim_control(&pid, &ptok, "Phone", tx, t0)
+            .expect("auth");
+        let ServerMessage::ServerReady {
+            input_epoch: epoch,
+            input_generation: gen,
+            mut lease_id,
+            ..
+        } = ready
+        else {
+            panic!("expected ready");
+        };
+        let mut seq = 0u64;
+        let mut next_seq = || {
+            seq += 1;
+            seq
+        };
+        let drain_ticks = |rx: &mut mpsc::Receiver<ServerMessage>, lease_id: &mut u64| {
+            let mut stopped = Vec::new();
+            while let Ok(msg) = rx.try_recv() {
+                match msg {
+                    ServerMessage::ServerTick { lease_id: lid, .. } => *lease_id = lid,
+                    ServerMessage::VoiceStopped { stream_id, reason } => {
+                        stopped.push((stream_id, reason))
+                    }
+                    _ => {}
+                }
+            }
+            stopped
+        };
+
+        // 1. Click stream starts normally -> desktop captures -> brief <400ms dip recovers ->
+        //    later desktop capture stops for >=400ms -> auto-stops WITHOUT closing toggle + sends voice.stopped.
+        coord.handle_session_message_with_effects(
+            &sid,
+            ClientMessage::VoiceBegin {
+                session_id: sid.clone(),
+                input_epoch: epoch,
+                input_generation: gen,
+                seq: next_seq(),
+                lease_id,
+                request_id: "vb-1".into(),
+                stream_id: 1,
+            },
+            t0,
+        );
+        assert_eq!(*events.lock().unwrap(), vec!["tap:Ctrl+Shift+D"]);
+
+        probe_state.store(1, Ordering::Release);
+        coord.tick(t0 + Duration::from_millis(250));
+        assert!(drain_ticks(&mut rx, &mut lease_id).is_empty());
+        assert!(coord.is_voice_active());
+
+        // Brief dip (200ms) followed by recovery must NOT stop the stream.
+        probe_state.store(0, Ordering::Release);
+        coord.tick(t0 + Duration::from_millis(500));
+        assert!(drain_ticks(&mut rx, &mut lease_id).is_empty());
+        assert!(coord.is_voice_active());
+        probe_state.store(1, Ordering::Release);
+        coord.tick(t0 + Duration::from_millis(700));
+        assert!(drain_ticks(&mut rx, &mut lease_id).is_empty());
+        assert!(coord.is_voice_active());
+
+        // Sustained capture stop (>=400ms) auto-stops without sending closing toggle.
+        probe_state.store(0, Ordering::Release);
+        coord.tick(t0 + Duration::from_millis(950));
+        assert!(coord.is_voice_active());
+        assert!(drain_ticks(&mut rx, &mut lease_id).is_empty());
+        coord.tick(t0 + Duration::from_millis(1350));
+        assert!(!coord.is_voice_active());
+        assert_eq!(
+            drain_ticks(&mut rx, &mut lease_id),
+            vec![(1, "desktop_capture_stopped".to_owned())]
+        );
+        // Still only the opening tap; NO closing toggle sent!
+        assert_eq!(*events.lock().unwrap(), vec!["tap:Ctrl+Shift+D"]);
+
+        // 2. Client taps stop during <400ms window after desktop already stopped -> skip closing toggle.
+        events.lock().unwrap().clear();
+        let t1 = t0 + Duration::from_millis(1400);
+        coord.handle_session_message_with_effects(
+            &sid,
+            ClientMessage::VoiceBegin {
+                session_id: sid.clone(),
+                input_epoch: epoch,
+                input_generation: gen,
+                seq: next_seq(),
+                lease_id,
+                request_id: "vb-2".into(),
+                stream_id: 2,
+            },
+            t1,
+        );
+        probe_state.store(1, Ordering::Release);
+        coord.tick(t1 + Duration::from_millis(200));
+        let _ = drain_ticks(&mut rx, &mut lease_id);
+
+        probe_state.store(0, Ordering::Release);
+        coord.handle_session_message_with_effects(
+            &sid,
+            ClientMessage::VoiceEnd {
+                session_id: sid.clone(),
+                input_epoch: epoch,
+                input_generation: gen,
+                seq: next_seq(),
+                request_id: "ve-2".into(),
+                stream_id: 2,
+                final_sample_exclusive: 0,
+            },
+            t1 + Duration::from_millis(300),
+        );
+        assert!(coord.complete_voice_drain(&sid, 2));
+        // Only the opening tap; closing toggle skipped because capture was already false!
+        assert_eq!(*events.lock().unwrap(), vec!["tap:Ctrl+Shift+D"]);
+
+        // 3. VoiceBegin while desktop virtual mic is ALREADY capturing -> skip opening toggle,
+        //    still send closing toggle on normal VoiceEnd while capture is running.
+        events.lock().unwrap().clear();
+        probe_state.store(1, Ordering::Release);
+        let t2 = t1 + Duration::from_millis(400);
+        coord.handle_session_message_with_effects(
+            &sid,
+            ClientMessage::VoiceBegin {
+                session_id: sid.clone(),
+                input_epoch: epoch,
+                input_generation: gen,
+                seq: next_seq(),
+                lease_id,
+                request_id: "vb-3".into(),
+                stream_id: 3,
+            },
+            t2,
+        );
+        assert!(events.lock().unwrap().is_empty());
+        coord.handle_session_message_with_effects(
+            &sid,
+            ClientMessage::VoiceEnd {
+                session_id: sid.clone(),
+                input_epoch: epoch,
+                input_generation: gen,
+                seq: next_seq(),
+                request_id: "ve-3".into(),
+                stream_id: 3,
+                final_sample_exclusive: 0,
+            },
+            t2 + Duration::from_millis(100),
+        );
+        assert!(coord.complete_voice_drain(&sid, 3));
+        assert_eq!(*events.lock().unwrap(), vec!["tap:Ctrl+Shift+D"]);
+
+        // 4. Probe unavailable (None) or user never captures from virtual mic (Some(false) throughout)
+        //    -> fail-open preserves legacy open + close toggles.
+        for probe_val in [-1i8, 0i8] {
+            events.lock().unwrap().clear();
+            probe_state.store(probe_val, Ordering::Release);
+            let t3 = t2 + Duration::from_millis(200);
+            let stream_id = if probe_val == -1 { 4 } else { 5 };
+            coord.handle_session_message_with_effects(
+                &sid,
+                ClientMessage::VoiceBegin {
+                    session_id: sid.clone(),
+                    input_epoch: epoch,
+                    input_generation: gen,
+                    seq: next_seq(),
+                    lease_id,
+                    request_id: format!("vb-{stream_id}"),
+                    stream_id,
+                },
+                t3,
+            );
+            coord.tick(t3 + Duration::from_millis(250));
+            coord.tick(t3 + Duration::from_millis(750));
+            assert!(drain_ticks(&mut rx, &mut lease_id).is_empty());
+            assert!(coord.is_voice_active());
+            coord.handle_session_message_with_effects(
+                &sid,
+                ClientMessage::VoiceEnd {
+                    session_id: sid.clone(),
+                    input_epoch: epoch,
+                    input_generation: gen,
+                    seq: next_seq(),
+                    request_id: format!("ve-{stream_id}"),
+                    stream_id,
+                    final_sample_exclusive: 0,
+                },
+                t3 + Duration::from_millis(800),
+            );
+            assert!(coord.complete_voice_drain(&sid, stream_id));
+            assert_eq!(
+                *events.lock().unwrap(),
+                vec!["tap:Ctrl+Shift+D", "tap:Ctrl+Shift+D"]
+            );
+        }
+
+        // 5. Hold mode: desktop capture ends mid-stream -> releases held keys and emits VoiceStopped.
+        events.lock().unwrap().clear();
+        coord.set_voice_trigger_mode(RecordingMode::Hold);
+        probe_state.store(0, Ordering::Release);
+        let t4 = t2 + Duration::from_millis(1200);
+        coord.handle_session_message_with_effects(
+            &sid,
+            ClientMessage::VoiceBegin {
+                session_id: sid.clone(),
+                input_epoch: epoch,
+                input_generation: gen,
+                seq: next_seq(),
+                lease_id,
+                request_id: "vb-6".into(),
+                stream_id: 6,
+            },
+            t4,
+        );
+        probe_state.store(1, Ordering::Release);
+        coord.tick(t4 + Duration::from_millis(200));
+        let _ = drain_ticks(&mut rx, &mut lease_id);
+        probe_state.store(0, Ordering::Release);
+        coord.tick(t4 + Duration::from_millis(450));
+        coord.tick(t4 + Duration::from_millis(850));
+        assert!(!coord.is_voice_active());
+        assert_eq!(
+            drain_ticks(&mut rx, &mut lease_id),
+            vec![(6, "desktop_capture_stopped".to_owned())]
+        );
+        let held_events = events.lock().unwrap();
+        assert!(held_events.iter().any(|e| e == "key:Ctrl:false"));
+        assert!(held_events.iter().any(|e| e == "key:Shift:false"));
+        assert!(held_events.iter().any(|e| e == "key:D:false"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -1038,6 +1038,8 @@ pub enum ServerMessage {
     },
     #[serde(rename = "session.revoked", rename_all = "camelCase")]
     SessionRevoked { session_id: String, reason: String },
+    #[serde(rename = "voice.stopped", rename_all = "camelCase")]
+    VoiceStopped { stream_id: u64, reason: String },
     #[serde(rename = "error", rename_all = "camelCase")]
     Error {
         code: String,

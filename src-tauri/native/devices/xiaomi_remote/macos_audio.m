@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <math.h>
 #include <string.h>
+#include <unistd.h>
 #include "../../macos_pcm_queue.h"
 #include "macos_audio_trace.h"
 
@@ -1712,6 +1713,165 @@ void axonkey_macos_audio_destroy(void *rawBridge) {
 bool axonkey_macos_audio_driver_installed(void) {
     @autoreleasepool {
         return AKFindDriverDevice() != kAudioObjectUnknown;
+    }
+}
+
+#if defined(__MAC_14_2)
+static BOOL AKDeviceContainsSubDevice(AudioObjectID deviceID, AudioDeviceID targetDevice) {
+    if (deviceID == targetDevice) {
+        return YES;
+    }
+    AudioObjectPropertyAddress subAddr = {
+        kAudioAggregateDevicePropertyActiveSubDeviceList,
+        kAudioObjectPropertyScopeGlobal,
+        kAudioObjectPropertyElementMain,
+    };
+    if (!AudioObjectHasProperty(deviceID, &subAddr)) {
+        return NO;
+    }
+    UInt32 size = 0;
+    if (AudioObjectGetPropertyDataSize(deviceID, &subAddr, 0, NULL, &size) != noErr ||
+        size < sizeof(AudioObjectID)) {
+        return NO;
+    }
+    AudioObjectID *subDevices = calloc(1, size);
+    if (subDevices == NULL) {
+        return NO;
+    }
+    BOOL matched = NO;
+    if (AudioObjectGetPropertyData(deviceID, &subAddr, 0, NULL, &size, subDevices) == noErr) {
+        size_t count = size / sizeof(AudioObjectID);
+        for (size_t i = 0; i < count; i++) {
+            if (subDevices[i] == targetDevice) {
+                matched = YES;
+                break;
+            }
+        }
+    }
+    free(subDevices);
+    return matched;
+}
+#endif
+
+// Returns 1 if an external process is actively capturing input from the virtual
+// microphone, 0 if the virtual microphone is installed with no active input
+// consumer, or -1 if unavailable/indeterminate (driver missing or macOS < 14.2).
+int axonkey_macos_audio_capture_running_state(void) {
+    @autoreleasepool {
+        AudioDeviceID driverDevice = AKFindDriverDevice();
+        if (driverDevice == kAudioObjectUnknown) {
+            return -1;
+        }
+#if defined(__MAC_14_2)
+        if (@available(macOS 14.2, *)) {
+            // Fast path: when nothing is running on the loopback device at all,
+            // no process can be capturing from it.
+            UInt32 runningSomewhere = 0;
+            UInt32 runSize = sizeof(runningSomewhere);
+            AudioObjectPropertyAddress runAddr = {
+                kAudioDevicePropertyDeviceIsRunningSomewhere,
+                kAudioObjectPropertyScopeGlobal,
+                kAudioObjectPropertyElementMain,
+            };
+            if (AudioObjectGetPropertyData(
+                    driverDevice, &runAddr, 0, NULL, &runSize, &runningSomewhere
+                ) == noErr &&
+                runningSomewhere == 0) {
+                return 0;
+            }
+
+            // BlackHole reports DeviceIsRunningSomewhere=1 whenever Axonkey's own
+            // output stream is active, so inspect the per-process input table to
+            // detect an actual external capture consumer.
+            AudioObjectPropertyAddress procListAddr = {
+                kAudioHardwarePropertyProcessObjectList,
+                kAudioObjectPropertyScopeGlobal,
+                kAudioObjectPropertyElementMain,
+            };
+            UInt32 procListSize = 0;
+            if (AudioObjectGetPropertyDataSize(
+                    kAudioObjectSystemObject, &procListAddr, 0, NULL, &procListSize
+                ) != noErr) {
+                return -1;
+            }
+            if (procListSize < sizeof(AudioObjectID)) {
+                return 0;
+            }
+            AudioObjectID *processes = calloc(1, procListSize);
+            if (processes == NULL) {
+                return -1;
+            }
+            int result = 0;
+            if (AudioObjectGetPropertyData(
+                    kAudioObjectSystemObject, &procListAddr, 0, NULL, &procListSize, processes
+                ) != noErr) {
+                free(processes);
+                return -1;
+            }
+            pid_t selfPid = getpid();
+            size_t procCount = procListSize / sizeof(AudioObjectID);
+            for (size_t i = 0; i < procCount && result == 0; i++) {
+                AudioObjectID procObj = processes[i];
+                UInt32 isRunningInput = 0;
+                UInt32 flagSize = sizeof(isRunningInput);
+                AudioObjectPropertyAddress inAddr = {
+                    kAudioProcessPropertyIsRunningInput,
+                    kAudioObjectPropertyScopeGlobal,
+                    kAudioObjectPropertyElementMain,
+                };
+                if (AudioObjectGetPropertyData(
+                        procObj, &inAddr, 0, NULL, &flagSize, &isRunningInput
+                    ) != noErr ||
+                    isRunningInput == 0) {
+                    continue;
+                }
+                pid_t pid = 0;
+                UInt32 pidSize = sizeof(pid);
+                AudioObjectPropertyAddress pidAddr = {
+                    kAudioProcessPropertyPID,
+                    kAudioObjectPropertyScopeGlobal,
+                    kAudioObjectPropertyElementMain,
+                };
+                if (AudioObjectGetPropertyData(
+                        procObj, &pidAddr, 0, NULL, &pidSize, &pid
+                    ) == noErr &&
+                    pid == selfPid) {
+                    continue;
+                }
+                AudioObjectPropertyAddress devsAddr = {
+                    kAudioProcessPropertyDevices,
+                    kAudioObjectPropertyScopeInput,
+                    kAudioObjectPropertyElementMain,
+                };
+                UInt32 devsSize = 0;
+                if (AudioObjectGetPropertyDataSize(
+                        procObj, &devsAddr, 0, NULL, &devsSize
+                    ) != noErr ||
+                    devsSize < sizeof(AudioObjectID)) {
+                    continue;
+                }
+                AudioObjectID *procDevices = calloc(1, devsSize);
+                if (procDevices == NULL) {
+                    continue;
+                }
+                if (AudioObjectGetPropertyData(
+                        procObj, &devsAddr, 0, NULL, &devsSize, procDevices
+                    ) == noErr) {
+                    size_t devCount = devsSize / sizeof(AudioObjectID);
+                    for (size_t j = 0; j < devCount; j++) {
+                        if (AKDeviceContainsSubDevice(procDevices[j], driverDevice)) {
+                            result = 1;
+                            break;
+                        }
+                    }
+                }
+                free(procDevices);
+            }
+            free(processes);
+            return result;
+        }
+#endif
+        return -1;
     }
 }
 
