@@ -112,6 +112,14 @@ pub(crate) fn snapshot() -> DriverSnapshot {
         .clone()
 }
 
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn capture_running_state() -> Option<bool> {
+    let snapshot = snapshot();
+    snapshot
+        .connected
+        .then(|| snapshot.status.is_some_and(DriverStatus::is_running))
+}
+
 pub(crate) fn dismiss_microphone_driver_warning() -> bool {
     global()
         .snapshot
