@@ -49,6 +49,44 @@ function ensureTagIsAvailable(tag) {
   if (result.status === 0) throw new Error(`Git tag ${tag} already exists`)
 }
 
+function resolveUpstreamRef() {
+  const tracked = run('git', ['rev-parse', '--quiet', '--verify', '@{u}'], {
+    capture: true,
+    allowFailure: true,
+  })
+  if (tracked.status === 0) return '@{u}'
+  const branch = run('git', ['symbolic-ref', '--quiet', '--short', 'HEAD'], {
+    capture: true,
+    allowFailure: true,
+  })
+  if (branch.status !== 0) return null
+  const fallback = `refs/remotes/origin/${branch.stdout.trim()}`
+  const exists = run('git', ['rev-parse', '--quiet', '--verify', fallback], {
+    capture: true,
+    allowFailure: true,
+  })
+  return exists.status === 0 ? fallback : null
+}
+
+function ensureNoUnpushedReleaseTagOnHead() {
+  const upstream = resolveUpstreamRef()
+  if (!upstream) return
+  const headIsPushed = run('git', ['merge-base', '--is-ancestor', 'HEAD', upstream], {
+    capture: true,
+    allowFailure: true,
+  })
+  if (headIsPushed.status === 0) return
+  const tags = run('git', ['tag', '--points-at', 'HEAD'], { capture: true })
+    .stdout.trim()
+    .split(/\r?\n/)
+    .filter((name) => /^v\d+\.\d+\.\d+/.test(name))
+  if (tags.length > 0) {
+    throw new Error(
+      `HEAD already has unpushed release tag ${tags[0]}. Push it directly instead of running release again.`,
+    )
+  }
+}
+
 function ensureReleaseChecksPass() {
   console.log('Running release preflight checks (typecheck + test:release)...')
   run('npm', ['run', 'typecheck'])
@@ -68,6 +106,7 @@ function main() {
   const currentTag = readEnvVersion(envFile)
   const currentVersion = numericVersion(currentTag)
   ensureCleanWorktree()
+  ensureNoUnpushedReleaseTagOnHead()
   if (requestedRc && !/^[1-9]\d*$/.test(requestedRc)) {
     throw new Error('RC must be a positive integer without leading zeros, for example RC=1')
   }
