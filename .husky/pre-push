@@ -9,8 +9,8 @@ while read -r local_ref local_sha remote_ref remote_sha; do
 
   case "$remote_ref" in
     refs/tags/v*)
-      needs_frontend_check=1
-      break
+      # `scripts/release.mjs` already runs typecheck + test:release before tagging.
+      continue
       ;;
   esac
 
@@ -25,6 +25,13 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     changed_files=$(git diff --name-only "$remote_sha..$local_sha")
   fi
 
+  # Skip duplicate test:release when pushing a tagged version-metadata-only release commit.
+  if [ -n "$changed_files" ] \
+    && [ -z "$(printf '%s\n' "$changed_files" | grep -Ev '^(\.env\.example|package\.json|package-lock\.json|src-tauri/Cargo\.toml|src-tauri/Cargo\.lock|src-tauri/tauri\.conf\.json)$')" ] \
+    && git tag --points-at "$local_sha" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+'; then
+    continue
+  fi
+
   if printf '%s\n' "$changed_files" | grep -Eq '^(src/|test/|scripts/|package\.json$|package-lock\.json$|tsconfig)'; then
     needs_frontend_check=1
     break
@@ -33,5 +40,6 @@ done
 
 if [ "$needs_frontend_check" -eq 1 ]; then
   echo "[pre-push] Running frontend typecheck and release test suite..."
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX
   npm run typecheck && npm run test:release
 fi

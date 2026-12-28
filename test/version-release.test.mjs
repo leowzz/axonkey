@@ -19,11 +19,27 @@ import { verifyReleaseTag } from '../scripts/verify-release-tag.mjs'
 
 const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)))
 
+function cleanGitEnv(baseEnv = process.env) {
+  const env = { ...baseEnv }
+  for (const key of [
+    'GIT_DIR',
+    'GIT_WORK_TREE',
+    'GIT_INDEX_FILE',
+    'GIT_COMMON_DIR',
+    'GIT_OBJECT_DIRECTORY',
+    'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+    'GIT_PREFIX',
+  ]) {
+    delete env[key]
+  }
+  return env
+}
+
 function run(root, command, args, options = {}) {
   const result = spawnSync(command, args, {
     cwd: root,
     encoding: 'utf8',
-    env: options.env ?? process.env,
+    env: cleanGitEnv(options.env),
   })
   if (options.check !== false && result.status !== 0) {
     throw new Error(`${command} ${args.join(' ')} failed:\n${result.stderr || result.stdout}`)
@@ -457,4 +473,82 @@ test('release aborts before mutating versions or tagging when preflight test:rel
   assert.deepEqual(snapshotVersionFiles(root), before)
   assert.equal(git(root, 'rev-parse', 'HEAD').stdout.trim(), head)
   assert.equal(git(root, 'tag', '--list').stdout.trim(), '')
+})
+
+test('release rejects bumping again when HEAD already has an unpushed release tag', (t) => {
+  const root = seedRepository(t)
+  git(root, 'branch', '-M', 'main')
+  git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+  git(root, 'config', 'branch.main.remote', 'origin')
+  git(root, 'config', 'branch.main.merge', 'refs/heads/main')
+
+  const first = runRelease(root)
+  assert.equal(first.status, 0, first.stderr)
+  assert.equal(checkVersions('v0.1.6', root), 'v0.1.6')
+
+  // Re-running before pushing v0.1.6 must fail without creating v0.1.7
+  const before = snapshotVersionFiles(root)
+  const head = git(root, 'rev-parse', 'HEAD').stdout.trim()
+  const second = runRelease(root)
+  assert.notEqual(second.status, 0)
+  assert.match(second.stderr, /unpushed release tag v0\.1\.6/)
+  assert.deepEqual(snapshotVersionFiles(root), before)
+  assert.equal(git(root, 'rev-parse', 'HEAD').stdout.trim(), head)
+  assert.equal(git(root, 'tag', '--list', 'v0.1.7').stdout.trim(), '')
+
+  // Once origin/main catches up (pushed), a subsequent release is allowed again
+  git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+  const third = runRelease(root)
+  assert.equal(third.status, 0, third.stderr)
+  assert.equal(checkVersions('v0.1.7', root), 'v0.1.7')
+})
+
+test('pre-push hook skips duplicate checks for tagged release commits and tags but still guards normal changes', { skip: process.platform === 'win32' }, (t) => {
+  const root = seedRepository(t)
+  const marker = join(root, 'pre-push-ran.txt')
+  const pkgPath = join(root, 'package.json')
+  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
+  pkg.scripts.typecheck = "node -e \"require('node:fs').appendFileSync('pre-push-ran.txt', 'ran\\n')\""
+  pkg.scripts['test:release'] = 'node -e ""'
+  writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
+  git(root, 'add', 'package.json')
+  git(root, 'commit', '-qm', 'wire pre-push marker')
+
+  const baseSha = git(root, 'rev-parse', 'HEAD').stdout.trim()
+  git(root, 'branch', '-M', 'main')
+  git(root, 'update-ref', 'refs/remotes/origin/main', baseSha)
+
+  const prePush = join(projectRoot, '.husky', 'pre-push')
+  const runPrePush = (stdin) => spawnSync('sh', [prePush], {
+    cwd: root,
+    encoding: 'utf8',
+    input: stdin,
+  })
+
+  // Create release commit + tag v0.1.6
+  const rel = runRelease(root)
+  assert.equal(rel.status, 0, rel.stderr)
+  rmSync(marker, { force: true })
+  const releaseSha = git(root, 'rev-parse', 'HEAD').stdout.trim()
+  const tagSha = git(root, 'rev-parse', 'refs/tags/v0.1.6').stdout.trim()
+
+  // Pushing release commit + tag skips duplicate pre-push test:release
+  const pushRelease = runPrePush(
+    `refs/heads/main ${releaseSha} refs/heads/main ${baseSha}\n` +
+    `refs/tags/v0.1.6 ${tagSha} refs/tags/v0.1.6 0000000000000000000000000000000000000000\n`,
+  )
+  assert.equal(pushRelease.status, 0, pushRelease.stderr)
+  assert.equal(existsSync(marker), false)
+
+  // Normal edit to package.json (untagged) still runs pre-push checks
+  const updatedPkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
+  updatedPkg.description = 'normal package edit'
+  writeFileSync(pkgPath, `${JSON.stringify(updatedPkg, null, 2)}\n`)
+  git(root, 'add', 'package.json')
+  git(root, 'commit', '-qm', 'edit package.json')
+  const editSha = git(root, 'rev-parse', 'HEAD').stdout.trim()
+
+  const pushEdit = runPrePush(`refs/heads/main ${editSha} refs/heads/main ${releaseSha}\n`)
+  assert.equal(pushEdit.status, 0, pushEdit.stderr)
+  assert.equal(existsSync(marker), true)
 })
