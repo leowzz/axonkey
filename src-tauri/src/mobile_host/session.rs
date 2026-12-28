@@ -436,7 +436,8 @@ impl<B: MobileInputBackend> MobileCoordinator<B> {
             }
             RecordingMode::Click => {
                 if !voice.toggle_keys.is_empty() {
-                    if voice.capture_ever_observed && self.virtual_mic_capture_running() == Some(false)
+                    if voice.capture_ever_observed
+                        && self.virtual_mic_capture_running() == Some(false)
                     {
                         log::info!(
                             target: "axonkey::mobile",
@@ -4090,10 +4091,12 @@ mod tests {
         // -1 = None, 0 = Some(false), 1 = Some(true)
         let probe_state = Arc::new(AtomicI8::new(0));
         let probe_reader = Arc::clone(&probe_state);
-        coord.set_capture_probe(Arc::new(move || match probe_reader.load(Ordering::Acquire) {
-            1 => Some(true),
-            0 => Some(false),
-            _ => None,
+        coord.set_capture_probe(Arc::new(move || {
+            match probe_reader.load(Ordering::Acquire) {
+                1 => Some(true),
+                0 => Some(false),
+                _ => None,
+            }
         }));
 
         let offer = coord.create_pairing_offer(vec!["127.0.0.1:49672".into()]);
