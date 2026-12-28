@@ -1469,25 +1469,33 @@ mod tests {
                 Some("按住 Shift")
             );
 
-            // Drain pushed DeckSnapshotPush on WS and grab updated epoch + fresh lease from tick
+            // Drain pushed DeckSnapshotPush for the new binding and grab updated epoch + fresh lease
+            let mut saw_bound_snapshot = false;
             let mut latest_epoch = 0;
             let mut latest_lease = 0;
-            for _ in 0..6 {
+            for _ in 0..16 {
                 if let Ok(Some(Ok(Message::Text(t)))) =
                     tokio::time::timeout(Duration::from_millis(350), ws.next()).await
                 {
                     match serde_json::from_str::<ServerMessage>(&t).unwrap() {
-                        ServerMessage::DeckSnapshotPush { input_epoch, .. } => {
-                            latest_epoch = input_epoch;
+                        ServerMessage::DeckSnapshotPush {
+                            deck_revision,
+                            input_epoch,
+                            ..
+                        } => {
+                            if deck_revision >= bind_resp.revision {
+                                saw_bound_snapshot = true;
+                                latest_epoch = input_epoch;
+                            }
                         }
                         ServerMessage::ServerTick {
                             input_epoch,
                             lease_id,
                             ..
                         } => {
-                            latest_epoch = input_epoch;
-                            latest_lease = lease_id;
-                            if latest_epoch > 0 {
+                            if saw_bound_snapshot && input_epoch >= latest_epoch && lease_id > 0 {
+                                latest_epoch = input_epoch;
+                                latest_lease = lease_id;
                                 break;
                             }
                         }
@@ -1495,7 +1503,7 @@ mod tests {
                     }
                 }
             }
-            assert!(latest_lease > 0);
+            assert!(saw_bound_snapshot && latest_lease > 0);
 
             // Verify TileHoldBegin / TileHoldEnd works seamlessly with Desktop `tap` binding!
             ws.send(Message::Text(
@@ -1528,7 +1536,21 @@ mod tests {
             ))
             .await
             .unwrap();
-            tokio::time::sleep(Duration::from_millis(60)).await;
+            let hold_deadline = std::time::Instant::now() + Duration::from_secs(1);
+            loop {
+                {
+                    let log = backend_log.lock().unwrap();
+                    if log.contains(&"key:Shift:true".to_owned())
+                        && log.contains(&"key:Shift:false".to_owned())
+                    {
+                        break;
+                    }
+                }
+                if std::time::Instant::now() >= hold_deadline {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
             {
                 let log = backend_log.lock().unwrap();
                 assert!(log.contains(&"key:Shift:true".to_owned()));
