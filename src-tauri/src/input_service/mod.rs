@@ -29,6 +29,9 @@ pub struct InputServiceStatus {
     pub accessibility_granted: Option<bool>,
     pub capture_active: bool,
     #[serde(skip)]
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) ble_connected: Option<bool>,
+    #[serde(skip)]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) input_monitoring_open_denied: bool,
 }

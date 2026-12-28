@@ -1,5 +1,5 @@
 import type { PointerEvent as ReactPointerEvent } from 'react'
-import { Check, ChevronRight, Clock3, Link2Off, Pause, RefreshCw, TriangleAlert } from 'lucide-react'
+import { Check, ChevronRight, Clock3, Link2Off, Moon, Pause, RefreshCw, TriangleAlert } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { BatteryIndicator } from '../../components/BatteryIndicator'
 import { packageFor, supportsDeviceInformation, type DeviceKind } from './model'
@@ -9,6 +9,7 @@ const deviceStatusAppearance: Record<
   { icon: LucideIcon; tone: 'ready' | 'muted' | 'connecting' | 'warning' | 'error' }
 > = {
   exclusive: { icon: Check, tone: 'ready' },
+  standby: { icon: Moon, tone: 'muted' },
   paused: { icon: Pause, tone: 'muted' },
   disconnected: { icon: Link2Off, tone: 'muted' },
   needsRebind: { icon: Link2Off, tone: 'warning' },

@@ -730,7 +730,7 @@ export function InstanceWorkspace({
             {instance.binding || isNetworkDevice ? (
               <span
                 className={`managed-instance-connection${connectionState === 'exclusive' ? ' ready' : status?.error ? ' warning' : ''}`}
-                title={connectionLabel}
+                title={connectionState === 'standby' ? '驱动已就绪，蓝牙未连接（按遥控器按键唤醒）' : connectionLabel}
               >
                 {connectionState === 'needsRebind' ? '需重新绑定' : connectionLabel}
               </span>

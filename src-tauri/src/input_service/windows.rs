@@ -2,6 +2,8 @@ use super::{cursor_delta, InputServiceStatus, NativeBehavior, NativeSettings, Wh
 #[cfg(test)]
 use super::{repeatable_click, RepeatableClick, TriggerBehaviors};
 use serde::Serialize;
+#[cfg(windows)]
+use std::sync::atomic::AtomicU8;
 use std::{
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -1050,7 +1052,7 @@ fn run_context(context: &mut QuarborContext, shared: &Shared, target: String) {
                 }
             }
         }
-        quarbor_publish_events(context, shared);
+        quarbor_publish_events(context, shared, ble_monitor.ble_connected());
         #[cfg(not(test))]
         if let Some(error) = shared_mobile.pump(&mut context.reader, &mut context.mobile_held_keys)
         {
@@ -1137,21 +1139,59 @@ fn ble_address_for_device_id(target: &str) -> Option<u64> {
 }
 
 #[cfg(windows)]
+const BLE_LINK_UNKNOWN: u8 = 0;
+#[cfg(windows)]
+const BLE_LINK_DISCONNECTED: u8 = 1;
+#[cfg(windows)]
+const BLE_LINK_CONNECTED: u8 = 2;
+
+#[cfg(windows)]
+fn format_ble_address(address: u64) -> String {
+    let bytes = address.to_be_bytes();
+    format!(
+        "{:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X}",
+        bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7]
+    )
+}
+
+#[cfg(windows)]
 fn record_ble_connection_status(
+    link_state: &AtomicU8,
     was_connected: &AtomicBool,
     disconnects: &AtomicU64,
     armed: bool,
     connected: bool,
-) {
+) -> Option<bool> {
     if connected {
         was_connected.store(true, Ordering::Release);
-    } else if armed && was_connected.swap(false, Ordering::AcqRel) {
-        disconnects.fetch_add(1, Ordering::AcqRel);
+        let prev = link_state.swap(BLE_LINK_CONNECTED, Ordering::AcqRel);
+        (prev != BLE_LINK_CONNECTED).then_some(true)
+    } else if armed {
+        if was_connected.swap(false, Ordering::AcqRel) {
+            disconnects.fetch_add(1, Ordering::AcqRel);
+        }
+        let prev = link_state.swap(BLE_LINK_DISCONNECTED, Ordering::AcqRel);
+        (prev != BLE_LINK_DISCONNECTED).then_some(false)
+    } else {
+        // Only transition UNKNOWN -> DISCONNECTED on an unarmed poll so a stale
+        // pre-wake read cannot overwrite a concurrent `note_connected()` from a
+        // live Quarbor HID report.
+        link_state
+            .compare_exchange(
+                BLE_LINK_UNKNOWN,
+                BLE_LINK_DISCONNECTED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .ok()
+            .map(|_| false)
     }
 }
 
 #[cfg(windows)]
 struct BleLinkMonitor {
+    address: Option<u64>,
+    link_state: Arc<AtomicU8>,
     was_connected: Arc<AtomicBool>,
     disconnects: Arc<AtomicU64>,
     observed: u64,
@@ -1162,11 +1202,14 @@ struct BleLinkMonitor {
 #[cfg(windows)]
 impl BleLinkMonitor {
     fn start(target: &str, driver_gate: Arc<AtomicBool>) -> Self {
+        let address = ble_address_for_device_id(target);
+        let link_state = Arc::new(AtomicU8::new(BLE_LINK_UNKNOWN));
         let was_connected = Arc::new(AtomicBool::new(false));
         let disconnects = Arc::new(AtomicU64::new(0));
         let stop = Arc::new(AtomicBool::new(false));
         #[cfg(not(test))]
-        let worker = ble_address_for_device_id(target).and_then(|address| {
+        let worker = address.and_then(|address| {
+            let monitor_state = Arc::clone(&link_state);
             let monitor_connected = Arc::clone(&was_connected);
             let monitor_disconnects = Arc::clone(&disconnects);
             let monitor_stop = Arc::clone(&stop);
@@ -1175,6 +1218,7 @@ impl BleLinkMonitor {
                 .spawn(move || {
                     ble_link_monitor_loop(
                         address,
+                        monitor_state,
                         monitor_connected,
                         monitor_disconnects,
                         monitor_stop,
@@ -1185,10 +1229,12 @@ impl BleLinkMonitor {
         });
         #[cfg(test)]
         let worker = {
-            let _ = (target, driver_gate);
+            let _ = driver_gate;
             None
         };
         Self {
+            address,
+            link_state,
             was_connected,
             disconnects,
             observed: 0,
@@ -1198,10 +1244,30 @@ impl BleLinkMonitor {
     }
 
     fn note_connected(&self) {
+        let Some(address) = self.address else {
+            return;
+        };
+        let prev = self.link_state.swap(BLE_LINK_CONNECTED, Ordering::AcqRel);
+        if prev != BLE_LINK_CONNECTED {
+            log::info!(
+                target: "axonkey::input",
+                "BLE peripheral link state: connected (via HID report, {})",
+                format_ble_address(address)
+            );
+        }
         if !self.was_connected.swap(true, Ordering::AcqRel) {
             if let Some(worker) = &self.worker {
                 worker.thread().unpark();
             }
+        }
+    }
+
+    fn ble_connected(&self) -> Option<bool> {
+        self.address?;
+        match self.link_state.load(Ordering::Acquire) {
+            BLE_LINK_CONNECTED => Some(true),
+            BLE_LINK_DISCONNECTED => Some(false),
+            _ => None,
         }
     }
 
@@ -1231,8 +1297,21 @@ impl Drop for BleLinkMonitor {
 }
 
 #[cfg(all(windows, not(test)))]
+fn log_ble_link_transition(address: u64, transition: Option<bool>) {
+    if let Some(connected) = transition {
+        log::info!(
+            target: "axonkey::input",
+            "BLE peripheral link state: {} ({})",
+            if connected { "connected" } else { "disconnected" },
+            format_ble_address(address)
+        );
+    }
+}
+
+#[cfg(all(windows, not(test)))]
 fn ble_link_monitor_loop(
     address: u64,
+    link_state: Arc<AtomicU8>,
     was_connected: Arc<AtomicBool>,
     disconnects: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
@@ -1261,18 +1340,21 @@ fn ble_link_monitor_loop(
             thread::park_timeout(Duration::from_secs(2));
             continue;
         };
+        let event_state = Arc::clone(&link_state);
         let event_connected = Arc::clone(&was_connected);
         let event_disconnects = Arc::clone(&disconnects);
         let handler = TypedEventHandler::<BluetoothLEDevice, _>::new(move |sender, _| {
             if let Some(device) = sender.as_ref() {
                 let armed = event_connected.load(Ordering::Acquire);
                 if let Ok(status) = device.ConnectionStatus() {
-                    record_ble_connection_status(
+                    let transition = record_ble_connection_status(
+                        &event_state,
                         &event_connected,
                         &event_disconnects,
                         armed,
                         status == BluetoothConnectionStatus::Connected,
                     );
+                    log_ble_link_transition(address, transition);
                 }
             }
             Ok(())
@@ -1280,25 +1362,38 @@ fn ble_link_monitor_loop(
         let token = device.ConnectionStatusChanged(&handler).ok();
         let armed = was_connected.load(Ordering::Acquire);
         if let Ok(status) = device.ConnectionStatus() {
-            record_ble_connection_status(
+            let transition = record_ble_connection_status(
+                &link_state,
                 &was_connected,
                 &disconnects,
                 armed,
                 status == BluetoothConnectionStatus::Connected,
             );
+            log_ble_link_transition(address, transition);
         }
         while !stop.load(Ordering::Acquire) && !driver_gate.load(Ordering::Acquire) {
             thread::park_timeout(Duration::from_secs(1));
             let armed = was_connected.load(Ordering::Acquire);
             match device.ConnectionStatus() {
-                Ok(status) => record_ble_connection_status(
-                    &was_connected,
-                    &disconnects,
-                    armed,
-                    status == BluetoothConnectionStatus::Connected,
-                ),
+                Ok(status) => {
+                    let transition = record_ble_connection_status(
+                        &link_state,
+                        &was_connected,
+                        &disconnects,
+                        armed,
+                        status == BluetoothConnectionStatus::Connected,
+                    );
+                    log_ble_link_transition(address, transition);
+                }
                 Err(_) => {
-                    record_ble_connection_status(&was_connected, &disconnects, armed, false);
+                    let transition = record_ble_connection_status(
+                        &link_state,
+                        &was_connected,
+                        &disconnects,
+                        armed,
+                        false,
+                    );
+                    log_ble_link_transition(address, transition);
                     break;
                 }
             }
@@ -1837,7 +1932,11 @@ fn emit_remote_output(
 }
 
 #[cfg(windows)]
-fn quarbor_publish_events(context: &mut QuarborContext, shared: &Shared) {
+fn quarbor_publish_events(
+    context: &mut QuarborContext,
+    shared: &Shared,
+    ble_connected: Option<bool>,
+) {
     use super::windows_quarbor::Event;
     while let Some(event) = context.events.pop_front() {
         match event {
@@ -1853,6 +1952,7 @@ fn quarbor_publish_events(context: &mut QuarborContext, shared: &Shared) {
     status.hardware_id = context.device_id.clone();
     status.capture_active = context.reader.as_ref().is_some_and(|reader| reader.ready());
     status.device_connected = context.reader.is_some();
+    status.ble_connected = ble_connected;
     status.error = context.error.clone();
 }
 
@@ -5377,51 +5477,124 @@ mod tests {
             None
         );
 
+        let usb_monitor = BleLinkMonitor::start(
+            r"HID\VID_1234&PID_5678\8&1234&0&0000",
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert_eq!(usb_monitor.ble_connected(), None);
+        usb_monitor.note_connected();
+        assert_eq!(usb_monitor.ble_connected(), None);
+
         let mut monitor = BleLinkMonitor::start(
             r"BTHLEDEVICE\{00001812-0000-1000-8000-00805F9B34FB}_DEV_VID&012717_PID&32B8_REV&00A4_C05D39C2CF83\8&7CE84E7&0&0055",
             Arc::new(AtomicBool::new(false)),
         );
+        assert_eq!(monitor.ble_connected(), None);
         let armed = monitor.was_connected.load(Ordering::Acquire);
-        record_ble_connection_status(&monitor.was_connected, &monitor.disconnects, armed, false);
+        assert_eq!(
+            record_ble_connection_status(
+                &monitor.link_state,
+                &monitor.was_connected,
+                &monitor.disconnects,
+                armed,
+                false,
+            ),
+            Some(false)
+        );
+        assert_eq!(monitor.ble_connected(), Some(false));
+        assert!(!monitor.take_disconnect());
+
+        // Repeated unarmed disconnected polls stay silent and do not log duplicate transitions.
+        let armed = monitor.was_connected.load(Ordering::Acquire);
+        assert_eq!(
+            record_ble_connection_status(
+                &monitor.link_state,
+                &monitor.was_connected,
+                &monitor.disconnects,
+                armed,
+                false,
+            ),
+            None
+        );
+
+        let armed = monitor.was_connected.load(Ordering::Acquire);
+        assert_eq!(
+            record_ble_connection_status(
+                &monitor.link_state,
+                &monitor.was_connected,
+                &monitor.disconnects,
+                armed,
+                true,
+            ),
+            Some(true)
+        );
+        assert_eq!(monitor.ble_connected(), Some(true));
         assert!(!monitor.take_disconnect());
 
         let armed = monitor.was_connected.load(Ordering::Acquire);
-        record_ble_connection_status(&monitor.was_connected, &monitor.disconnects, armed, true);
-        assert!(!monitor.take_disconnect());
-
-        let armed = monitor.was_connected.load(Ordering::Acquire);
-        record_ble_connection_status(&monitor.was_connected, &monitor.disconnects, armed, false);
+        assert_eq!(
+            record_ble_connection_status(
+                &monitor.link_state,
+                &monitor.was_connected,
+                &monitor.disconnects,
+                armed,
+                false,
+            ),
+            Some(false)
+        );
+        assert_eq!(monitor.ble_connected(), Some(false));
         assert!(monitor.has_disconnect());
         assert!(monitor.take_disconnect());
         assert!(!monitor.take_disconnect());
 
         let armed = monitor.was_connected.load(Ordering::Acquire);
-        record_ble_connection_status(&monitor.was_connected, &monitor.disconnects, armed, false);
+        assert_eq!(
+            record_ble_connection_status(
+                &monitor.link_state,
+                &monitor.was_connected,
+                &monitor.disconnects,
+                armed,
+                false,
+            ),
+            None
+        );
         assert!(!monitor.take_disconnect());
 
         // Waking from sleep via a physical report before WinRT observes Connected:
-        // a stale pre-wake poll (armed == false) must not clobber was_connected,
-        // while a post-wake Disconnected poll (armed == true) must trigger disconnect.
+        // a stale pre-wake poll (armed == false) must not clobber was_connected or
+        // link_state, while a post-wake Disconnected poll (armed == true) must
+        // trigger disconnect and flip link_state back to disconnected.
         let pre_wake_armed = monitor.was_connected.load(Ordering::Acquire);
         assert!(!pre_wake_armed);
         monitor.note_connected();
-        record_ble_connection_status(
-            &monitor.was_connected,
-            &monitor.disconnects,
-            pre_wake_armed,
-            false,
+        assert_eq!(monitor.ble_connected(), Some(true));
+        assert_eq!(
+            record_ble_connection_status(
+                &monitor.link_state,
+                &monitor.was_connected,
+                &monitor.disconnects,
+                pre_wake_armed,
+                false,
+            ),
+            None
         );
         assert!(monitor.was_connected.load(Ordering::Acquire));
+        assert_eq!(monitor.ble_connected(), Some(true));
         assert!(!monitor.take_disconnect());
 
         let post_wake_armed = monitor.was_connected.load(Ordering::Acquire);
         assert!(post_wake_armed);
-        record_ble_connection_status(
-            &monitor.was_connected,
-            &monitor.disconnects,
-            post_wake_armed,
-            false,
+        assert_eq!(
+            record_ble_connection_status(
+                &monitor.link_state,
+                &monitor.was_connected,
+                &monitor.disconnects,
+                post_wake_armed,
+                false,
+            ),
+            Some(false)
         );
+        assert_eq!(monitor.ble_connected(), Some(false));
         assert!(monitor.take_disconnect());
         assert!(!monitor.take_disconnect());
     }

@@ -514,6 +514,10 @@ export function batteryForDevice(binding: string | null, discovered: DiscoveredD
   if (!device?.connected || device.identityQuality === 'ambiguous') return null
   return device.deviceInfo?.batteryLevel ?? null
 }
+export function batteryForInstance(instance: DeviceInstance, snapshot: DeviceSnapshot): number | null {
+  if (instanceState(instance, snapshot) === 'standby') return null
+  return batteryForDevice(instance.binding, snapshot.discovered)
+}
 export function stateLabel(state?: string): string {
   return (
     (
@@ -521,6 +525,7 @@ export function stateLabel(state?: string): string {
         paused: '已暂停',
         unbound: '等待绑定',
         disconnected: '未连接',
+        standby: '待唤醒',
         needsRebind: '未连接 · 需重新绑定',
         opening: '正在连接',
         error: '需要处理',
