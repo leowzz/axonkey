@@ -37,7 +37,7 @@ import { DeviceDiscoverySection, type DeviceDiscoveryProps } from './DeviceDisco
 import { InstanceWorkspace } from './InstanceWorkspace'
 import { IntegrationDialog, renderLocalCloudOverrideWarning, type Integration } from './IntegrationDialog'
 import {
-  batteryForDevice,
+  batteryForInstance,
   deviceMatchesKind,
   getLocalCloudDescriptorOverrides,
   getStoredDeviceCardOrder,
@@ -465,7 +465,7 @@ export function DeviceHub(props: Props) {
             {...props}
             instance={instance}
             catalogModel={hubModelsByCode.get(instance.kind) ?? null}
-            batteryLevel={batteryForDevice(instance.binding, snapshot.discovered)}
+            batteryLevel={batteryForInstance(instance, snapshot)}
             onBack={() => setSelected(null)}
             onBind={() => setIntegration({ kind: instance.kind, instance })}
           />
@@ -541,7 +541,7 @@ export function DeviceHub(props: Props) {
                           status={native ? instanceStatusLabel(item, snapshot) : '预览配置'}
                           state={native ? instanceState(item, snapshot) : undefined}
                           unbound={!item.binding && !isNetworkManagedKind(item.kind)}
-                          batteryLevel={batteryForDevice(item.binding, snapshot.discovered)}
+                          batteryLevel={batteryForInstance(item, snapshot)}
                           profile={
                             item.profiles.find(
                               p =>

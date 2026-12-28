@@ -13,7 +13,7 @@ use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError},
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -40,9 +40,112 @@ const TRANSMIT_UUID: GUID = GUID::from_u128(0xab5e0002_5a21_4f05_bc7d_af01f617b6
 const AUDIO_UUID: GUID = GUID::from_u128(0xab5e0003_5a21_4f05_bc7d_af01f617b664);
 const CONTROL_UUID: GUID = GUID::from_u128(0xab5e0004_5a21_4f05_bc7d_af01f617b664);
 const RETRY_DELAY: Duration = Duration::from_secs(2);
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
+const BLE_WAIT_SLICE: Duration = Duration::from_millis(250);
 const CONNECTION_POLL: Duration = Duration::from_millis(100);
 const BLUETOOTH_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_PENDING_VOICE_EDGES: usize = 16;
+
+fn parse_bluetooth_address(target: Option<&str>) -> Option<u64> {
+    let compact: String = target?
+        .chars()
+        .filter(|ch| *ch != ':' && *ch != '-')
+        .collect();
+    if compact.len() != 12 || !compact.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u64::from_str_radix(&compact, 16).ok()
+}
+
+fn retry_backoff(consecutive_errors: u32) -> Duration {
+    match consecutive_errors {
+        0 | 1 => RETRY_DELAY,
+        2 => Duration::from_secs(4),
+        3 => Duration::from_secs(8),
+        4 => Duration::from_secs(15),
+        _ => MAX_RETRY_DELAY,
+    }
+}
+
+struct BleDeviceGuard(BluetoothLEDevice);
+
+impl Drop for BleDeviceGuard {
+    fn drop(&mut self) {
+        let _ = self.0.Close();
+    }
+}
+
+fn wait_for_ble_connection(device: &BluetoothLEDevice, shared: &Shared) -> Result<bool, String> {
+    if matches!(
+        device.ConnectionStatus(),
+        Ok(BluetoothConnectionStatus::Connected)
+    ) {
+        return Ok(true);
+    }
+    let signal = Arc::new((Mutex::new(false), Condvar::new()));
+    let callback_signal = Arc::clone(&signal);
+    let handler = TypedEventHandler::<BluetoothLEDevice, _>::new(move |sender, _| {
+        if let Some(device) = sender.as_ref() {
+            if matches!(
+                device.ConnectionStatus(),
+                Ok(BluetoothConnectionStatus::Connected)
+            ) {
+                let (lock, cvar) = &*callback_signal;
+                let mut ready = lock.lock().unwrap_or_else(|e| e.into_inner());
+                *ready = true;
+                cvar.notify_all();
+            }
+        }
+        Ok(())
+    });
+    let token = device.ConnectionStatusChanged(&handler).ok();
+    let result = (|| {
+        if matches!(
+            device.ConnectionStatus(),
+            Ok(BluetoothConnectionStatus::Connected)
+        ) {
+            return Ok(true);
+        }
+        let mut ticks = 0u8;
+        while !shared.stop.load(Ordering::Acquire)
+            && shared.wants_ble_connection()
+            && !shared.ble_refresh.swap(false, Ordering::AcqRel)
+        {
+            let woken = {
+                let (lock, cvar) = &*signal;
+                let mut ready = lock.lock().unwrap_or_else(|e| e.into_inner());
+                if !*ready {
+                    let (guard, _) = cvar
+                        .wait_timeout(ready, BLE_WAIT_SLICE)
+                        .unwrap_or_else(|e| e.into_inner());
+                    ready = guard;
+                }
+                std::mem::replace(&mut *ready, false)
+            };
+            if shared.stop.load(Ordering::Acquire)
+                || !shared.wants_ble_connection()
+                || shared.ble_refresh.swap(false, Ordering::AcqRel)
+            {
+                return Ok(false);
+            }
+            ticks = ticks.wrapping_add(1);
+            if woken || ticks % 4 == 0 {
+                match device.ConnectionStatus() {
+                    Ok(BluetoothConnectionStatus::Connected) => return Ok(true),
+                    Ok(_) => {}
+                    Err(error) => {
+                        return Err(format!("Cannot read BLE connection state: {error}"));
+                    }
+                }
+            }
+        }
+        Ok(false)
+    })();
+    if let Some(token) = token {
+        let _ = device.RemoveConnectionStatusChanged(token);
+    }
+    result
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GattRemoteKind {
@@ -591,9 +694,13 @@ fn ble_worker_loop(shared: Arc<Shared>) {
     };
 
     let mut last_connection_error: Option<String> = None;
+    let mut consecutive_errors = 0u32;
+    let mut logged_waiting_for_ble = false;
     while !shared.stop.load(Ordering::Acquire) {
         shared.ble_refresh.store(false, Ordering::Release);
         if !shared.wants_ble_connection() {
+            consecutive_errors = 0;
+            logged_waiting_for_ble = false;
             wait_or_stop(&shared, Duration::from_millis(500), &shared.ble_refresh);
             continue;
         }
@@ -604,10 +711,55 @@ fn ble_worker_loop(shared: Arc<Shared>) {
             status.error = None;
         });
         let label = shared.remote_kind.label();
-        let connection = VoiceConnection::connect(Arc::clone(&shared));
-        match connection {
-            Ok(mut connection) => {
+        if let Some(address) = parse_bluetooth_address(shared.target_bluetooth_address.as_deref()) {
+            let request =
+                BluetoothRequest::for_address(address, BLUETOOTH_TIMEOUT, Some(&shared.stop));
+            match request.run(&format!("{label} BLE connection state open"), || {
+                BluetoothLEDevice::FromBluetoothAddressAsync(address)
+            }) {
+                Ok(device) => {
+                    let guard = BleDeviceGuard(device);
+                    if matches!(
+                        guard.0.ConnectionStatus(),
+                        Ok(BluetoothConnectionStatus::Disconnected)
+                    ) {
+                        match wait_ble_and_log(
+                            &guard.0,
+                            &shared,
+                            label,
+                            &mut logged_waiting_for_ble,
+                            &mut last_connection_error,
+                            &mut consecutive_errors,
+                        ) {
+                            BleWaitResult::Connected => {}
+                            BleWaitResult::Interrupted => continue,
+                            BleWaitResult::Stopped => break,
+                        }
+                    }
+                }
+                Err(_) if shared.stop.load(Ordering::Acquire) => break,
+                Err(_) => {}
+            }
+        }
+        match VoiceConnection::connect(Arc::clone(&shared)) {
+            Ok(ConnectAttempt::WaitingForBle(device)) => {
+                let guard = BleDeviceGuard(device);
+                match wait_ble_and_log(
+                    &guard.0,
+                    &shared,
+                    label,
+                    &mut logged_waiting_for_ble,
+                    &mut last_connection_error,
+                    &mut consecutive_errors,
+                ) {
+                    BleWaitResult::Connected | BleWaitResult::Interrupted => continue,
+                    BleWaitResult::Stopped => break,
+                }
+            }
+            Ok(ConnectAttempt::Connected(mut connection)) => {
                 last_connection_error = None;
+                consecutive_errors = 0;
+                logged_waiting_for_ble = false;
                 log::info!(target: "axonkey::audio", "{label} voice GATT connected");
                 let result = connection.run(&shared);
                 connection.close(&shared);
@@ -621,25 +773,110 @@ fn ble_worker_loop(shared: Arc<Shared>) {
                         status.error = Some(error);
                     });
                 }
+                wait_or_stop(&shared, RETRY_DELAY, &shared.ble_refresh);
             }
             Err(error) => {
-                if shared.stop.load(Ordering::Acquire) {
+                if handle_connect_error(
+                    &shared,
+                    label,
+                    error,
+                    &mut logged_waiting_for_ble,
+                    &mut last_connection_error,
+                    &mut consecutive_errors,
+                ) {
                     break;
                 }
-                if last_connection_error.as_deref() != Some(error.as_str()) {
-                    log::warn!(target: "axonkey::audio", "{label} voice bridge waiting: {error}");
-                    last_connection_error = Some(error.clone());
-                }
-                shared.update_status(|status| {
-                    status.bluetooth_connected = false;
-                    status.forwarding = false;
-                    status.state = "scanning".into();
-                    status.error = Some(error);
-                });
             }
         }
-        wait_or_stop(&shared, RETRY_DELAY, &shared.ble_refresh);
     }
+}
+
+enum BleWaitResult {
+    Connected,
+    Interrupted,
+    Stopped,
+}
+
+fn wait_ble_and_log(
+    device: &BluetoothLEDevice,
+    shared: &Shared,
+    label: &str,
+    logged_waiting_for_ble: &mut bool,
+    last_connection_error: &mut Option<String>,
+    consecutive_errors: &mut u32,
+) -> BleWaitResult {
+    if !*logged_waiting_for_ble {
+        log::info!(
+            target: "axonkey::audio",
+            "{label} voice bridge waiting for BLE connection"
+        );
+        *logged_waiting_for_ble = true;
+        *last_connection_error = None;
+    }
+    match wait_for_ble_connection(device, shared) {
+        Ok(true) => {
+            *consecutive_errors = 0;
+            *logged_waiting_for_ble = false;
+            BleWaitResult::Connected
+        }
+        Ok(false) => {
+            if shared.stop.load(Ordering::Acquire) {
+                BleWaitResult::Stopped
+            } else {
+                BleWaitResult::Interrupted
+            }
+        }
+        Err(error) => {
+            if handle_connect_error(
+                shared,
+                label,
+                error,
+                logged_waiting_for_ble,
+                last_connection_error,
+                consecutive_errors,
+            ) {
+                BleWaitResult::Stopped
+            } else {
+                BleWaitResult::Interrupted
+            }
+        }
+    }
+}
+
+fn handle_connect_error(
+    shared: &Shared,
+    label: &str,
+    error: String,
+    logged_waiting_for_ble: &mut bool,
+    last_connection_error: &mut Option<String>,
+    consecutive_errors: &mut u32,
+) -> bool {
+    if shared.stop.load(Ordering::Acquire) {
+        return true;
+    }
+    *consecutive_errors = consecutive_errors.saturating_add(1);
+    *logged_waiting_for_ble = false;
+    if last_connection_error.as_deref() != Some(error.as_str()) {
+        log::warn!(target: "axonkey::audio", "{label} voice bridge waiting: {error}");
+        *last_connection_error = Some(error.clone());
+    }
+    shared.update_status(|status| {
+        status.bluetooth_connected = false;
+        status.forwarding = false;
+        status.state = "scanning".into();
+        status.error = Some(error);
+    });
+    wait_or_stop(
+        shared,
+        retry_backoff(*consecutive_errors),
+        &shared.ble_refresh,
+    );
+    false
+}
+
+enum ConnectAttempt {
+    Connected(VoiceConnection),
+    WaitingForBle(BluetoothLEDevice),
 }
 
 struct VoiceConnection {
@@ -654,10 +891,17 @@ struct VoiceConnection {
 }
 
 impl VoiceConnection {
-    fn connect(shared: Arc<Shared>) -> Result<Self, String> {
+    fn connect(shared: Arc<Shared>) -> Result<ConnectAttempt, String> {
         let request = BluetoothRequest::new(BLUETOOTH_TIMEOUT, Some(&shared.stop));
         let target = shared.target_bluetooth_address.as_deref();
         let (device, service) = find_remote(shared.remote_kind, target, &request)?;
+        if matches!(
+            device.ConnectionStatus(),
+            Ok(BluetoothConnectionStatus::Disconnected)
+        ) {
+            let _ = service.Close();
+            return Ok(ConnectAttempt::WaitingForBle(device));
+        }
         shared.update_status(|status| {
             status.bluetooth_connected = true;
             status.state = "connecting".into();
@@ -772,7 +1016,7 @@ impl VoiceConnection {
             )?;
         }
 
-        Ok(connection)
+        Ok(ConnectAttempt::Connected(connection))
     }
 
     fn run(&mut self, shared: &Shared) -> Result<(), String> {
@@ -1931,5 +2175,35 @@ mod tests {
             assert!(!audio.status_with_driver(ready_driver()).forwarding);
             assert_eq!(audio.shared.source.queued_samples(), 0);
         }
+    }
+
+    #[test]
+    fn parses_ble_addresses_and_backs_off_repeated_voice_errors() {
+        assert_eq!(
+            super::parse_bluetooth_address(Some("E8:55:40:E1:19:0B")),
+            Some(0xe855_40e1_190b)
+        );
+        assert_eq!(
+            super::parse_bluetooth_address(Some("e8-55-40-e1-19-0b")),
+            Some(0xe855_40e1_190b)
+        );
+        assert_eq!(
+            super::parse_bluetooth_address(Some("E85540E1190B")),
+            Some(0xe855_40e1_190b)
+        );
+        assert_eq!(super::parse_bluetooth_address(Some("E8:55:40:E1:19")), None);
+        assert_eq!(
+            super::parse_bluetooth_address(Some("ZZ:55:40:E1:19:0B")),
+            None
+        );
+        assert_eq!(super::parse_bluetooth_address(None), None);
+
+        assert_eq!(super::retry_backoff(0), super::Duration::from_secs(2));
+        assert_eq!(super::retry_backoff(1), super::Duration::from_secs(2));
+        assert_eq!(super::retry_backoff(2), super::Duration::from_secs(4));
+        assert_eq!(super::retry_backoff(3), super::Duration::from_secs(8));
+        assert_eq!(super::retry_backoff(4), super::Duration::from_secs(15));
+        assert_eq!(super::retry_backoff(5), super::Duration::from_secs(30));
+        assert_eq!(super::retry_backoff(20), super::Duration::from_secs(30));
     }
 }

@@ -381,6 +381,52 @@ test('saved offline instances keep their card and show connection state even whe
   act(() => view.unmount())
 })
 
+test('Windows BLE standby state displays muted standby label and hides stale cached battery', () => {
+  const remote = {
+    ...device,
+    id: 'rc003-ble-standby',
+    kind: 'rc003',
+    name: '小米蓝牙遥控器',
+    connected: true,
+    deviceInfo: { status: 'disconnected', batteryLevel: 65 },
+  }
+  const instance = { ...model.newInstance('rc003', remote.id), id: 'rc003-1', name: '小米蓝牙遥控器2Pro', enabled: true }
+  const snapshot = {
+    ...model.emptySnapshot(),
+    discovered: [remote],
+    runtime: {
+      [instance.id]: { state: 'standby', driverInstalled: true, driverState: 'connected', error: null },
+    },
+  }
+  snapshot.store.instances = [instance]
+  assert.equal(model.instanceState(instance, snapshot), 'standby')
+  assert.equal(model.instanceStatusLabel(instance, snapshot), '待唤醒')
+  assert.equal(model.batteryForInstance(instance, snapshot), null)
+
+  let view
+  act(() => { view = Renderer.create(React.createElement(DeviceHub, {
+    controller: { snapshot, error: '', busy: false }, native: true, platform: 'windows', permissions: {},
+  })) })
+  const standbyCard = view.root.find(node => node.type === 'button' && node.props['data-instance-id'] === instance.id)
+  const standbyStatus = standbyCard.findByProps({ className: 'my-devices-status' })
+  assert.equal(standbyStatus.props['data-tone'], 'muted')
+  assert.equal(text(standbyStatus), '待唤醒')
+  assert.ok(!text(standbyCard).includes('65%'))
+
+  snapshot.runtime[instance.id] = { state: 'exclusive', driverInstalled: true, driverState: 'connected', error: null }
+  assert.equal(model.instanceStatusLabel(instance, snapshot), '拦截中')
+  assert.equal(model.batteryForInstance(instance, snapshot), 65)
+  act(() => view.update(React.createElement(DeviceHub, {
+    controller: { snapshot, error: '', busy: false }, native: true, platform: 'windows', permissions: {},
+  })))
+  const activeCard = view.root.find(node => node.type === 'button' && node.props['data-instance-id'] === instance.id)
+  const activeStatus = activeCard.findByProps({ className: 'my-devices-status' })
+  assert.equal(activeStatus.props['data-tone'], 'ready')
+  assert.equal(text(activeStatus), '拦截中')
+  assert.ok(text(activeCard).includes('65%'))
+  act(() => view.unmount())
+})
+
 test('integration saves devices without an input mode on every platform', async () => {
   for (const platform of ['macos', 'windows']) for (const kind of ['rc003', 'xboxBluetooth', 'cmiotA15']) {
     const remote = { ...device, kind, id: 'remote-one' }

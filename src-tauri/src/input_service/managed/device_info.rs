@@ -203,6 +203,11 @@ impl Schedule {
     fn due(&self, now: Instant) -> bool {
         self.next.is_none_or(|next| now >= next)
     }
+    fn defer_ble_disconnected(&mut self, now: Instant) {
+        self.retries = 0;
+        self.consecutive_error_cycles = 0;
+        self.next = Some(now + REFRESH);
+    }
     fn complete(&mut self, info: &DeviceInformation, expect_battery: bool, now: Instant) -> bool {
         let missing_battery = expect_battery && info.battery_level.is_none();
         let has_error = info.error.is_some();
@@ -263,22 +268,26 @@ impl Reading {
             let Some(schedule) = schedules.get_mut(&key) else {
                 return;
             };
-            let expect_battery = cfg!(windows) && self.target.kind == "rc003";
-            if crate::devices::descriptor_registry::requires_information(&self.target.kind)
-                && detected_kind(&self.target, &self.info).is_none()
-                && self.info.error.is_none()
-            {
-                self.info.error = Some("设备信息未匹配受支持的遥控器型号".into());
-            }
-            let retry = schedule.complete(&self.info, expect_battery, Instant::now());
-            self.info.status = if self.info.error.is_none() {
-                "ready"
-            } else if retry {
-                "retrying"
+            if self.info.status == "disconnected" && self.info.error.is_none() {
+                schedule.defer_ble_disconnected(Instant::now());
             } else {
-                "error"
+                let expect_battery = cfg!(windows) && self.target.kind == "rc003";
+                if crate::devices::descriptor_registry::requires_information(&self.target.kind)
+                    && detected_kind(&self.target, &self.info).is_none()
+                    && self.info.error.is_none()
+                {
+                    self.info.error = Some("设备信息未匹配受支持的遥控器型号".into());
+                }
+                let retry = schedule.complete(&self.info, expect_battery, Instant::now());
+                self.info.status = if self.info.error.is_none() {
+                    "ready"
+                } else if retry {
+                    "retrying"
+                } else {
+                    "error"
+                }
+                .into();
             }
-            .into();
         }
         self.info.updated_at = Some(
             SystemTime::now()
@@ -491,7 +500,7 @@ fn read(
     stop: &std::sync::atomic::AtomicBool,
     mut publish: impl FnMut(&DeviceInformation),
 ) -> DeviceInformation {
-    use windows::Devices::Bluetooth::BluetoothLEDevice;
+    use windows::Devices::Bluetooth::{BluetoothConnectionStatus, BluetoothLEDevice};
     let mut info = DeviceInformation::default();
     let _apartment = match crate::windows_runtime::initialize_mta() {
         Ok(apartment) => apartment,
@@ -521,6 +530,16 @@ fn read(
             .ok()
             .map(|name| name.to_string())
             .filter(|name| !name.is_empty());
+        if matches!(
+            device.ConnectionStatus(),
+            Ok(BluetoothConnectionStatus::Disconnected)
+        ) {
+            info.status = "disconnected".into();
+            let started = Instant::now();
+            let _ = device.Close();
+            log_read_duration(&target.id, "device close", started.elapsed());
+            return Ok(());
+        }
         publish(&info);
         let result = read_sequence(&[0x180f, 0x180a], None, |service_id| {
             let characteristics: &[u16] = match service_id {
@@ -949,7 +968,11 @@ fn start_reading(
                         complete: false,
                     });
                 });
-                log::info!(target: "axonkey::devices", "Device {} information read in {} ms: {}", worker_target.id, started.elapsed().as_millis(), info.error.as_deref().unwrap_or("ready"));
+                if info.status == "disconnected" && info.error.is_none() {
+                    log::debug!(target: "axonkey::devices", "Device {} information skipped in {} ms: BLE disconnected", worker_target.id, started.elapsed().as_millis());
+                } else {
+                    log::info!(target: "axonkey::devices", "Device {} information read in {} ms: {}", worker_target.id, started.elapsed().as_millis(), info.error.as_deref().unwrap_or("ready"));
+                }
                 guard.finish(info);
             });
         if let Err(error) = worker {
@@ -1758,5 +1781,40 @@ mod tests {
             assert_eq!(snapshot.discovered[0].kind, "tclRc902v");
             let _ = fs::remove_file(&shared.path);
         }
+    }
+
+    #[test]
+    fn ble_disconnected_reading_skips_error_retries_and_preserves_cached_battery() {
+        let manager = offline_manager(vec![]);
+        let mut remote = information_remote("rc003-standby", "E8:55:40:E1:19:0B");
+        remote.device_info.battery_level = Some(65);
+        let shared = &manager.shared;
+        shared.snapshot.lock().unwrap().discovered = vec![remote.clone()];
+        let key = (remote.id.clone(), remote.bluetooth_address.clone().unwrap());
+        let mut schedules = HashMap::from([(key.clone(), Schedule::default())]);
+        let mut in_flight = HashSet::from([key.clone()]);
+
+        Reading {
+            target: remote,
+            info: DeviceInformation {
+                status: "disconnected".into(),
+                bluetooth_name: Some("小米蓝牙遥控器".into()),
+                ..Default::default()
+            },
+            complete: true,
+        }
+        .apply(shared, &mut schedules, &mut in_flight);
+
+        let snapshot = manager.snapshot();
+        let info = &snapshot.discovered[0].device_info;
+        assert_eq!(info.status, "disconnected");
+        assert_eq!(info.error, None);
+        assert_eq!(info.battery_level, Some(65));
+        assert_eq!(info.bluetooth_name.as_deref(), Some("小米蓝牙遥控器"));
+        let schedule = &schedules[&key];
+        assert_eq!(schedule.retries, 0);
+        assert_eq!(schedule.consecutive_error_cycles, 0);
+        assert!(!schedule.due(Instant::now() + RETRY));
+        let _ = fs::remove_file(&shared.path);
     }
 }

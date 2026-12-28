@@ -2339,6 +2339,26 @@ fn remember_pairing_ids(discovered: &[Discovered], shared: &Shared) {
     }
 }
 
+#[cfg(any(windows, test))]
+fn quarbor_runtime_state(
+    has_target: bool,
+    installed: bool,
+    capture_active: bool,
+    ble_connected: Option<bool>,
+) -> &'static str {
+    if !has_target {
+        "disconnected"
+    } else if !installed {
+        "driverMissing"
+    } else if !capture_active {
+        "disconnected"
+    } else if ble_connected == Some(false) {
+        "standby"
+    } else {
+        "exclusive"
+    }
+}
+
 #[cfg(windows)]
 fn driver_connection_state(
     target: Option<&str>,
@@ -3204,24 +3224,19 @@ fn run(shared: Arc<Shared>) {
                 let capture_active = service
                     .as_ref()
                     .is_some_and(|service| service.capture_active);
+                let ble_connected = service.as_ref().and_then(|service| service.ble_connected);
                 status.driver_state =
                     driver_connection_state(target.as_deref(), installed, capture_active).into();
                 status.recording = service
                     .as_ref()
                     .is_some_and(|service| service.cmiot_a15_recording);
                 if enabled && instance.enabled && instance.binding.is_some() {
-                    status.state = if target.is_none() {
-                        "disconnected"
-                    } else if !installed {
-                        "driverMissing"
-                    } else if service
-                        .as_ref()
-                        .is_some_and(|service| service.capture_active)
-                    {
-                        "exclusive"
-                    } else {
-                        "disconnected"
-                    }
+                    status.state = quarbor_runtime_state(
+                        target.is_some(),
+                        installed,
+                        capture_active,
+                        ble_connected,
+                    )
                     .into();
                     if target.is_some() {
                         status.error = service.and_then(|service| service.error);
@@ -3539,20 +3554,39 @@ fn run(shared: Arc<Shared>) {
                     .is_none_or(|prev| prev.reports != status.reports)
             });
         if runtime_state_changed || reports_changed || scanning {
-            let mut snapshot = lock_or_recover(&shared.snapshot);
-            for (id, status) in &statuses {
-                if snapshot.runtime.get(id).is_none_or(|previous| {
-                    previous.state != status.state || previous.error != status.error
-                }) {
-                    if let Some(error) = &status.error {
-                        log::warn!(target: "axonkey::devices", "Instance {id}: {}: {error}", status.state);
-                    } else {
-                        log::info!(target: "axonkey::devices", "Instance {id}: {}", status.state);
+            let mut wake_bindings = Vec::new();
+            {
+                let mut snapshot = lock_or_recover(&shared.snapshot);
+                for (id, status) in &statuses {
+                    let previous_state = snapshot.runtime.get(id).map(|prev| prev.state.as_str());
+                    if previous_state == Some("standby") && status.state == "exclusive" {
+                        if let Some(binding) = configs
+                            .iter()
+                            .find(|instance| &instance.id == id)
+                            .and_then(|instance| instance.binding.as_ref())
+                        {
+                            wake_bindings.push(binding.clone());
+                        }
+                    }
+                    if snapshot.runtime.get(id).is_none_or(|previous| {
+                        previous.state != status.state || previous.error != status.error
+                    }) {
+                        if let Some(error) = &status.error {
+                            log::warn!(target: "axonkey::devices", "Instance {id}: {}: {error}", status.state);
+                        } else {
+                            log::info!(target: "axonkey::devices", "Instance {id}: {}", status.state);
+                        }
                     }
                 }
+                last_published_statuses = statuses.clone();
+                snapshot.runtime = statuses;
             }
-            last_published_statuses = statuses.clone();
-            snapshot.runtime = statuses;
+            if !wake_bindings.is_empty() {
+                let mut requests = lock_or_recover(&shared.information_requests);
+                for binding in wake_bindings {
+                    requests.insert(binding);
+                }
+            }
         }
         if periodic_due {
             for (id, reader) in &mut readers {
@@ -4741,6 +4775,31 @@ mod tests {
         cancel.store(true, Ordering::Release);
         assert!(!actions_current(&manager.shared, &second, &cancel));
     }
+    #[test]
+    fn quarbor_runtime_state_distinguishes_ble_standby_from_exclusive() {
+        assert_eq!(
+            quarbor_runtime_state(false, true, true, Some(true)),
+            "disconnected"
+        );
+        assert_eq!(
+            quarbor_runtime_state(true, false, true, Some(true)),
+            "driverMissing"
+        );
+        assert_eq!(
+            quarbor_runtime_state(true, true, false, Some(true)),
+            "disconnected"
+        );
+        assert_eq!(
+            quarbor_runtime_state(true, true, true, Some(false)),
+            "standby"
+        );
+        assert_eq!(
+            quarbor_runtime_state(true, true, true, Some(true)),
+            "exclusive"
+        );
+        assert_eq!(quarbor_runtime_state(true, true, true, None), "exclusive");
+    }
+
     #[test]
     #[cfg(windows)]
     fn driver_connection_checks_presence_before_installation_or_capture() {

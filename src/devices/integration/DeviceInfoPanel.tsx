@@ -58,13 +58,15 @@ export function DeviceInformationPanel({
         ? '设备未连接'
         : device.identityQuality === 'ambiguous'
           ? '设备身份冲突'
-          : info?.status === 'ready'
-            ? '设备未提供'
-            : info?.status === 'error'
-              ? '读取失败'
-              : info?.status === 'retrying'
-                ? '正在重试…'
-                : '读取中…'
+          : info?.status === 'disconnected'
+            ? '蓝牙未连接'
+            : info?.status === 'ready'
+              ? '设备未提供'
+              : info?.status === 'error'
+                ? '读取失败'
+                : info?.status === 'retrying'
+                  ? '正在重试…'
+                  : '读取中…'
   const value = (text?: string | number | null) => (!binding ? '未绑定设备' : (text ?? unavailable))
   const fields = [
     ['设备蓝牙名称', value(info?.bluetoothName)],
@@ -73,7 +75,7 @@ export function DeviceInformationPanel({
       '电量',
       !binding ? (
         '未绑定设备'
-      ) : device?.connected && info?.batteryLevel != null ? (
+      ) : device?.connected && info?.status !== 'disconnected' && info?.batteryLevel != null ? (
         <BatteryIndicator level={info.batteryLevel} />
       ) : (
         unavailable
